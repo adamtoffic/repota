@@ -34,7 +34,7 @@ If applicable, add screenshots to help explain the problem.
 - **Device**: [e.g., iPhone 12, Samsung Galaxy S21, Desktop]
 - **OS**: [e.g., iOS 17, Android 14, Windows 11]
 - **Browser**: [e.g., Chrome 120, Safari 17, Firefox 121]
-- **Repota Version**: [e.g., 1.0.0]
+- **Repota Version**: [e.g., 2.0.0]
 
 ## Additional Context
 

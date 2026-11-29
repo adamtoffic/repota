@@ -31,7 +31,7 @@ Add screenshots for UI changes.
 - [ ] I have tested this on desktop browsers (Chrome, Firefox, Safari)
 - [ ] I have tested this on mobile devices
 - [ ] I have tested offline functionality
-- [ ] Existing tests pass (`npm run test`)
+- [ ] Quality checks pass (`npm run lint`, `npx tsc -b`, `npm test -- --run`, and `npm run test:e2e`)
 - [ ] I have added tests for new functionality
 
 ## Checklist
@@ -40,4 +40,4 @@ Add screenshots for UI changes.
 - [ ] I have run `npm run lint` and `npm run format`
 - [ ] I have updated documentation if needed
 - [ ] My changes don't break offline functionality
-- [ ] My changes maintain user privacy (no external data transmission)
+- [ ] My changes maintain user privacy (zero student or school PII transmitted)

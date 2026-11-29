@@ -18,12 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Password-encrypted `.repota` backup/restore with atomic rollback guards and isolated offline media blob storage (`idb-blob://`)
 - iOS 27+ standalone PWA multi-page A4 PDF Share Sheet & print fallback with automatic `visibilitychange` watchdog
 - Zero-PII, host-gated PostHog analytics and privacy-masked session replay infrastructure
+- Docked save & offline status indicator inside mobile top header and desktop sidebar, plus contextual Class Tools subject/SBA sync
 
 ### Fixed & Hardened
 
 - Offline-first storage integrity across tabs (`BroadcastChannel` blob cache invalidation, read-only IDB probes, PBKDF2 PIN cooldowns)
 - GES core subject & aggregate rules, incomplete/unscored position exclusions, and raw-to-weighted exam rounding parity
-- WCAG AA keyboard/screen-reader parity (accessible file uploads, named dialogs, focus traps, `md:` toolbar breakpoints, `dvh` sizing) and HTTP security headers in `vercel.json`
+- WCAG AA keyboard/screen-reader parity (accessible file uploads, named dialogs, focus traps, `md:` toolbar breakpoints, `dvh` sizing), strict `Content-Security-Policy` headers in `vercel.json`, mobile `<input type="date">` normalization, and `ScoreEntryModal` safe-area & initial-focus polish
 
 ### Compatibility
 

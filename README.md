@@ -68,6 +68,7 @@ npm run dev
 
 - [CHANGELOG.md](CHANGELOG.md)
 - [SECURITY.md](SECURITY.md)
+- [docs/architecture.md](docs/architecture.md)
 - [docs/analytics-events.md](docs/analytics-events.md)
 
 ---
