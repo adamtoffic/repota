@@ -1,26 +1,51 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Upload, Image as ImageIcon, X } from "lucide-react";
 import { compressImage } from "../utils/imageCompressor"; // ✅ Import utility
 import { useToast } from "../hooks/useToast"; // ✅ Import Toast
-import { getStorageWarningLevel } from "../utils/storageMonitor";
+import { getAsyncStorageWarningLevel } from "../utils/storageMonitor";
+import { ConfirmModal } from "./ConfirmModal";
 
 interface ImageUploaderProps {
   label: string;
   value?: string;
   onChange: (base64: string | undefined) => void;
   maxHeight?: string; // e.g. "h-32" for logos, "h-16" for signatures
+  onConfirmOpenChange?: (open: boolean) => void;
 }
 
-export function ImageUploader({ label, value, onChange, maxHeight = "h-32" }: ImageUploaderProps) {
+export function ImageUploader({
+  label,
+  value,
+  onChange,
+  maxHeight = "h-32",
+  onConfirmOpenChange,
+}: ImageUploaderProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const { showToast } = useToast(); // ✅ Hook
+  const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
+  const isPaperAsset = /signature|logo|crest/i.test(label);
+
+  const onConfirmOpenChangeRef = useRef(onConfirmOpenChange);
+  useEffect(() => {
+    onConfirmOpenChangeRef.current = onConfirmOpenChange;
+  });
+  useEffect(() => {
+    return () => {
+      onConfirmOpenChangeRef.current?.(false);
+    };
+  }, []);
+
+  const setRemoveConfirmOpen = (open: boolean) => {
+    setShowRemoveConfirm(open);
+    onConfirmOpenChangeRef.current?.(open);
+  };
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     // 0. Check storage before allowing upload
-    const storageLevel = getStorageWarningLevel();
+    const storageLevel = await getAsyncStorageWarningLevel();
     if (storageLevel === "critical") {
       showToast(
         "Storage full! Please export data and clear old students before uploading images.",
@@ -50,6 +75,10 @@ export function ImageUploader({ label, value, onChange, maxHeight = "h-32" }: Im
   // Helper to remove image
   const handleRemove = (e: React.MouseEvent) => {
     e.stopPropagation(); // Prevent triggering the file picker
+    setRemoveConfirmOpen(true);
+  };
+
+  const confirmRemove = () => {
     onChange(undefined);
     if (inputRef.current) inputRef.current.value = ""; // Reset input
   };
@@ -59,8 +88,24 @@ export function ImageUploader({ label, value, onChange, maxHeight = "h-32" }: Im
       <span className="text-muted text-xs font-bold uppercase">{label}</span>
 
       <div
+        role="button"
+        tabIndex={0}
+        aria-label={`Upload ${label}`}
         onClick={() => inputRef.current?.click()}
-        className={`w-full ${maxHeight} group bg-background relative flex cursor-pointer items-center justify-center overflow-hidden rounded-lg border-2 border-dashed border-gray-300 transition-colors hover:border-blue-400`}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            inputRef.current?.click();
+          }
+        }}
+        data-paper-surface={value && isPaperAsset ? "true" : undefined}
+        className={`w-full ${maxHeight} group relative flex cursor-pointer items-center justify-center overflow-hidden rounded-lg border-2 border-dashed transition-colors hover:border-blue-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 focus:outline-none ${
+          value
+            ? isPaperAsset
+              ? "border-border-strong bg-white dark:bg-slate-100"
+              : "border-border-strong bg-subtle dark:bg-elevated"
+            : "border-border-strong bg-background"
+        }`}
       >
         {value ? (
           // ✅ SHOW IMAGE
@@ -68,8 +113,8 @@ export function ImageUploader({ label, value, onChange, maxHeight = "h-32" }: Im
         ) : (
           // ✅ SHOW EMPTY STATE (Using ImageIcon here)
           <div className="p-4 text-center">
-            <ImageIcon className="mx-auto mb-1 h-6 w-6 text-gray-300" />
-            <span className="text-xs font-medium text-gray-400">Click to Upload</span>
+            <ImageIcon className="text-muted mx-auto mb-1 h-6 w-6 opacity-60" />
+            <span className="text-muted text-xs font-medium">Click to Upload</span>
           </div>
         )}
 
@@ -79,7 +124,7 @@ export function ImageUploader({ label, value, onChange, maxHeight = "h-32" }: Im
         </div>
       </div>
 
-      <p className="text-[10px] text-gray-400">
+      <p className="text-muted text-xs">
         {label.includes("Signature")
           ? "Tip: Sign on plain white paper and crop closely."
           : "Tip: Auto-compressed for performance."}
@@ -99,11 +144,21 @@ export function ImageUploader({ label, value, onChange, maxHeight = "h-32" }: Im
         <button
           type="button"
           onClick={handleRemove}
-          className="flex items-center gap-1 self-start text-[10px] font-bold text-red-500 hover:text-red-700"
+          className="inline-flex items-center gap-1 self-start rounded-md px-2.5 py-1.5 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
         >
-          <X className="h-3 w-3" /> Remove Image
+          <X className="h-3.5 w-3.5" /> Remove Image
         </button>
       )}
+
+      <ConfirmModal
+        isOpen={showRemoveConfirm}
+        title={`Remove ${label}?`}
+        message={`This will remove the uploaded ${label.toLowerCase()}. You can upload a new image at any time.`}
+        confirmText="Yes, Remove"
+        isDangerous={true}
+        onClose={() => setRemoveConfirmOpen(false)}
+        onConfirm={confirmRemove}
+      />
     </div>
   );
 }

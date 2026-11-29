@@ -18,6 +18,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 export function Button({
   variant = "primary",
   size = "md",
+  type = "button",
   children,
   className = "",
   isLoading = false,
@@ -27,15 +28,17 @@ export function Button({
 }: ButtonProps) {
   // Base styles applied to all buttons
   const baseStyles =
-    "inline-flex items-center justify-center gap-2 rounded-lg font-bold transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-50";
+    "inline-flex items-center justify-center gap-2 rounded-lg font-bold transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text focus-visible:ring-offset-2 focus-visible:ring-offset-surface";
 
   // Variant styles
   const variantStyles: Record<ButtonVariant, string> = {
     primary: "bg-primary hover:bg-primary/90 text-white shadow-sm",
     danger: "bg-danger hover:bg-danger/90 text-white shadow-sm",
-    secondary: "bg-background hover:bg-gray-100 border border-gray-200 text-gray-700",
-    ghost: "hover:bg-gray-100 text-gray-700",
-    outline: "border border-gray-300 bg-white hover:bg-background text-gray-700 transition-colors",
+    secondary:
+      "bg-background hover:bg-gray-100 dark:hover:bg-subtle border border-border text-secondary",
+    ghost: "hover:bg-gray-100 dark:hover:bg-subtle text-secondary",
+    outline:
+      "border border-border-strong bg-surface hover:bg-background text-secondary transition-colors",
   };
 
   // Size styles
@@ -50,6 +53,7 @@ export function Button({
 
   return (
     <button
+      type={type}
       className={`${baseStyles} ${variantStyles[variant]} ${sizeStyles[size]} ${widthStyles} ${className}`}
       disabled={disabled || isLoading}
       {...props}

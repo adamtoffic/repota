@@ -7,6 +7,7 @@ const storage = vi.hoisted(() => ({
   loadFromStorage: vi.fn(),
   loadFromStorageResult: vi.fn(),
   saveToStorage: vi.fn(),
+  saveEntriesToStorage: vi.fn(),
   migrateFromLocalStorage: vi.fn(),
   createBackupHeartbeat: vi.fn(),
 }));
@@ -17,6 +18,7 @@ vi.mock("../utils/idbStorage", () => ({
     SETTINGS: "ges_v1_settings",
   },
   getStorageType: vi.fn(() => "indexeddb"),
+  subscribeToStorageSync: vi.fn(() => () => {}),
   ...storage,
 }));
 
@@ -39,11 +41,19 @@ vi.mock("../utils/dataProtection", () => ({
 }));
 
 import { SchoolProvider, MIGRATION_WAIT_TIMEOUT_MS } from "../context/SchoolContext";
+import { SettingsFormProvider } from "../context/SettingsFormContext";
 import { hasUnsavedChanges, setUnsavedChanges } from "../utils/preloadErrorHandler";
 import { useSchoolData } from "../hooks/useSchoolData";
+import { useSettingsForm } from "../hooks/useSettingsForm";
+import { AutoSaveIndicator } from "../components/AutoSaveIndicator";
 import { DataGate } from "../components/DataGate";
+import { AcademicSessionSection } from "../components/settings/AcademicSessionSection";
+import { ReportTemplateSection } from "../components/settings/ReportTemplateSection";
+import { SchoolIdentitySection } from "../components/settings/SchoolIdentitySection";
+import { SecurityBackupSection } from "../components/settings/SecurityBackupSection";
+import { SettingsStatusBanners } from "../components/settings/SettingsStatusBanners";
+import { PageHeader } from "../components/ui/PageHeader";
 import { Dashboard } from "../pages/Dashboard";
-import { Settings } from "../pages/Settings";
 
 const seededSettings: SchoolSettings = {
   schoolName: "Seeded Academy",
@@ -94,11 +104,36 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+function SettingsHarnessContent() {
+  const { committedSchoolName, isSaving, lastSaved } = useSettingsForm();
+  return (
+    <div className="bg-background flex min-h-screen flex-col font-sans">
+      <PageHeader schoolName={committedSchoolName} />
+      <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6">
+        <SettingsStatusBanners />
+        <SchoolIdentitySection />
+        <AcademicSessionSection />
+        <ReportTemplateSection />
+        <SecurityBackupSection />
+      </main>
+      <AutoSaveIndicator isSaving={isSaving} lastSaved={lastSaved} />
+    </div>
+  );
+}
+
+function SettingsTestHarness() {
+  return (
+    <SettingsFormProvider>
+      <SettingsHarnessContent />
+    </SettingsFormProvider>
+  );
+}
+
 function renderSettings() {
   return render(
     <SchoolProvider>
       <DataGate>
-        <Settings />
+        <SettingsTestHarness />
       </DataGate>
     </SchoolProvider>,
   );
@@ -142,7 +177,7 @@ function renderSettingsWithStudentAction() {
   return render(
     <SchoolProvider>
       <DataGate>
-        <Settings />
+        <SettingsTestHarness />
       </DataGate>
       <AddStudentAction />
     </SchoolProvider>,
@@ -163,6 +198,7 @@ describe("Settings cold start", () => {
     storage.loadFromStorage.mockReset();
     storage.loadFromStorageResult.mockReset();
     storage.saveToStorage.mockReset();
+    storage.saveEntriesToStorage.mockReset();
     storage.createBackupHeartbeat.mockReset();
     storage.migrateFromLocalStorage.mockReset();
     storage.migrateFromLocalStorage.mockResolvedValue({
@@ -170,6 +206,7 @@ describe("Settings cold start", () => {
       studentsCount: 0,
     });
     storage.saveToStorage.mockResolvedValue(true);
+    storage.saveEntriesToStorage.mockResolvedValue(true);
     storage.loadFromStorageResult.mockImplementation(async (key: string) => {
       const value = await storage.loadFromStorage(key);
       return value == null ? { status: "empty" } : { status: "found", value };
@@ -199,7 +236,7 @@ describe("Settings cold start", () => {
     renderDashboard();
 
     expect(screen.getByText("Loading Repota...")).toBeInTheDocument();
-    expect(screen.queryByText("Welcome to your new Class Dashboard!")).not.toBeInTheDocument();
+    expect(screen.queryByText("Welcome to your new class!")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add your first student" })).not.toBeInTheDocument();
 
     await act(async () => {
@@ -627,7 +664,7 @@ describe("Settings cold start", () => {
     const { rerender } = render(
       <SchoolProvider isLocked={false}>
         <DataGate>
-          <Settings />
+          <SettingsTestHarness />
         </DataGate>
       </SchoolProvider>,
     );
@@ -643,7 +680,7 @@ describe("Settings cold start", () => {
     rerender(
       <SchoolProvider isLocked={true}>
         <DataGate>
-          <Settings />
+          <SettingsTestHarness />
         </DataGate>
       </SchoolProvider>,
     );
@@ -657,7 +694,7 @@ describe("Settings cold start", () => {
     render(
       <SchoolProvider isLocked={false}>
         <DataGate>
-          <Settings />
+          <SettingsTestHarness />
         </DataGate>
       </SchoolProvider>,
     );
@@ -752,14 +789,17 @@ describe("Settings cold start", () => {
     fireEvent.click(screen.getByRole("button", { name: "Trigger Start Fresh" }));
     fireEvent.click(screen.getByRole("button", { name: "Start fresh", exact: true }));
 
-    expect(storage.saveToStorage).not.toHaveBeenCalled();
+    expect(storage.saveEntriesToStorage).not.toHaveBeenCalled();
 
     await act(async () => {
       migrationDeferred.resolve({ success: false });
       await vi.advanceTimersByTimeAsync(100);
     });
 
-    expect(storage.saveToStorage).toHaveBeenCalledWith("ges_v1_settings", expect.any(Object));
+    expect(storage.saveEntriesToStorage).toHaveBeenCalledWith([
+      { key: "ges_v1_students", value: [] },
+      { key: "ges_v1_settings", value: expect.any(Object) },
+    ]);
   });
 
   it("disables Try again, Start fresh, and Load Class File while a recovery action is active", async () => {
@@ -853,7 +893,7 @@ describe("Settings cold start", () => {
     storage.initStorage.mockResolvedValue(undefined);
     storage.migrateFromLocalStorage.mockResolvedValue({ success: false });
     const saveDeferred = deferred<boolean>();
-    storage.saveToStorage.mockReturnValue(saveDeferred.promise);
+    storage.saveEntriesToStorage.mockReturnValue(saveDeferred.promise);
 
     function TestConsumer() {
       const { startFresh, activeRecoveryAction } = useSchoolData();
@@ -884,7 +924,7 @@ describe("Settings cold start", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(storage.saveToStorage).toHaveBeenCalled();
+    expect(storage.saveEntriesToStorage).toHaveBeenCalled();
     expect(screen.getByTestId("recovery-action")).toHaveTextContent("fresh");
 
     // Lock while saves are still in-flight: ownership must stay "fresh"
@@ -1039,40 +1079,7 @@ describe("Settings cold start", () => {
     expect(hasUnsavedChanges()).toBe(true);
   });
 
-  it("preserves reset baseline when Reset confirmation opens before debounced autosave settles", async () => {
-    storage.initStorage.mockResolvedValue(undefined);
-    storage.loadFromStorage
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce(seededSettings);
-
-    renderSettings();
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-      vi.advanceTimersByTime(600);
-      await Promise.resolve();
-    });
-
-    const mottoInput = screen.getByDisplayValue("Learn and Lead");
-    fireEvent.change(mottoInput, { target: { value: "Draft Motto" } });
-    expect(mottoInput).toHaveValue("Draft Motto");
-
-    // Click Reset immediately before 500ms autosave runs
-    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    expect(screen.getByText("Discard Changes?")).toBeInTheDocument();
-
-    // Advance past debounce window while modal is open
-    await act(async () => {
-      vi.advanceTimersByTime(700);
-      await Promise.resolve();
-    });
-
-    // Confirm Reset: must restore original seeded baseline, not "Draft Motto"
-    fireEvent.click(screen.getByRole("button", { name: "Yes, Discard Changes" }));
-    expect(screen.getByDisplayValue("Learn and Lead")).toBeInTheDocument();
-  });
-
-  it("applies deferred autosave baseline on cancelled Reset and restores it on a subsequent Reset", async () => {
+  it("tracks settings-draft unsaved status during 500ms debounce without rendering a header Reset button", async () => {
     storage.initStorage.mockResolvedValue(undefined);
     storage.loadFromStorage
       .mockResolvedValueOnce([])
@@ -1088,32 +1095,19 @@ describe("Settings cold start", () => {
 
     const mottoInput = screen.getByDisplayValue("Learn and Lead");
     fireEvent.change(mottoInput, { target: { value: "Autosaved Motto" } });
-
-    // Fire 500ms debounce so setSettings runs and queues the baseline RAF, without flushing RAF yet
-    await act(async () => {
-      vi.advanceTimersByTime(500);
-      await Promise.resolve();
-    });
-
-    // Open Reset before RAF settles, then cancel it
-    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    expect(screen.getByText("Discard Changes?")).toBeInTheDocument();
-
-    await act(async () => {
-      vi.advanceTimersByTime(50);
-      await Promise.resolve();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.getByDisplayValue("Autosaved Motto")).toBeInTheDocument();
+    expect(mottoInput).toHaveValue("Autosaved Motto");
+    expect(hasUnsavedChanges()).toBe(true);
     expect(screen.queryByRole("button", { name: "Reset" })).not.toBeInTheDocument();
 
-    // Now make a transient edit and confirm Reset: must restore "Autosaved Motto"
-    fireEvent.change(screen.getByDisplayValue("Autosaved Motto"), {
-      target: { value: "Temporary Edit" },
+    // Advance past both 500ms debounces (SettingsFormContext -> SchoolContext -> storage)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(550);
     });
-    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    fireEvent.click(screen.getByRole("button", { name: "Yes, Discard Changes" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(550);
+    });
+
+    expect(hasUnsavedChanges()).toBe(false);
     expect(screen.getByDisplayValue("Autosaved Motto")).toBeInTheDocument();
   });
 

@@ -1,17 +1,25 @@
 import { RouterProvider } from "@tanstack/react-router";
 import { router } from "./router";
-import { Toaster } from "sonner";
+import { Toaster, toast } from "sonner";
 import { SchoolProvider } from "./context/SchoolContext";
+import { ThemeProvider } from "./context/ThemeContext";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { OfflineDetector } from "./components/OfflineDetector";
 import { PwaInstallPrompt } from "./components/PwaInstallPrompt";
-import { useState, useEffect, useCallback, useRef } from "react";
-import { isPinConfigured } from "./utils/pinSecurity";
+import { Suspense, useState, useEffect, useCallback, useRef } from "react";
+import { PIN_CONFIG_CHANGED_EVENT, isPinConfigured } from "./utils/pinSecurity";
 import { LockScreen } from "./components/LockScreen";
-import { PinRecovery } from "./components/PinRecovery";
+import { lazyWithRetry } from "./utils/lazyWithRetry";
 import { useIdleTimer } from "./hooks/useIdleTimer";
-import { useSchoolData } from "./hooks/useSchoolData";
+
+const PinRecovery = lazyWithRetry(() =>
+  import("./components/PinRecovery").then((module) => ({ default: module.PinRecovery })),
+);
+import { useSchoolSettings } from "./hooks/useSchoolData";
+import { useTheme } from "./hooks/useTheme";
 import { PRINT_STARTED_EVENT } from "./utils/printHandler";
+import { getStorageType, STORAGE_QUOTA_EXCEEDED_EVENT } from "./utils/idbStorage";
+import { captureEvent } from "./utils/analytics";
 
 export const HIDDEN_LOCK_GRACE_MS = 30_000;
 export const PRINT_LOCK_SUPPRESSION_MS = 2 * 60_000;
@@ -24,11 +32,13 @@ function AppContent({
   setIsLocked?: React.Dispatch<React.SetStateAction<boolean>>;
 } = {}) {
   const [localIsLocked, setLocalIsLocked] = useState(() => isPinConfigured());
+  const [pinConfigured, setPinConfigured] = useState(() => isPinConfigured());
   const isLocked = propIsLocked ?? localIsLocked;
   const setIsLocked = propSetIsLocked ?? setLocalIsLocked;
   const [showRecovery, setShowRecovery] = useState(false);
   const [isTransitioning, setIsTransitioning] = useState(false);
-  const { settings } = useSchoolData();
+  const settings = useSchoolSettings();
+  const { resolvedTheme } = useTheme();
   const rawTimeout = settings.autoLockTimeout;
   const timeoutMinutes =
     typeof rawTimeout === "number" &&
@@ -43,6 +53,17 @@ function AppContent({
   const printTimeoutRef = useRef<number | null>(null);
   const [isPrintSuppressed, setIsPrintSuppressed] = useState(false);
 
+  useEffect(() => {
+    const syncPinConfigured = () => setPinConfigured(isPinConfigured());
+    syncPinConfigured();
+    window.addEventListener(PIN_CONFIG_CHANGED_EVENT, syncPinConfigured);
+    window.addEventListener("storage", syncPinConfigured);
+    return () => {
+      window.removeEventListener(PIN_CONFIG_CHANGED_EVENT, syncPinConfigured);
+      window.removeEventListener("storage", syncPinConfigured);
+    };
+  }, []);
+
   // Auto-lock after idle time
   const handleIdle = useCallback(() => {
     if (isPinConfigured() && !isLocked && !printInProgressRef.current) {
@@ -53,7 +74,7 @@ function AppContent({
   useIdleTimer({
     timeout: idleTimeout,
     onIdle: handleIdle,
-    enabled: isPinConfigured() && !isLocked && !isPrintSuppressed,
+    enabled: pinConfigured && !isLocked && !isPrintSuppressed,
   });
 
   // Lock app when it becomes hidden (user switches tabs/apps)
@@ -97,12 +118,24 @@ function AppContent({
       }
     };
 
+    const handleStorageQuotaExceeded = (event: Event) => {
+      const detail = (event as CustomEvent<{ message?: string }>).detail;
+      toast.error(
+        detail?.message ||
+          "Storage full: cannot save latest changes. Save a .repota backup and clear old photos.",
+        { id: "storage-quota-exceeded", duration: 8000 },
+      );
+      captureEvent("Storage_Quota_Exceeded", { storage_type: getStorageType() });
+    };
+
     window.addEventListener(PRINT_STARTED_EVENT, markPrintInProgress);
     window.addEventListener("beforeprint", markPrintInProgress);
+    window.addEventListener(STORAGE_QUOTA_EXCEEDED_EVENT, handleStorageQuotaExceeded);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       window.removeEventListener(PRINT_STARTED_EVENT, markPrintInProgress);
       window.removeEventListener("beforeprint", markPrintInProgress);
+      window.removeEventListener(STORAGE_QUOTA_EXCEEDED_EVENT, handleStorageQuotaExceeded);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (printTimeoutRef.current !== null) {
         window.clearTimeout(printTimeoutRef.current);
@@ -118,26 +151,26 @@ function AppContent({
     }, 300);
   };
 
-  // Show recovery modal if user forgot PIN
-  if (showRecovery) {
-    return (
-      <ErrorBoundary>
-        <PinRecovery
-          onComplete={() => {
-            setShowRecovery(false);
-            handleUnlock();
-          }}
-          onCancel={() => setShowRecovery(false)}
-        />
-      </ErrorBoundary>
-    );
-  }
-
-  // Show lock screen if PIN is enabled and app is locked
+  // Show lock screen (kept mounted behind PinRecovery so backdrop blur layers cleanly)
   if (isLocked) {
     return (
       <ErrorBoundary>
-        <LockScreen onUnlock={handleUnlock} onForgotPin={() => setShowRecovery(true)} />
+        <LockScreen
+          paused={showRecovery}
+          onUnlock={handleUnlock}
+          onForgotPin={() => setShowRecovery(true)}
+        />
+        {showRecovery && (
+          <Suspense fallback={null}>
+            <PinRecovery
+              onComplete={() => {
+                setShowRecovery(false);
+                handleUnlock();
+              }}
+              onCancel={() => setShowRecovery(false)}
+            />
+          </Suspense>
+        )}
       </ErrorBoundary>
     );
   }
@@ -147,9 +180,16 @@ function AppContent({
       <div
         className={`transition-opacity duration-300 ${isTransitioning ? "opacity-0" : "opacity-100"}`}
       >
-        {/* Sonner Toaster - positioned at bottom-right */}
+        {/* Sonner Toaster - top-center so it never overlaps the mobile bottom nav */}
         <Toaster
-          position="bottom-right"
+          theme={resolvedTheme}
+          position="top-center"
+          offset={{ top: "calc(env(safe-area-inset-top, 0px) + 0.75rem)" }}
+          mobileOffset={{
+            top: "calc(env(safe-area-inset-top, 0px) + 0.75rem)",
+            left: "1rem",
+            right: "1rem",
+          }}
           toastOptions={{
             className: "print:hidden",
             style: {
@@ -176,9 +216,11 @@ function App() {
   const [isLocked, setIsLocked] = useState(() => isPinConfigured());
   return (
     <ErrorBoundary>
-      <SchoolProvider isLocked={isLocked}>
-        <AppContent isLocked={isLocked} setIsLocked={setIsLocked} />
-      </SchoolProvider>
+      <ThemeProvider>
+        <SchoolProvider isLocked={isLocked}>
+          <AppContent isLocked={isLocked} setIsLocked={setIsLocked} />
+        </SchoolProvider>
+      </ThemeProvider>
     </ErrorBoundary>
   );
 }

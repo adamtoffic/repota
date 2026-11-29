@@ -1,68 +1,247 @@
 @import "tailwindcss";
 
-@theme {
-  /* 🔵 BRAND: Navy Blue (#1E3A8A) */
-  --color-primary: #1e3a8a;
-  --color-primary-foreground: #ffffff;
+@custom-variant dark (&:where(.dark, .dark *));
 
-  /* 🟡 ACCENT: Ghana Gold (#FCD34D) */
-  --color-accent: #fcd34d;
-  --color-accent-foreground: #1e3a8a; /* Navy text on gold background looks best */
-
-  /* 🔴 DANGER: Ghana Red (#DC2626) */
-  --color-danger: #dc2626;
-  --color-danger-foreground: #ffffff;
-
-  /* 🟢 SUCCESS: Green (#16A34A) */
-  --color-success: #16a34a;
-  --color-success-foreground: #ffffff;
-
-  /* ⚫ SURFACE COLORS - Light Mode */
-  --color-background: #f9fafb; /* gray-50 */
-  --color-surface: #ffffff; /* white */
-  --color-main: #0f172a; /* slate-900 */
-  --color-muted: #64748b; /* slate-500 */
-
-  /* 🔤 FONT STACK */
-  --font-sans: "Inter", system-ui, sans-serif;
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./assets/fonts/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+    U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 :root {
+  --brand-primary: #1e3a8a;
+  --brand-primary-foreground: #ffffff;
+  --brand-primary-text: #1e3a8a;
+  --brand-accent: #fcd34d;
+  --brand-accent-foreground: #1e3a8a;
+  --brand-gold-text: #a16207;
+  --status-danger: #dc2626;
+  --status-danger-foreground: #ffffff;
+  --status-success: #15803d;
+  --status-success-foreground: #ffffff;
+  --surface-canvas: #f7f7f5;
+  --surface-card: #ffffff;
+  --surface-subtle: #f1f0ec;
+  --surface-elevated: #ffffff;
+  --surface-input: #fafaf8;
+  --surface-glass: rgba(255, 255, 255, 0.90);
+  --surface-dock: rgba(255, 255, 255, 0.92);
+  --shadow-card: 0 1px 2px rgba(20, 24, 31, 0.04), 0 1px 3px rgba(20, 24, 31, 0.03);
+  --shadow-elevated: 0 12px 32px -8px rgba(20, 24, 31, 0.12), 0 2px 6px rgba(20, 24, 31, 0.05);
+  --border-default: #e6e4de;
+  --border-subtle: #efede8;
+  --border-strong: #8a8882;
+  --text-primary: #14181f;
+  --text-secondary: #374151;
+  --text-muted: #525866;
   --font-serif: "Times New Roman", Times, serif;
 }
 
-/* iOS specific fixes for better mobile experience */
+:root.dark {
+  --brand-primary: #2e52b5;
+  --brand-primary-foreground: #ffffff;
+  --brand-primary-text: #7aa7ff;
+  --brand-accent: #f59e0b;
+  --brand-accent-foreground: #0b101b;
+  --brand-gold-text: #fbbf24;
+  --status-danger: #dc2626;
+  --status-danger-foreground: #ffffff;
+  --status-success: #22c55e;
+  --status-success-foreground: #0b101b;
+  --surface-canvas: #0b101b;
+  --surface-card: #121927;
+  --surface-subtle: #182133;
+  --surface-elevated: #1e293e;
+  --surface-input: #0e1422;
+  --surface-glass: rgba(11, 16, 27, 0.88);
+  --surface-dock: rgba(18, 25, 39, 0.92);
+  --shadow-card: inset 0 1px 0 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-elevated: 0 24px 60px rgba(0, 0, 0, 0.62), inset 0 1px 0 0 rgba(255, 255, 255, 0.07);
+  --border-default: #222e44;
+  --border-subtle: #1a2436;
+  --border-strong: #5b7092;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #93a3bd;
+}
+
+@theme inline {
+  --color-primary: var(--brand-primary);
+  --color-primary-foreground: var(--brand-primary-foreground);
+  --color-primary-text: var(--brand-primary-text);
+
+  --color-accent: var(--brand-accent);
+  --color-accent-foreground: var(--brand-accent-foreground);
+  --color-gold-text: var(--brand-gold-text);
+
+  --color-danger: var(--status-danger);
+  --color-danger-foreground: var(--status-danger-foreground);
+
+  --color-success: var(--status-success);
+  --color-success-foreground: var(--status-success-foreground);
+
+  --color-background: var(--surface-canvas);
+  --color-surface: var(--surface-card);
+  --color-subtle: var(--surface-subtle);
+  --color-elevated: var(--surface-elevated);
+  --color-input: var(--surface-input);
+  --color-border: var(--border-default);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-main: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--surface-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  :where(a, button) {
+    touch-action: manipulation;
+  }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 2px solid var(--brand-primary-text);
+    outline-offset: 2px;
+  }
+
+  input[type="date"] {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    -webkit-appearance: none;
+    appearance: none;
+    text-align: left;
+  }
+
+  input[type="date"]::-webkit-date-and-time-value {
+    text-align: left;
+    margin: 0;
+  }
+
+  :root {
+    scrollbar-color: #d6d3cb #f7f7f5;
+  }
+
+  :root.dark {
+    scrollbar-color: #324360 #0b101b;
+  }
+
+  :root.dark ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  :root.dark ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  :root.dark ::-webkit-scrollbar-thumb {
+    background-color: #2c3b57;
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  :root.dark ::-webkit-scrollbar-thumb:hover {
+    background-color: #3f5275;
+  }
+}
+
+/* Lock printable report cards, template previews, and off-screen PDF stages to light paper */
+@layer components {
+  .report-page,
+  [data-paper-surface="true"] {
+    --brand-primary: #1e3a8a;
+    --brand-primary-foreground: #ffffff;
+    --brand-primary-text: #1e3a8a;
+    --brand-accent: #fcd34d;
+    --brand-accent-foreground: #1e3a8a;
+    --status-danger: #dc2626;
+    --status-danger-foreground: #ffffff;
+    --status-success: #16a34a;
+    --status-success-foreground: #ffffff;
+    --surface-canvas: #f9fafb;
+    --surface-card: #ffffff;
+    --surface-subtle: #f3f4f6;
+    --surface-elevated: #ffffff;
+    --surface-input: #ffffff;
+    --border-default: #e5e7eb;
+    --border-subtle: #f3f4f6;
+    --border-strong: #d1d5db;
+    --text-primary: #0f172a;
+    --text-secondary: #334155;
+    --text-muted: #64748b;
+    color-scheme: light;
+  }
+
+  .report-page {
+    width: 210mm;
+    min-height: 297mm;
+    background: white;
+    box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+    margin: 0 auto;
+    position: relative;
+    color: black;
+    box-sizing: border-box;
+  }
+
+  .watermark {
+    position: absolute;
+    inset: 0;
+    background-image: url("/assets/coat-of-arms.png");
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 60%;
+    opacity: 0.05;
+    pointer-events: none;
+    z-index: 0;
+  }
+}
+
+/* iOS specific fixes for better mobile experience — single document scroll container */
 html {
-  height: 100%;
-  height: -webkit-fill-available;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
   min-height: 100vh;
-  min-height: -webkit-fill-available;
-  overflow-x: hidden;
+  min-height: 100dvh;
+  overflow-x: clip;
   position: relative;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Fix iOS input zoom issue */
-input,
-textarea,
-select {
-  font-size: 16px !important; /* Prevents iOS zoom on focus */
+/* Fix iOS input zoom on mobile without crushing larger PIN/code inputs or desktop selects */
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
+  input:not([data-large-input="true"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
+  input[type="date"] {
+    min-height: 2.75rem;
+  }
 }
 
-/* Prevent body scroll when modal is open */
-body.modal-open {
-  overflow: hidden;
-  position: fixed;
-  width: 100%;
-}
-
-/* Ensure modals are always positioned correctly */
-[class*="fixed"][class*="inset-0"][class*="z-"] {
+/* Ensure unprefixed fixed-backdrop modals stay positioned cleanly without hijacking responsive md:fixed sheets */
+[class~="fixed"][class~="inset-0"][class*="z-"] {
   position: fixed !important;
   top: 0 !important;
   left: 0 !important;
@@ -71,6 +250,10 @@ body.modal-open {
 }
 
 @layer utilities {
+  .font-arabic {
+    font-family:
+      "Traditional Arabic", "Geeza Pro", "Noto Naskh Arabic", "Tahoma", var(--font-sans);
+  }
   .print-only {
     display: none;
   }
@@ -86,40 +269,36 @@ body.modal-open {
   .safe-top {
     padding-top: max(env(safe-area-inset-top), 0px);
   }
-
-  /* Combined padding for fixed headers */
-  .safe-top-fixed {
-    padding-top: calc(env(safe-area-inset-top) + 0.75rem);
-  }
   .safe-bottom {
     padding-bottom: env(safe-area-inset-bottom);
   }
-  .safe-left {
-    padding-left: env(safe-area-inset-left);
-  }
-  .safe-right {
-    padding-right: env(safe-area-inset-right);
-  }
-  .safe-x {
-    padding-left: env(safe-area-inset-left);
-    padding-right: env(safe-area-inset-right);
-  }
-  .safe-y {
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  .safe-all {
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
-      env(safe-area-inset-left);
+  .safe-bottom-floating {
+    padding-bottom: max(0.625rem, calc(env(safe-area-inset-bottom, 0px) - 0.875rem));
   }
 
-  /* 🎨 GRADIENT UTILITIES */
-  .gradient-shine {
-    background: linear-gradient(135deg, var(--color-primary) 0%, #3b82f6 100%);
+  /* Bottom navigation bar clearance for standalone PWAs (60px floating dock + tightened safe-area gap) */
+  .bottom-safe-nav {
+    bottom: calc(4.75rem + max(0.625rem, calc(env(safe-area-inset-bottom, 0px) - 0.875rem)));
   }
+  .pb-safe-nav {
+    padding-bottom: calc(5.25rem + max(0.625rem, calc(env(safe-area-inset-bottom, 0px) - 0.875rem)));
+  }
+  @media (min-width: 768px) {
+    .bottom-safe-nav {
+      bottom: 1.5rem;
+    }
+    .pb-safe-nav {
+      padding-bottom: 0;
+    }
+  }
+}
 
-  .gradient-gold {
-    background: linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%);
+@media (max-width: 767px) {
+  html[data-mobile-sheet-open="true"] [data-hide-on-mobile-sheet="true"] {
+    display: none !important;
+  }
+  html[data-mobile-sheet-open="true"] .pb-safe-nav {
+    padding-bottom: 0;
   }
 }
 
@@ -153,25 +332,171 @@ body.modal-open {
   }
 }
 
-/* Animation Classes - Lightweight & Fast */
-.animate-slide-in-up {
-  animation: slideUp 0.2s ease-out;
+@keyframes pageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.animate-slide-in-down {
-  animation: fadeIn 0.2s ease-out;
+@keyframes sheetUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
-.animate-fade-in {
-  animation: fadeIn 0.2s ease-out;
+@keyframes slideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.animate-scale-in {
-  animation: fadeIn 0.2s ease-out;
+@keyframes dotPop {
+  0% {
+    opacity: 0.4;
+    transform: scale(0.5);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  15%,
+  45%,
+  75% {
+    transform: translateX(-8px);
+  }
+  30%,
+  60%,
+  90% {
+    transform: translateX(8px);
+  }
 }
 
 .animate-shimmer {
   animation: shimmer 2s linear infinite;
+}
+
+@utility animate-page-enter {
+  animation: pageEnter 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@utility animate-sheet-up {
+  animation: sheetUp 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 📊 GPU-COMPOSITED CHART ANIMATIONS (0 React setState calls) */
+@keyframes chartBarGrow {
+  from {
+    opacity: 0;
+    transform: scaleY(0.06);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes chartPieEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.86) rotate(-6deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes chartRadarEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes chartLineEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.chart-gpu-bars .recharts-bar-rectangle {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: chartBarGrow 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.chart-gpu-bars .recharts-bar-rectangle:nth-child(2) {
+  animation-delay: 20ms;
+}
+.chart-gpu-bars .recharts-bar-rectangle:nth-child(3) {
+  animation-delay: 40ms;
+}
+.chart-gpu-bars .recharts-bar-rectangle:nth-child(4) {
+  animation-delay: 60ms;
+}
+.chart-gpu-bars .recharts-bar-rectangle:nth-child(5) {
+  animation-delay: 80ms;
+}
+.chart-gpu-bars .recharts-bar-rectangle:nth-child(6) {
+  animation-delay: 100ms;
+}
+.chart-gpu-bars .recharts-bar-rectangle:nth-child(7) {
+  animation-delay: 120ms;
+}
+.chart-gpu-bars .recharts-bar-rectangle:nth-child(8) {
+  animation-delay: 140ms;
+}
+
+.chart-gpu-bars .recharts-label-list,
+.chart-gpu-bars .recharts-line {
+  animation: chartLineEnter 0.38s cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
+}
+
+.chart-gpu-pie .recharts-pie {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chartPieEnter 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.chart-gpu-radar .recharts-radar-polygon {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chartRadarEnter 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Respect user's motion preferences */
@@ -187,7 +512,7 @@ body.modal-open {
 
 /* ✅ PWA INTERACTION OPTIMIZATION (iOS + Android) */
 button,
-a[role="button"],
+a,
 [role="button"] {
   /* Eliminate 300ms tap delay on mobile */
   touch-action: manipulation;
@@ -195,12 +520,13 @@ a[role="button"],
   /* Remove iOS tap highlight (we use our own active states) */
   -webkit-tap-highlight-color: transparent;
 
-  /* Prevent iOS callout menu on long-press for buttons only */
+  /* Prevent iOS callout menu on long-press */
   -webkit-touch-callout: none;
 }
 
-/* Prevent text selection on buttons during interaction */
-button {
+/* Prevent text selection on buttons and nav links during interaction */
+button,
+nav a {
   -webkit-user-select: none;
   user-select: none;
 }
@@ -216,17 +542,52 @@ a[role="button"]:active {
 @media print {
   @page {
     size: A4 portrait;
-    margin: 0; /* Tells browser: "I'll handle the margins" */
+    margin: 0mm;
+  }
+
+  :root,
+  :root.dark {
+    --brand-primary: #1e3a8a;
+    --brand-primary-foreground: #ffffff;
+    --brand-primary-text: #1e3a8a;
+    --brand-accent: #fcd34d;
+    --brand-accent-foreground: #1e3a8a;
+    --status-danger: #dc2626;
+    --status-danger-foreground: #ffffff;
+    --status-success: #16a34a;
+    --status-success-foreground: #ffffff;
+    --surface-canvas: #ffffff;
+    --surface-card: #ffffff;
+    --surface-subtle: #f3f4f6;
+    --surface-elevated: #ffffff;
+    --surface-input: #ffffff;
+    --border-default: #e5e7eb;
+    --border-subtle: #f3f4f6;
+    --border-strong: #d1d5db;
+    --text-primary: #0f172a;
+    --text-secondary: #334155;
+    --text-muted: #64748b;
+    color-scheme: light;
   }
 
   html,
   body {
-    width: 210mm;
+    width: 210mm !important;
+    height: auto !important;
+    min-height: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
-    background: white;
+    overflow: visible !important;
+    background: white !important;
+    color: #0f172a;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    color-adjust: exact !important;
   }
 
   /* Hide UI */
@@ -240,31 +601,30 @@ a[role="button"]:active {
     display: block !important;
   }
 
-  /* REPORT PAGE CONTAINER */
+  .report-scale-stage {
+    transform: none !important;
+    width: 210mm !important;
+  }
+
+  /* REPORT PAGE CONTAINER (exact subpixel-safe height under 297mm prevents trailing blank page) */
   .report-page {
-    width: 210mm;
-    height: 297mm;
-
-    /* ⚡️ FIX 1: REDUCED PADDING */
-    /* 5mm is enough to clear the printer rollers, but tight enough to use the space. */
-    padding: 1mm !important;
-
-    margin: 0 auto; /* Centers it if printer paper is slightly wider */
-    page-break-after: always;
+    width: 210mm !important;
+    height: 296.5mm !important;
+    max-height: 296.5mm !important;
+    min-height: 0 !important;
+    margin: 0 auto !important;
+    page-break-after: auto !important;
+    break-inside: avoid;
+    page-break-inside: avoid !important;
     position: relative;
-    overflow: hidden;
-    background: white;
-    font-family: var(--font-serif);
-
-    /* ⚡️ FIX 2: BORDER-BOX */
-    /* Ensures padding doesn't make the div wider than 210mm */
-    box-sizing: border-box;
+    overflow: hidden !important;
+    background: white !important;
+    box-shadow: none !important;
+    box-sizing: border-box !important;
   }
 
   /* WATERMARK FIX */
   .watermark {
-    /* ⚡️ FIX 3: VISIBILITY */
-    /* You had this at 0 (invisible). 0.05 (5%) is the sweet spot for B&W. */
     opacity: 0.05 !important;
     filter: grayscale(100%);
     -webkit-print-color-adjust: exact;
@@ -272,49 +632,32 @@ a[role="button"]:active {
   }
 
   /* Fix for the last page blank sheet */
-  .report-wrapper:last-child .report-page {
-    page-break-after: auto !important;
-    page-break-inside: avoid !important;
-  }
-
   .report-wrapper {
+    width: 210mm !important;
+    height: 296.5mm !important;
+    max-height: 296.5mm !important;
     margin: 0 !important;
     padding: 0 !important;
     border: none !important;
     display: block !important;
+    overflow: hidden !important;
+    break-after: page;
     page-break-after: always !important;
+    break-inside: avoid;
     page-break-inside: avoid !important;
   }
 
-  /* Ensure last report doesn't create blank page */
+  .report-wrapper:last-child,
   .report-wrapper[data-is-last="true"] {
+    break-after: auto;
     page-break-after: auto !important;
   }
-}
 
-/* SCREEN PREVIEW */
-@media screen {
-  .report-page {
-    width: 210mm;
-    min-height: 297mm;
-    padding: 5mm; /* Match the print padding so preview is accurate */
-    background: white;
-    box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
-    margin: 0 auto;
-    position: relative;
-    color: black;
-    box-sizing: border-box; /* Match print logic */
-  }
-
-  .watermark {
-    position: absolute;
-    inset: 0;
-    background-image: url("/assets/coat-of-arms.png");
-    background-position: center;
-    background-repeat: no-repeat;
-    background-size: 60%;
-    opacity: 0.05;
-    pointer-events: none;
-    z-index: 0;
+  .animate-page-enter,
+  .animate-fade-in,
+  .animate-sheet-up,
+  .animate-slide-in-up,
+  .animate-slide-in-down {
+    animation: none !important;
   }
 }

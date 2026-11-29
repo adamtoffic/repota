@@ -1,34 +1,33 @@
-import { useState, useRef, useEffect } from "react";
-import {
-  Download,
-  Upload,
-  AlertTriangle,
-  CheckCircle,
-  Share2,
-  Lock,
-  Eye,
-  EyeOff,
-} from "lucide-react";
-import { useToast } from "../hooks/useToast";
-import { ConfirmModal } from "./ConfirmModal";
-import { recordBackup } from "../utils/dataProtection";
-import {
-  loadFromStorageResult,
-  saveToStorage,
-  deleteFromStorage,
-  saveEntriesToStorage,
-  IDB_KEYS,
-} from "../utils/idbStorage";
-import { encryptBackupFile, decryptBackupFile, isEncryptedFile } from "../utils/fileEncryption";
-import { Input } from "./ui";
-import { useSchoolData } from "../hooks/useSchoolData";
-import {
-  createBackupPayload,
-  importBackupAtomically,
-  IncompleteRollbackError,
-  validateBackup,
-} from "../utils/backupValidation";
+import { useContext, useEffect, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle, Download, Lock, Share2, Upload } from "lucide-react";
 import type { RecoveryAction } from "../context/SchoolContextDefinition";
+import { SettingsFormContext } from "../context/SettingsFormContextDefinition";
+import {
+  useSchoolActions,
+  useSchoolLifecycle,
+  useSchoolSettings,
+  useSchoolStudents,
+} from "../hooks/useSchoolData";
+import { useToast } from "../hooks/useToast";
+import { captureEvent } from "../utils/analytics";
+import { IncompleteRollbackError, importBackupAtomically } from "../utils/backupValidation";
+import * as idbStorageApi from "../utils/idbStorage";
+import {
+  IDB_KEYS,
+  deleteFromStorage,
+  loadFromStorageResult,
+  saveEntriesToStorage,
+  saveToStorage,
+} from "../utils/idbStorage";
+import { isIOSDevice } from "../utils/iosInteraction";
+import { setUnsavedChanges } from "../utils/preloadErrorHandler";
+import { stripDerivedStudentFields } from "../utils/studentSanitizer";
+import { BackupModals } from "./backup/BackupModals";
+import {
+  buildEncryptedBackupArtifact,
+  deliverEncryptedBackupBlob,
+  parseIncomingBackupContent,
+} from "./backup/backupOperations";
 
 export interface DataBackupProps {
   recoveryOnly?: boolean;
@@ -46,19 +45,24 @@ export function DataBackup({
   const [status, setStatus] = useState<"idle" | "success" | "error">("idle");
   const [message, setMessage] = useState("");
   const { showToast } = useToast();
+  const students = useSchoolStudents();
+  const settings = useSchoolSettings();
   const {
     loadError,
-    students,
-    suspendPersistence,
-    resumePersistence,
     isStorageReady,
-    markIncompleteRollback,
-    clearIncompleteRollback,
     isRollbackIncomplete,
     activeRecoveryAction: contextRecoveryAction,
+  } = useSchoolLifecycle();
+  const {
+    suspendPersistence,
+    resumePersistence,
+    markIncompleteRollback,
+    clearIncompleteRollback,
     setActiveRecoveryAction: contextSetRecoveryAction,
     waitForMigration,
-  } = useSchoolData();
+    flushPendingWrites,
+  } = useSchoolActions();
+  const settingsFormCtx = useContext(SettingsFormContext);
 
   const currentRecoveryAction = activeRecoveryActionProp ?? contextRecoveryAction ?? null;
   const setRecoveryAction = onRecoveryActionChange ?? contextSetRecoveryAction;
@@ -70,9 +74,11 @@ export function DataBackup({
   useEffect(() => {
     hasForeignRecoveryOwnerRef.current = hasForeignRecoveryOwner;
   }, [hasForeignRecoveryOwner]);
+
   const [showReloadOverlay, setShowReloadOverlay] = useState(false);
   const isImportingRef = useRef(false);
   const activeReaderRef = useRef<FileReader | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
   const isUnmountedRef = useRef(false);
   const decryptAttemptRef = useRef(0);
   const [isImporting, setIsImporting] = useState(false);
@@ -84,10 +90,15 @@ export function DataBackup({
   };
 
   useEffect(() => {
+    const attemptCounter = decryptAttemptRef;
     isUnmountedRef.current = false;
-    ++decryptAttemptRef.current;
     return () => {
       isUnmountedRef.current = true;
+      ++attemptCounter.current;
+      if (statusTimerRef.current !== null) {
+        window.clearTimeout(statusTimerRef.current);
+        statusTimerRef.current = null;
+      }
       if (activeReaderRef.current) {
         try {
           activeReaderRef.current.abort();
@@ -127,6 +138,9 @@ export function DataBackup({
   const [showPassword, setShowPassword] = useState(false);
   const [showExportPasswordModal, setShowExportPasswordModal] = useState(false);
 
+  // Empty export confirmation state
+  const [showEmptyExportConfirm, setShowEmptyExportConfirm] = useState(false);
+
   // Import password state
   const [showImportPasswordModal, setShowImportPasswordModal] = useState(false);
   const [importPassword, setImportPassword] = useState("");
@@ -135,40 +149,53 @@ export function DataBackup({
   const [isDecrypting, setIsDecrypting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const isIOS = isIOSDevice();
+
+  const resetExportPasswordState = () => {
+    setShowExportPasswordModal(false);
+    setPassword("");
+    setConfirmPassword("");
+    setPasswordHint("");
+  };
+
+  const cancelImportPasswordModal = () => {
+    ++decryptAttemptRef.current;
+    if (activeReaderRef.current) {
+      try {
+        activeReaderRef.current.abort();
+      } catch {
+        // ignore
+      }
+      activeReaderRef.current = null;
+    }
+    setIsDecrypting(false);
+    setShowImportPasswordModal(false);
+    setDecryptedBackupData(null);
+    setImportPassword("");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    releaseImportRecoveryOwnership();
+  };
+
+  const isExportPasswordMismatch =
+    confirmPassword.length > 0 && password !== confirmPassword;
 
   // 1. EXPORT HANDLER - Opens password modal or exports directly
   const initiateExport = () => {
     if (usePassword) {
       setShowExportPasswordModal(true);
     } else {
-      handleExport();
+      void handleExport();
     }
   };
 
-  const handleExport = async () => {
+  const handleExport = async (skipEmptyCheck = false) => {
     try {
       if (loadError || isRollbackIncomplete) {
         throw new Error("Data could not be read. Please use Try again before exporting.");
       }
-      const studentsResult = await loadFromStorageResult<unknown[]>(IDB_KEYS.STUDENTS);
-      const settingsResult = await loadFromStorageResult<Record<string, unknown>>(IDB_KEYS.SETTINGS);
-      if (studentsResult.status === "error" || settingsResult.status === "error") {
-        throw new Error("Data could not be read. Please use Try again before exporting.");
-      }
-      const parsedStudents = studentsResult.status === "found" ? studentsResult.value : [];
-      const parsedSettings = settingsResult.status === "found" ? settingsResult.value : {};
-      if (parsedStudents.length === 0 && !window.confirm("No students found. This backup will contain no students.")) {
-        return;
-      }
 
-      const backup = createBackupPayload(parsedStudents, parsedSettings);
-
-      let finalData: unknown = backup;
-      let fileExtension = "json";
-
-      // Encrypt if password is provided
-      if (usePassword && password) {
-        if (password.length < 4) {
+      if (usePassword) {
+        if (!password || password.length < 4) {
           showToast("Password must be at least 4 characters", "error");
           return;
         }
@@ -176,49 +203,87 @@ export function DataBackup({
           showToast("Passwords do not match", "error");
           return;
         }
-
-        finalData = await encryptBackupFile(backup, password, passwordHint || undefined);
-        fileExtension = "repota"; // Encrypted files get .repota extension
-        showToast("File encrypted successfully! 🔒", "success");
       }
 
-      const blob = new Blob([JSON.stringify(finalData, null, 2)], {
-        type: "application/json",
+      // Flush any debounced settings or school edits before reading storage for export
+      settingsFormCtx?.flushPendingSave();
+      const flushed = flushPendingWrites ? await flushPendingWrites() : true;
+
+      let parsedStudents: unknown[];
+      let parsedSettings: Record<string, unknown>;
+      if (!flushed) {
+        // Storage quota full or write error: export live in-memory snapshot instead of stale IDB data
+        parsedStudents = students.map(stripDerivedStudentFields);
+        parsedSettings = (settingsFormCtx?.formData ??
+          settings ??
+          {}) as unknown as Record<string, unknown>;
+        showToast(
+          "Storage is full; exporting your latest unsaved changes directly from memory.",
+          "info",
+        );
+      } else {
+        const studentsResult = await loadFromStorageResult<unknown[]>(IDB_KEYS.STUDENTS);
+        const settingsResult = await loadFromStorageResult<Record<string, unknown>>(IDB_KEYS.SETTINGS);
+        if (studentsResult.status === "error" || settingsResult.status === "error") {
+          throw new Error("Data could not be read. Please use Try again before exporting.");
+        }
+        parsedStudents = studentsResult.status === "found" ? studentsResult.value : [];
+        parsedSettings = settingsResult.status === "found" ? settingsResult.value : {};
+      }
+      if (parsedStudents.length === 0 && !skipEmptyCheck) {
+        setShowExportPasswordModal(false);
+        setShowEmptyExportConfirm(true);
+        return;
+      }
+
+      const artifact = await buildEncryptedBackupArtifact({
+        parsedStudents,
+        parsedSettings,
+        usePassword,
+        password,
+        passwordHint,
       });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
 
-      const schoolName = (parsedSettings.schoolName as string) || "School";
-      const className = (parsedSettings.className as string) || "Class";
-      const date = new Date().toISOString().split("T")[0];
+      const outcome = await deliverEncryptedBackupBlob(artifact);
+      if (outcome === "canceled") {
+        resetExportPasswordState();
+        showToast("Share canceled", "info");
+        return;
+      }
 
-      // Filename optimized for WhatsApp
-      link.href = url;
-      link.download = `${schoolName}_${className}_${date}.${fileExtension}`.replace(/\s+/g, "_");
-
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-
-      recordBackup(); // Track backup timestamp
+      const sharedViaOs = outcome === "shared";
+      captureEvent("Backup_Exported", {
+        password_protected: Boolean(usePassword && password),
+        delivery_method: sharedViaOs ? "os_share" : "download",
+        students_count: parsedStudents.length,
+        is_demo: artifact.demoCount > 0 && artifact.realCount === 0,
+      });
 
       setStatus("success");
       showToast(
-        usePassword
-          ? "Encrypted file saved! Share via WhatsApp 🔒"
-          : "File saved! You can now send this via WhatsApp.",
+        sharedViaOs
+          ? "Encrypted backup shared! 🔒"
+          : usePassword
+            ? "Password-locked .repota file saved! Share via WhatsApp 🔒"
+            : "Encrypted .repota file saved! Share via WhatsApp 🔒",
         "success",
       );
-      setMessage(`File downloaded. Check your 'Downloads' folder.`);
+      setMessage(
+        sharedViaOs
+          ? "Encrypted .repota backup sent via share sheet."
+          : "Encrypted .repota file downloaded. Check your 'Downloads' folder.",
+      );
 
-      // Reset password fields
-      setShowExportPasswordModal(false);
-      setPassword("");
-      setConfirmPassword("");
-      setPasswordHint("");
+      resetExportPasswordState();
+      setShowEmptyExportConfirm(false);
 
-      setTimeout(() => setStatus("idle"), 5000);
+      if (statusTimerRef.current !== null) {
+        window.clearTimeout(statusTimerRef.current);
+      }
+      statusTimerRef.current = window.setTimeout(() => {
+        statusTimerRef.current = null;
+        if (!isUnmountedRef.current) setStatus("idle");
+      }, 5000);
     } catch (error) {
       setStatus("error");
       const errorMessage =
@@ -239,7 +304,7 @@ export function DataBackup({
       return;
     }
 
-    ++decryptAttemptRef.current;
+    const attempt = ++decryptAttemptRef.current;
     if (typeof setRecoveryAction === "function") {
       setRecoveryAction("import");
     }
@@ -250,7 +315,7 @@ export function DataBackup({
       if (activeReaderRef.current === reader) {
         activeReaderRef.current = null;
       }
-      if (isUnmountedRef.current) return;
+      if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
       setDecryptedBackupData(null);
       releaseImportRecoveryOwnership();
       setStatus("error");
@@ -259,25 +324,24 @@ export function DataBackup({
     };
     reader.onerror = handleReaderError;
     reader.onabort = handleReaderError;
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       if (activeReaderRef.current === reader) {
         activeReaderRef.current = null;
       }
-      if (isUnmountedRef.current) return;
+      if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
       try {
-        const content = e.target?.result as string;
-        const data = JSON.parse(content);
+        const parsed = await parseIncomingBackupContent((e.target?.result as string) || "");
+        if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
 
-        // Check if file is encrypted
-        if (isEncryptedFile(data)) {
+        if (parsed.requiresPassword) {
           setDecryptedBackupData(null);
-          setEncryptionHint(data.hint || "");
+          setEncryptionHint(parsed.hint);
           setPendingFile(file);
           setShowImportPasswordModal(true);
           return;
         }
 
-        const validated = validateBackup(data);
+        const validated = parsed.validated;
         setDecryptedBackupData(validated);
         setPendingFile(file);
         setImportStats({
@@ -287,11 +351,17 @@ export function DataBackup({
           warningCount: validated.warningCount,
         });
         setShowImportModal(true);
-      } catch {
+      } catch (err) {
+        if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
         setDecryptedBackupData(null);
         releaseImportRecoveryOwnership();
         setStatus("error");
-        showToast("Invalid file. Please select a valid Repota file.", "error");
+        showToast(
+          err instanceof Error && err.message
+            ? err.message
+            : "Invalid file. Please select a valid Repota file.",
+          "error",
+        );
         if (fileInputRef.current) fileInputRef.current.value = "";
       }
     };
@@ -326,28 +396,23 @@ export function DataBackup({
       }
       if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
       try {
-        const content = e.target?.result as string;
-        const encryptedData = JSON.parse(content);
-
-        // Decrypt the file
-        const decryptedBackup = await decryptBackupFile<{
-          students: unknown[];
-          settings: Record<string, unknown>;
-        }>(encryptedData, importPassword);
-
+        const parsed = await parseIncomingBackupContent(
+          (e.target?.result as string) || "",
+          importPassword,
+        );
         if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
+        if (parsed.requiresPassword) {
+          throw new Error("Incorrect password. Please try again.");
+        }
 
-        // Validate decrypted data
-        const validated = validateBackup(decryptedBackup);
-
-        // Show confirmation modal with decrypted stats
+        const validated = parsed.validated;
         setImportStats({
           count: validated.students.length,
           school: (validated.settings.schoolName as string) || "Unknown School",
           currentCount: students.length,
           warningCount: validated.warningCount,
         });
-        setDecryptedBackupData(validated); // Store validated data
+        setDecryptedBackupData(validated);
         setShowImportPasswordModal(false);
         setShowImportModal(true);
         setImportPassword("");
@@ -386,19 +451,16 @@ export function DataBackup({
 
     try {
       let backup;
-
-      // If we have decrypted data, use it
       if (decryptedBackupData) {
         backup = decryptedBackupData;
       } else if (pendingFile) {
-        // Otherwise read and parse the file
         const reader = new FileReader();
         const content = await new Promise<string>((resolve, reject) => {
           reader.onload = (e) => resolve(e.target?.result as string);
           reader.onerror = () => reject(new Error("Failed to read file"));
           reader.readAsText(pendingFile);
         });
-        backup = JSON.parse(content);
+        backup = JSON.parse(content.replace(/^\uFEFF/, "").trim());
       } else {
         throw new Error("No file to import");
       }
@@ -412,6 +474,9 @@ export function DataBackup({
       }
 
       suspendPersistence();
+      if (Object.prototype.hasOwnProperty.call(idbStorageApi, "flushStorageWriteQueue")) {
+        await idbStorageApi.flushStorageWriteQueue?.();
+      }
       try {
         await importBackupAtomically(
           backup,
@@ -456,7 +521,18 @@ export function DataBackup({
       setStatus("success");
       showToast("Class data loaded successfully!", "success");
 
-      // Clean up
+      const warningCount =
+        typeof (backup as { warningCount?: unknown }).warningCount === "number"
+          ? (backup as { warningCount: number }).warningCount
+          : 0;
+      captureEvent("Backup_Restored", {
+        students_count: backup.students.length,
+        from_recovery_mode: Boolean(recoveryOnly),
+        had_warnings: warningCount > 0,
+      });
+
+      // Clear dirty unload flags so post-restore reload is never blocked by beforeunload prompts
+      setUnsavedChanges(false);
       setShowReloadOverlay(true);
       setTimeout(() => window.location.reload(), 1000);
     } catch (error) {
@@ -475,28 +551,16 @@ export function DataBackup({
   };
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
-      {showReloadOverlay && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-6">
-          <div className="rounded-xl bg-white p-6 text-center shadow-2xl">
-            <h2 className="text-lg font-bold text-gray-900">Backup loaded. Reloading...</h2>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="mt-4 rounded-lg bg-blue-600 px-4 py-2 font-bold text-white"
-            >
-              Reload now
-            </button>
-          </div>
-        </div>
-      )}
+    <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
       {isRollbackIncomplete && (
-        <div className="mb-6 rounded-xl border border-red-300 bg-red-50 p-4 text-red-800">
+        <div className="mb-6 rounded-xl border border-red-300 bg-red-50 p-4 text-red-800 dark:border-red-800/70 dark:bg-red-950/50 dark:text-red-200">
           <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600 dark:text-red-400" />
             <div className="flex-1">
-              <h3 className="font-bold text-red-900">Incomplete Restore / Storage Inconsistency</h3>
-              <p className="mt-1 text-sm text-red-700">
+              <h3 className="font-bold text-red-900 dark:text-red-200">
+                Incomplete Restore / Storage Inconsistency
+              </h3>
+              <p className="mt-1 text-sm text-red-700 dark:text-red-300">
                 A previous backup import encountered a storage error and could not be fully rolled back.
                 Persistence has been suspended to prevent data corruption. Please choose a valid backup file below to restore.
               </p>
@@ -505,25 +569,29 @@ export function DataBackup({
         </div>
       )}
       <div className="mb-4 flex items-center gap-2">
-        <div className="rounded-lg bg-blue-50 p-2">
-          <Share2 className="h-5 w-5 text-blue-600" />
+        <div className="rounded-lg bg-blue-50 p-2 dark:bg-blue-950/60">
+          <Share2 className="h-5 w-5 text-blue-600 dark:text-blue-400" />
         </div>
-        <h2 className="text-base font-bold tracking-wide text-gray-800 uppercase">
+        <h2 className="text-main text-base font-bold tracking-wide uppercase">
           Share & Transfer Data
         </h2>
       </div>
 
-      {!recoveryOnly && <p className="mb-6 text-sm leading-relaxed text-gray-600">
-        Need to switch from your phone to a laptop? Or send this class to another teacher?
-        <br />
-        Save this file and send it via <strong>WhatsApp (Document)</strong> or Bluetooth.
-      </p>}
+      {!recoveryOnly && (
+        <p className="text-secondary mb-6 text-sm leading-relaxed">
+          Need to switch from your phone to a laptop? Or send this class to another teacher?
+          <br />
+          Save this file and send it via <strong>WhatsApp (Document)</strong> or Bluetooth.
+        </p>
+      )}
 
       {/* Status Message */}
       {status !== "idle" && (
         <div
           className={`mb-4 flex items-center gap-2 rounded-lg p-3 ${
-            status === "success" ? "bg-green-50 text-green-800" : "bg-red-50 text-red-800"
+            status === "success"
+              ? "bg-green-50 text-green-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+              : "bg-red-50 text-red-800 dark:bg-red-950/50 dark:text-red-200"
           }`}
         >
           {status === "success" ? (
@@ -536,44 +604,50 @@ export function DataBackup({
       )}
 
       {!recoveryOnly && (
-      <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
-        <label className="flex cursor-pointer items-start gap-3">
-          <input
-            type="checkbox"
-            checked={usePassword}
-            onChange={(e) => setUsePassword(e.target.checked)}
-            className="mt-0.5 h-5 w-5 cursor-pointer rounded border-amber-300 text-amber-600 focus:ring-2 focus:ring-amber-500"
-          />
-          <div className="flex-1">
-            <div className="flex items-center gap-2">
-              <Lock className="h-4 w-4 text-amber-600" />
-              <span className="font-bold text-amber-900">Password protect this file</span>
+        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-800/70 dark:bg-amber-950/45">
+          <label className="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={usePassword}
+              onChange={(e) => setUsePassword(e.target.checked)}
+              className="mt-0.5 h-5 w-5 cursor-pointer rounded border-amber-300 text-amber-600 focus:ring-2 focus:ring-amber-500"
+            />
+            <div className="flex-1">
+              <div className="flex items-center gap-2">
+                <Lock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                <span className="font-bold text-amber-900 dark:text-amber-200">
+                  Password protect this file
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                Every saved .repota file is encrypted so WhatsApp and file apps cannot preview student
+                records. Turn this on to add a password so only people with that password can open
+                it.
+              </p>
             </div>
-            <p className="mt-1 text-xs text-amber-700">
-              Recommended when sharing via WhatsApp or email. Only people with the password can open
-              this file.
-            </p>
-          </div>
-        </label>
-      </div>
+          </label>
+        </div>
       )}
 
       {/* Action Buttons */}
       <div className="grid gap-3 sm:grid-cols-2">
-        {!recoveryOnly && <button
-          onClick={initiateExport}
-          disabled={loadError || isRollbackIncomplete || isImporting || isRecoveryBusy}
-          className="bg-primary hover:bg-primary/90 flex items-center justify-center gap-2 rounded-lg px-4 py-3 font-bold text-white shadow-sm transition-colors active:scale-95 disabled:pointer-events-none disabled:opacity-50"
-        >
-          {usePassword ? <Lock className="h-4 w-4" /> : <Download className="h-4 w-4" />}
-          {usePassword ? "Save Encrypted File" : "Save Class File"}
-        </button>}
+        {!recoveryOnly && (
+          <button
+            type="button"
+            onClick={initiateExport}
+            disabled={loadError || isRollbackIncomplete || isImporting || isRecoveryBusy}
+            className="bg-primary hover:bg-primary/90 flex items-center justify-center gap-2 rounded-lg px-4 py-3 font-bold text-white shadow-sm transition-colors active:scale-95 disabled:pointer-events-none disabled:opacity-50"
+          >
+            {usePassword ? <Lock className="h-4 w-4" /> : <Download className="h-4 w-4" />}
+            {usePassword ? "Save Encrypted File" : "Save Class File"}
+          </button>
+        )}
 
         <label
-          className={`bg-background flex items-center justify-center gap-2 rounded-lg border-2 border-dashed border-gray-300 px-4 py-3 font-bold text-gray-700 transition-colors ${
+          className={`bg-background border-border-strong text-secondary focus-within:ring-primary-text focus-within:ring-offset-surface flex items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-3 font-bold transition-colors focus-within:ring-2 focus-within:ring-offset-2 ${
             isImporting || isRecoveryBusy
-              ? "pointer-events-none opacity-50 cursor-not-allowed"
-              : "cursor-pointer hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 active:scale-95"
+              ? "pointer-events-none cursor-not-allowed opacity-50"
+              : "cursor-pointer hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 active:scale-95 dark:hover:border-blue-600 dark:hover:bg-blue-950/50 dark:hover:text-blue-300"
           }`}
           onClick={(e) => {
             if (isImporting || isRecoveryBusy) {
@@ -586,38 +660,36 @@ export function DataBackup({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".json,.repota"
+            accept={isIOS ? undefined : ".json,.repota"}
             disabled={isImporting || isRecoveryBusy}
             onChange={handleFileSelect}
-            className="hidden"
+            className="sr-only"
           />
         </label>
       </div>
 
       {/* Warning Notice */}
-      <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 p-3">
+      <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 p-3 dark:border-blue-800/70 dark:bg-blue-950/45">
         <div className="flex gap-2">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-blue-600" />
-          <div className="text-xs text-blue-800">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+          <div className="text-xs text-blue-800 dark:text-blue-200">
             <p className="font-bold">Working with other teachers?</p>
             <p className="mt-1">
               Pass this file like a baton. Finish your part, save it, and send it to the next
-              teacher.
-              <strong>Do not work on the same file at the same time</strong>, or someone's work will
+              teacher.{" "}
+              <strong>Do not work on the same file at the same time</strong>, or someone&apos;s work will
               be lost.
             </p>
           </div>
         </div>
       </div>
 
-      <ConfirmModal
-        isOpen={showImportModal}
-        title="Load New Class Data?"
-        message={`You are about to load "${importStats.school}" (${importStats.count} students). This will replace ${importStats.currentCount} current students on this device.${importStats.warningCount > 0 ? ` ${importStats.warningCount} values look unusual and will be imported as-is.` : ""}`}
-        confirmText={isImporting ? "Loading..." : "Yes, Load File"}
-        cancelText="Cancel"
-        isDangerous={true}
-        onClose={() => {
+      <BackupModals
+        showReloadOverlay={showReloadOverlay}
+        showImportModal={showImportModal}
+        importStats={importStats}
+        isImporting={isImporting}
+        onCloseImportModal={() => {
           if (!isImportingRef.current) {
             setShowImportModal(false);
             setDecryptedBackupData(null);
@@ -625,184 +697,38 @@ export function DataBackup({
             releaseImportRecoveryOwnership();
           }
         }}
-        onConfirm={executeImport}
+        onConfirmImport={executeImport}
+        showEmptyExportConfirm={showEmptyExportConfirm}
+        onCloseEmptyExportConfirm={() => {
+          setShowEmptyExportConfirm(false);
+          resetExportPasswordState();
+        }}
+        onConfirmEmptyExport={() => {
+          setShowEmptyExportConfirm(false);
+          void handleExport(true);
+        }}
+        showExportPasswordModal={showExportPasswordModal}
+        password={password}
+        confirmPassword={confirmPassword}
+        passwordHint={passwordHint}
+        showPassword={showPassword}
+        isExportPasswordMismatch={isExportPasswordMismatch}
+        onPasswordChange={setPassword}
+        onConfirmPasswordChange={setConfirmPassword}
+        onPasswordHintChange={setPasswordHint}
+        onToggleShowPassword={() => setShowPassword(!showPassword)}
+        onCloseExportPasswordModal={resetExportPasswordState}
+        onConfirmExportWithPassword={() => void handleExport()}
+        showImportPasswordModal={showImportPasswordModal}
+        encryptionHint={encryptionHint}
+        importPassword={importPassword}
+        showImportPassword={showImportPassword}
+        isDecrypting={isDecrypting}
+        onImportPasswordChange={setImportPassword}
+        onToggleShowImportPassword={() => setShowImportPassword(!showImportPassword)}
+        onCancelImportPasswordModal={cancelImportPasswordModal}
+        onDecryptAndImport={handleDecryptAndImport}
       />
-
-      {/* Export Password Modal */}
-      {showExportPasswordModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl">
-            <div className="mb-4 flex items-center gap-3">
-              <div className="rounded-lg bg-amber-100 p-2">
-                <Lock className="h-6 w-6 text-amber-600" />
-              </div>
-              <h3 className="text-lg font-bold text-gray-900">Set Password</h3>
-            </div>
-
-            <p className="mb-4 text-sm text-gray-600">
-              Create a password to encrypt this file. You'll need this password to open the file
-              later.
-            </p>
-
-            <div className="space-y-3">
-              <div>
-                <label className="mb-1 block text-sm font-medium text-gray-700">
-                  Password (min 4 characters)
-                </label>
-                <div className="relative">
-                  <Input
-                    type={showPassword ? "text" : "password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="pr-10 text-sm"
-                    placeholder="Enter password"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute top-1/2 right-2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
-                  >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <Input
-                label="Confirm Password"
-                type={showPassword ? "text" : "password"}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="text-sm"
-                placeholder="Re-enter password"
-              />
-
-              <div>
-                <Input
-                  label="Password Hint (optional)"
-                  type="text"
-                  value={passwordHint}
-                  onChange={(e) => setPasswordHint(e.target.value)}
-                  className="text-sm"
-                  placeholder="e.g., 'My birth year'"
-                />
-                <p className="mt-1 text-xs text-gray-500">
-                  This hint will be shown when someone tries to open the file
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-6 flex gap-3">
-              <button
-                onClick={() => {
-                  setShowExportPasswordModal(false);
-                  setPassword("");
-                  setConfirmPassword("");
-                  setPasswordHint("");
-                }}
-                className="flex-1 rounded-lg border border-gray-300 px-4 py-2.5 font-medium text-gray-700 hover:bg-gray-50"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleExport}
-                disabled={!password || password.length < 4}
-                className="flex-1 rounded-lg bg-amber-600 px-4 py-2.5 font-bold text-white hover:bg-amber-700 disabled:opacity-50"
-              >
-                Encrypt & Save
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Import Password Modal */}
-      {showImportPasswordModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl">
-            <div className="mb-4 flex items-center gap-3">
-              <div className="rounded-lg bg-blue-100 p-2">
-                <Lock className="h-6 w-6 text-blue-600" />
-              </div>
-              <h3 className="text-lg font-bold text-gray-900">Password Required</h3>
-            </div>
-
-            <p className="mb-4 text-sm text-gray-600">
-              This file is password-protected. Enter the password to decrypt and load the data.
-            </p>
-
-            {encryptionHint && (
-              <div className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-                <strong>💡 Hint:</strong> {encryptionHint}
-              </div>
-            )}
-
-            <div className="space-y-3">
-              <div>
-                <label className="mb-1 block text-sm font-medium text-gray-700">Password</label>
-                <div className="relative">
-                  <Input
-                    type={showImportPassword ? "text" : "password"}
-                    value={importPassword}
-                    onChange={(e) => setImportPassword(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && importPassword) {
-                        handleDecryptAndImport();
-                      }
-                    }}
-                    className="pr-10 text-sm"
-                    placeholder="Enter password"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowImportPassword(!showImportPassword)}
-                    className="absolute top-1/2 right-2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
-                  >
-                    {showImportPassword ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-6 flex gap-3">
-              <button
-                onClick={() => {
-                  ++decryptAttemptRef.current;
-                  if (activeReaderRef.current) {
-                    try {
-                      activeReaderRef.current.abort();
-                    } catch {
-                      // ignore
-                    }
-                    activeReaderRef.current = null;
-                  }
-                  setIsDecrypting(false);
-                  setShowImportPasswordModal(false);
-                  setDecryptedBackupData(null);
-                  setImportPassword("");
-                  if (fileInputRef.current) fileInputRef.current.value = "";
-                  releaseImportRecoveryOwnership();
-                }}
-                className="flex-1 rounded-lg border border-gray-300 px-4 py-2.5 font-medium text-gray-700 hover:bg-gray-50"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleDecryptAndImport}
-                disabled={!importPassword || isDecrypting}
-                className="flex-1 rounded-lg bg-blue-600 px-4 py-2.5 font-bold text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                {isDecrypting ? "Decrypting..." : "Unlock File"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

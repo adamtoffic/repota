@@ -1,18 +1,43 @@
-// src/components/SubjectRow.tsx - MOBILE OPTIMIZED WITH AUTO-CONVERSION
-import { useState, useEffect, useRef } from "react";
-import { Trash2, Check, ChevronDown, ChevronUp } from "lucide-react";
-import type { SavedSubject, SchoolLevel, ClassScoreComponentConfig } from "../types";
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, Trash2 } from "lucide-react";
+import type { ClassScoreComponentConfig, SavedSubject, SchoolLevel } from "../types";
 import { calculateGrade } from "../utils/gradeCalculator";
+import {
+  clampDirectClassScore,
+  convertExamRawToWeighted,
+  getExamRawDisplayValue,
+  updateComponentAndRecalculateClassScore,
+} from "../utils/scoreConversion";
+import { getSubjectScoreStatus } from "../utils/studentValidation";
+import { calculateSbaPaceStats } from "../utils/sbaReconciliation";
+
+export type FieldNavigationDirection = "next" | "prev" | "down" | "up";
 
 interface Props {
   subject: SavedSubject;
   level: SchoolLevel;
   maxClassScore: number;
   maxExamScore: number;
-  componentLibrary?: ClassScoreComponentConfig[]; // Available component templates
-  isMockExam?: boolean; // When true, only exam score entry is shown
+  componentLibrary?: ClassScoreComponentConfig[];
+  isMockExam?: boolean;
+  isObsolete?: boolean;
+  isExpanded?: boolean;
+  onToggleExpand?: () => void;
+  isLastRow?: boolean;
+  registerInputRef?: (fieldKey: string, el: HTMLInputElement | null) => void;
+  onNavigateField?: (fieldKey: string, direction: FieldNavigationDirection) => void;
   onChange: (updated: SavedSubject) => void;
   onDelete?: () => void;
+}
+
+/**
+ * Auto-selects score text on fine-pointer desktops while skipping touch/iOS selection
+ * so Form Assistant (⌄ / ⌃) focus jumps do not trigger WebKit selection/scroll glitches.
+ */
+function selectOnDesktopFocus(input: HTMLInputElement) {
+  if (window.matchMedia?.("(pointer: fine)")?.matches) {
+    input.select();
+  }
 }
 
 export function SubjectRow({
@@ -20,423 +45,621 @@ export function SubjectRow({
   level,
   maxClassScore,
   maxExamScore,
-  componentLibrary,
   isMockExam = false,
+  isObsolete = false,
+  isExpanded,
+  onToggleExpand,
+  isLastRow = false,
+  registerInputRef,
+  onNavigateField,
   onChange,
   onDelete,
 }: Props) {
-  const hasComponents =
-    !isMockExam && subject.classScoreComponents && subject.classScoreComponents.length > 0;
-  const hasLibrary = !isMockExam && componentLibrary && componentLibrary.length > 0;
-  // Auto-expand components when they exist
-  const [showComponents, setShowComponents] = useState(hasComponents);
+  const inputIdPrefix = useId();
+  const classInputId = `${inputIdPrefix}-class`;
+  const examInputId = `${inputIdPrefix}-exam`;
 
+  const components = subject.classScoreComponents ?? [];
+  const hasComponents = !isMockExam && components.length > 0;
+
+  // Standalone callers without controlled `isExpanded` default expanded when SBA tasks exist.
+  const [internalExpanded, setInternalExpanded] = useState(hasComponents);
+  const showComponents = isExpanded !== undefined ? isExpanded : internalExpanded;
+
+  const toggleComponents = () => {
+    if (onToggleExpand) {
+      onToggleExpand();
+    } else {
+      setInternalExpanded((prev) => !prev);
+    }
+  };
+
+  const status = getSubjectScoreStatus(subject, isMockExam);
+  const hasAnyScore = status !== "unscored";
   const total = (subject.classScore || 0) + (subject.examScore || 0);
   const { grade, remark } = calculateGrade(total, level);
 
-  const [showClassSaved, setShowClassSaved] = useState(false);
-  const [showExamSaved, setShowExamSaved] = useState(false);
+  const sbaTotalCount = components.length;
+  const sbaScoredCount = components.filter((comp) => comp.score > 0).length;
+  const sbaRawTotal =
+    Math.round(components.reduce((sum, comp) => sum + comp.score, 0) * 100) / 100;
+  const sbaRawMax = components.reduce((sum, comp) => sum + comp.maxScore, 0);
+  const sbaPace = calculateSbaPaceStats(components, maxClassScore);
+
   const [classScoreError, setClassScoreError] = useState<string | null>(null);
   const [examScoreError, setExamScoreError] = useState<string | null>(null);
-  const classTimerRef = useRef<number | null>(null);
-  const examTimerRef = useRef<number | null>(null);
+  const [componentErrors, setComponentErrors] = useState<Record<string, string | null>>({});
+  const timersRef = useRef<Record<string, number>>({});
 
-  // Track raw exam input (0-100) to avoid conversion rounding issues
-  const [examRawInput, setExamRawInput] = useState<string>(() =>
-    subject.examScore === 0 ? "" : Math.round((subject.examScore / maxExamScore) * 100).toString(),
-  );
+  // Pair active typing draft with committed score so external clears resync immediately
+  // and trailing decimal states (e.g. "12.", "12.0") aren't swallowed mid-type.
+  const [examDraft, setExamDraft] = useState<{ baseScore: number; raw: string } | null>(null);
+  const [classDraft, setClassDraft] = useState<{ baseScore: number; raw: string } | null>(null);
+  const [componentDrafts, setComponentDrafts] = useState<
+    Record<string, { baseScore: number; raw: string }>
+  >({});
+  const examRawInput =
+    examDraft !== null && examDraft.baseScore === subject.examScore
+      ? examDraft.raw
+      : getExamRawDisplayValue(subject, maxExamScore);
+  const classScoreDisplay =
+    classDraft !== null && classDraft.baseScore === subject.classScore
+      ? classDraft.raw
+      : subject.classScore === 0
+        ? ""
+        : String(subject.classScore);
 
-  // Cleanup timers on unmount
   useEffect(() => {
-    const classTimer = classTimerRef.current;
-    const examTimer = examTimerRef.current;
-
+    const timers = timersRef.current;
     return () => {
-      if (classTimer) clearTimeout(classTimer);
-      if (examTimer) clearTimeout(examTimer);
+      Object.values(timers).forEach(clearTimeout);
     };
   }, []);
 
-  // Update component score (read-only management - components managed in Settings)
-  const handleExamChange = (value: string) => {
-    setExamRawInput(value); // Store raw input
+  const scheduleTimer = (key: string, fn: () => void, ms: number) => {
+    if (timersRef.current[key]) clearTimeout(timersRef.current[key]);
+    timersRef.current[key] = window.setTimeout(fn, ms);
+  };
 
+  const clearTimer = (key: string) => {
+    if (timersRef.current[key]) {
+      clearTimeout(timersRef.current[key]);
+      delete timersRef.current[key];
+    }
+  };
+
+  const handleExamChange = (value: string) => {
+    clearTimer("examBlur");
     if (value === "") {
-      onChange({ ...subject, examScore: 0 });
+      if (examDraft !== null) setExamDraft(null);
+      const cleared = { ...subject, examScore: 0 };
+      delete cleared.examRawScore;
+      onChange(cleared);
       setExamScoreError(null);
       return;
     }
 
-    const rawScore = Number(value);
+    if (!/^\d*\.?\d*$/.test(value)) return;
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return;
 
-    // Auto-clamp instead of blocking - better UX
-    if (rawScore > 100) {
-      setExamScoreError(`Auto-clamped to 100`);
-      const clampedRaw = Math.min(rawScore, 100);
-      const convertedScore = (clampedRaw / 100) * maxExamScore;
-      onChange({ ...subject, examScore: Math.round(convertedScore) });
+    const { clampedRaw, wasClamped, weightedScore } = convertExamRawToWeighted(
+      numeric,
+      maxExamScore,
+    );
 
-      // Clear error message after 2 seconds
-      setTimeout(() => setExamScoreError(null), 2000);
-      return;
+    if (wasClamped) {
+      setExamScoreError("Max 100");
+      scheduleTimer("examError", () => setExamScoreError(null), 2000);
+    } else {
+      setExamScoreError(null);
     }
 
-    setExamScoreError(null);
-    // Clamp to 0-100
-    const clampedRaw = Math.min(Math.max(rawScore, 0), 100);
-    // Convert to percentage of maxExamScore
-    const convertedScore = (clampedRaw / 100) * maxExamScore;
+    const nextExamRaw = weightedScore > 0 ? clampedRaw : undefined;
+    const normalizedDisplay = wasClamped ? String(clampedRaw) : value;
+    const formattedWeighted = getExamRawDisplayValue(
+      { examScore: weightedScore, examRawScore: nextExamRaw },
+      maxExamScore,
+    );
+    if (normalizedDisplay !== formattedWeighted) {
+      setExamDraft({ baseScore: weightedScore, raw: normalizedDisplay });
+    } else if (examDraft !== null) {
+      setExamDraft(null);
+    }
 
-    onChange({ ...subject, examScore: Math.round(convertedScore) });
+    const nextSubject: SavedSubject = { ...subject, examScore: weightedScore };
+    if (nextExamRaw !== undefined) {
+      nextSubject.examRawScore = nextExamRaw;
+    } else {
+      delete nextSubject.examRawScore;
+    }
+    onChange(nextSubject);
   };
 
-  // Handle class score - direct entry when no components
   const handleClassChange = (value: string) => {
-    if (hasComponents) return; // Don't allow direct entry if components exist
+    if (hasComponents) return;
+    clearTimer("classBlur");
 
     if (value === "") {
+      if (classDraft !== null) setClassDraft(null);
       onChange({ ...subject, classScore: 0 });
       setClassScoreError(null);
       return;
     }
 
-    const rawScore = Number(value);
+    if (!/^\d*\.?\d*$/.test(value)) return;
+    const isIntermediateDecimal =
+      value === "." || value.endsWith(".") || /\.\d*0$/.test(value);
+    const numeric = value === "." ? 0 : Number(value);
+    if (!Number.isFinite(numeric)) return;
 
-    // Auto-clamp instead of blocking - better UX
-    if (rawScore > maxClassScore) {
-      setClassScoreError(`Auto-clamped to max (${maxClassScore})`);
-      const clampedScore = Math.min(rawScore, maxClassScore);
-      onChange({ ...subject, classScore: Math.round(clampedScore) });
+    const { score, wasClamped } = clampDirectClassScore(numeric, maxClassScore);
+    if (isIntermediateDecimal && !wasClamped) {
+      setClassDraft({ baseScore: score, raw: value });
+    } else if (classDraft !== null) {
+      setClassDraft(null);
+    }
 
-      // Clear error message after 2 seconds
-      setTimeout(() => setClassScoreError(null), 2000);
+    if (wasClamped) {
+      setClassScoreError(`Max ${maxClassScore}`);
+      onChange({ ...subject, classScore: score });
+      scheduleTimer("classError", () => setClassScoreError(null), 2000);
       return;
     }
 
     setClassScoreError(null);
-    // Clamp to 0-maxClassScore (direct entry, no conversion)
-    const clampedScore = Math.min(Math.max(rawScore, 0), maxClassScore);
-
-    onChange({ ...subject, classScore: Math.round(clampedScore) });
+    onChange({ ...subject, classScore: score });
   };
 
-  // Handle individual component score change
-  const handleComponentChange = (componentId: string, value: string, componentMaxScore: number) => {
+  const handleComponentChange = (componentId: string, maxScore: number, value: string) => {
     if (!subject.classScoreComponents) return;
+    clearTimer(`compBlur:${componentId}`);
+    if (value !== "" && !/^\d*\.?\d*$/.test(value)) return;
 
-    const rawScore = value === "" ? 0 : Number(value);
-    // Clamp to 0-componentMaxScore
-    const clampedScore = Math.min(Math.max(rawScore, 0), componentMaxScore);
+    const isIntermediateDecimal =
+      value === "." || value.endsWith(".") || /\.\d*0$/.test(value);
+    const rawScore = value === "" || value === "." ? 0 : Number(value);
+    if (!Number.isFinite(rawScore)) return;
 
-    const updatedComponents = subject.classScoreComponents.map((comp) =>
-      comp.id === componentId ? { ...comp, score: clampedScore } : comp,
+    const { updatedComponents, classScore, wasClamped } = updateComponentAndRecalculateClassScore(
+      subject.classScoreComponents,
+      componentId,
+      rawScore,
+      maxClassScore,
     );
+    const committedCompScore =
+      updatedComponents.find((c) => c.id === componentId)?.score ?? 0;
 
-    // Sum all actual scores and all max scores
-    const totalActualScore = updatedComponents.reduce((sum, comp) => sum + comp.score, 0);
-    const totalMaxScore = updatedComponents.reduce((sum, comp) => sum + comp.maxScore, 0);
+    setComponentDrafts((prev) => {
+      if (isIntermediateDecimal && !wasClamped) {
+        return { ...prev, [componentId]: { baseScore: committedCompScore, raw: value } };
+      }
+      if (prev[componentId]) {
+        const next = { ...prev };
+        delete next[componentId];
+        return next;
+      }
+      return prev;
+    });
 
-    // Calculate class score: (actualTotal / maxTotal) × classScoreMax
-    // e.g., Assignment: 8/10, Project: 25/30, Test: 18/20 = 51/60 = 85%
-    // If classScoreMax is 40, then: 0.85 × 40 = 34
-    const percentageAchieved = totalMaxScore > 0 ? totalActualScore / totalMaxScore : 0;
-    const convertedClassScore = percentageAchieved * maxClassScore;
+    if (wasClamped) {
+      setComponentErrors((prev) => ({ ...prev, [componentId]: `Max ${maxScore}` }));
+      scheduleTimer(
+        `compError:${componentId}`,
+        () =>
+          setComponentErrors((prev) => ({
+            ...prev,
+            [componentId]: null,
+          })),
+        2000,
+      );
+    } else if (componentErrors[componentId]) {
+      setComponentErrors((prev) => ({ ...prev, [componentId]: null }));
+    }
 
     onChange({
       ...subject,
       classScoreComponents: updatedComponents,
-      classScore: Math.round(convertedClassScore),
+      classScore,
     });
   };
 
-  // Save on blur with instant visual feedback
-  const handleBlur = (field: "classScore" | "examScore") => {
-    const setShow = field === "classScore" ? setShowClassSaved : setShowExamSaved;
-    const timerRef = field === "classScore" ? classTimerRef : examTimerRef;
-
-    // Clear existing timer
-    if (timerRef.current) clearTimeout(timerRef.current);
-
-    // Show checkmark
-    setShow(true);
-
-    // Hide after 2 seconds
-    timerRef.current = window.setTimeout(() => {
-      setShow(false);
-    }, 2000);
+  const handleFieldKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    fieldKey: string,
+  ) => {
+    if (!onNavigateField) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      onNavigateField(fieldKey, e.shiftKey ? "prev" : "next");
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      onNavigateField(fieldKey, "down");
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      onNavigateField(fieldKey, "up");
+    }
   };
 
-  return (
-    <div className="group rounded-lg border border-gray-200 bg-white shadow-sm transition-all duration-200 hover:border-blue-300 hover:shadow-md">
-      {/* Main Row */}
-      <div className="p-3 sm:p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
-          {/* 1. SUBJECT NAME */}
-          <div className="flex flex-1 items-center justify-between">
-            <div className="flex-1 overflow-hidden">
-              <div className="flex items-center gap-2">
-                <span className="truncate text-sm font-bold text-gray-800 sm:text-base">
-                  {subject.name}
-                </span>
-                {!isMockExam && (hasComponents || hasLibrary) && (
-                  <button
-                    onClick={() => setShowComponents(!showComponents)}
-                    className="flex shrink-0 items-center gap-1 rounded bg-purple-100 px-1.5 py-0.5 text-purple-700 hover:bg-purple-200"
-                    title="Toggle class score components"
-                  >
-                    <span className="text-[10px] font-bold">
-                      {showComponents ? "Hide" : "Show"}
-                    </span>
-                    {showComponents ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                  </button>
-                )}
-              </div>
-              <div className="mt-0.5 flex items-center gap-2 text-[10px] sm:hidden">
-                <span className="font-bold text-gray-700">{total} pts</span>
-                <span
-                  className={`rounded px-1.5 py-0.5 font-bold ${
-                    total < 50 ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"
-                  }`}
-                >
-                  {grade}
-                </span>
-                <span className="text-gray-400">{remark}</span>
-              </div>
-              {hasComponents &&
-                subject.classScoreComponents &&
-                subject.classScoreComponents.length > 0 && (
-                  <p className="mt-0.5 text-[10px] font-medium text-purple-600">
-                    {subject.classScoreComponents.length} component
-                    {subject.classScoreComponents.length !== 1 ? "s" : ""} configured
-                  </p>
-                )}
-            </div>
+  const statusDotClass =
+    status === "complete"
+      ? "bg-emerald-500"
+      : status === "partial"
+        ? "bg-amber-500"
+        : "bg-border-strong";
 
-            {onDelete && (
-              <button
-                onClick={onDelete}
-                className="flex h-11 w-11 items-center justify-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-500 active:scale-95 sm:hidden"
+  const gradeBadgeClass =
+    total < 50
+      ? "bg-red-100 text-red-700 ring-1 ring-red-200 dark:bg-red-950/60 dark:text-red-300 dark:ring-red-800/70"
+      : level === "KG" && grade === "BRONZE"
+        ? "bg-amber-100 text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-800/70"
+        : "bg-emerald-100 text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/70";
+
+  const desktopGridColumns = isMockExam
+    ? onDelete
+      ? "sm:grid-cols-[minmax(0,1fr)_6.75rem_3.75rem_7rem_auto]"
+      : "sm:grid-cols-[minmax(0,1fr)_6.75rem_3.75rem_7rem]"
+    : onDelete
+      ? "sm:grid-cols-[minmax(0,1fr)_6.25rem_6.75rem_3.75rem_7rem_auto]"
+      : "sm:grid-cols-[minmax(0,1fr)_6.25rem_6.75rem_3.75rem_7rem]";
+
+  return (
+    <div
+      className={`border-border bg-surface focus-within:border-primary-text/60 rounded-xl border shadow-xs transition-colors ${
+        isObsolete ? "opacity-75" : ""
+      }`}
+    >
+      {/* Main Responsive Row */}
+      <div
+        className={`grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2.5 p-3 sm:items-start sm:gap-3 sm:px-4 sm:py-3 ${desktopGridColumns}`}
+      >
+        {/* 1. Subject Identity & SBA Pill */}
+        <div className="min-w-0 max-sm:col-start-1 max-sm:row-start-1 sm:flex sm:min-h-10 sm:items-center">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass}`} aria-hidden="true" />
+            <span className="text-main truncate text-sm font-semibold">{subject.name}</span>
+            {isObsolete && (
+              <span
+                className="shrink-0 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                data-record="true"
               >
-                <Trash2 className="h-5 w-5" />
+                Not in Settings
+              </span>
+            )}
+            {hasComponents && (
+              <button
+                type="button"
+                onClick={toggleComponents}
+                aria-expanded={showComponents}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                  sbaScoredCount === sbaTotalCount
+                    ? "bg-purple-100 text-purple-700 hover:bg-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:hover:bg-purple-950/90"
+                    : "bg-amber-100/90 text-amber-800 hover:bg-amber-200/80 dark:bg-amber-950/60 dark:text-amber-300 dark:hover:bg-amber-950/90"
+                }`}
+                title="Toggle SBA component breakdown"
+              >
+                <span className="tabular-nums">
+                  SBA {sbaScoredCount}/{sbaTotalCount}
+                </span>
+                {showComponents ? (
+                  <ChevronUp className="h-3 w-3" />
+                ) : (
+                  <ChevronDown className="h-3 w-3" />
+                )}
               </button>
             )}
           </div>
+          <p className="text-muted mt-0.5 h-4 truncate pl-4 text-[11px] leading-4 sm:hidden">
+            {status === "complete" ? remark : "\u00A0"}
+          </p>
+        </div>
 
-          {/* 2. INPUTS AREA */}
-          <div
-            className={`grid gap-2 sm:flex sm:w-auto sm:items-center ${isMockExam ? "grid-cols-4" : "grid-cols-6"}`}
-          >
-            {/* Class Score Input — hidden in mock exam mode */}
-            {!isMockExam && (
-              <div className="col-span-2 sm:w-20">
-                <label className="mb-1 block text-[10px] font-bold text-gray-500 uppercase sm:hidden">
-                  Class
-                </label>
-                <div className="relative">
+        {/* 2. Score Inputs */}
+        <div
+          className={`grid gap-2.5 max-sm:col-span-2 max-sm:row-start-2 sm:contents ${
+            isMockExam ? "grid-cols-1" : "grid-cols-2"
+          }`}
+        >
+          {/* Class Score — omitted in Mock mode */}
+          {!isMockExam && (
+            <div className="min-w-0">
+              {hasComponents ? (
+                <>
+                  <span
+                    className="text-muted mb-1 block text-center text-[10px] font-bold tracking-wide uppercase sm:hidden"
+                    data-record="true"
+                  >
+                    Class (/{maxClassScore})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleComponents}
+                    aria-expanded={showComponents}
+                    title={`Auto-calculated from SBA tasks (${subject.classScore}/${maxClassScore})`}
+                    className="flex h-10 w-full items-center justify-center gap-1 rounded-lg border border-purple-200 bg-purple-50 px-2 text-sm font-bold text-purple-700 tabular-nums transition-colors hover:bg-purple-100 dark:border-purple-800/70 dark:bg-purple-950/50 dark:text-purple-300 dark:hover:bg-purple-950/80"
+                  >
+                    <span>{subject.classScore}</span>
+                    <span className="text-[11px] font-medium text-purple-500 dark:text-purple-400">
+                      /{maxClassScore}
+                    </span>
+                    {showComponents ? (
+                      <ChevronUp className="h-3.5 w-3.5 opacity-75" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 opacity-75" />
+                    )}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <label
+                    htmlFor={classInputId}
+                    className="text-muted mb-1 block text-center text-[10px] font-bold tracking-wide uppercase sm:hidden"
+                    data-record="true"
+                  >
+                    Class (/{maxClassScore})
+                  </label>
                   <input
-                    type="number"
-                    inputMode="numeric"
-                    min="0"
-                    max={maxClassScore}
-                    value={subject.classScore === 0 ? "" : subject.classScore}
+                    id={classInputId}
+                    name={classInputId}
+                    ref={(el) => registerInputRef?.("class", el)}
+                    type="text"
+                    inputMode="decimal"
+                    enterKeyHint="next"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    aria-label={`${subject.name} Class Score`}
+                    value={classScoreDisplay}
                     onChange={(e) => handleClassChange(e.target.value)}
-                    onBlur={() => handleBlur("classScore")}
-                    disabled={hasComponents}
-                    className={`w-full rounded-lg border px-2 py-2 text-center text-base font-bold transition-all outline-none focus:ring-2 sm:p-2.5 ${
-                      hasComponents
-                        ? "cursor-not-allowed border-purple-200 bg-purple-50 text-purple-700"
-                        : classScoreError
-                          ? "border-red-500 focus:border-red-500 focus:ring-red-200"
-                          : "border-gray-300 hover:border-gray-400 focus:border-blue-500 focus:ring-blue-200"
+                    onBlur={() => {
+                      if (classDraft === null) return;
+                      scheduleTimer("classBlur", () => setClassDraft(null), 180);
+                    }}
+                    onFocus={(e) => {
+                      clearTimer("classBlur");
+                      selectOnDesktopFocus(e.currentTarget);
+                    }}
+                    onKeyDown={(e) => handleFieldKeyDown(e, "class")}
+                    className={`placeholder:text-muted h-10 w-full scroll-mt-24 scroll-mb-40 rounded-lg border px-2 text-center text-base font-bold tabular-nums transition-colors outline-none focus:ring-2 sm:text-sm ${
+                      classScoreError
+                        ? "bg-input text-main border-red-500 focus:border-red-500 focus:ring-red-500/25"
+                        : "border-border-strong bg-input text-main hover:border-muted focus:border-primary-text focus:ring-primary-text/25"
                     }`}
-                    placeholder={hasComponents ? "Auto" : `/${maxClassScore}`}
-                    title={
-                      hasComponents
-                        ? `Auto-calculated: ${subject.classScore}/${maxClassScore}`
-                        : `Enter class score (0-${maxClassScore})`
-                    }
+                    placeholder={`/${maxClassScore}`}
+                    title={`Enter class score (0-${maxClassScore})`}
                   />
-                  {showClassSaved && !hasComponents && (
-                    <div className="animate-in fade-in zoom-in-95 absolute top-1/2 right-2 -translate-y-1/2 duration-200">
-                      <Check size={16} className="text-green-600" strokeWidth={3} />
-                    </div>
+                  {classScoreError && (
+                    <p className="mt-0.5 text-center text-[10px] font-semibold whitespace-nowrap text-red-600 dark:text-red-400">
+                      {classScoreError}
+                    </p>
                   )}
-                </div>
-                {hasComponents && (
-                  <p className="mt-1 text-center text-[10px] text-purple-600">
-                    = {subject.classScore}/{maxClassScore}
-                  </p>
-                )}
-                {classScoreError && (
-                  <p className="mt-1 text-center text-[10px] font-bold text-red-600">
-                    ⚠️ {classScoreError}
-                  </p>
-                )}
-              </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Exam Score */}
+          <div className="min-w-0">
+            <label
+              htmlFor={examInputId}
+              className="text-muted mb-1 block text-center text-[10px] font-bold tracking-wide uppercase sm:hidden"
+              data-record="true"
+            >
+              {isMockExam ? "Score (/100)" : "Exam (/100)"}
+            </label>
+            <input
+              id={examInputId}
+              name={examInputId}
+              ref={(el) => registerInputRef?.("exam", el)}
+              type="text"
+              inputMode="decimal"
+              enterKeyHint={isLastRow ? "done" : "next"}
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              aria-label={`${subject.name} Exam Score`}
+              value={examRawInput}
+              onChange={(e) => handleExamChange(e.target.value)}
+              onBlur={() => {
+                if (examDraft === null) return;
+                scheduleTimer("examBlur", () => setExamDraft(null), 180);
+              }}
+              onFocus={(e) => {
+                clearTimer("examBlur");
+                selectOnDesktopFocus(e.currentTarget);
+              }}
+              onKeyDown={(e) => handleFieldKeyDown(e, "exam")}
+              className={`bg-input text-main placeholder:text-muted hover:border-muted h-10 w-full scroll-mt-24 scroll-mb-40 rounded-lg border px-2 text-center text-base font-bold tabular-nums transition-colors outline-none focus:ring-2 sm:text-sm ${
+                examScoreError
+                  ? "border-red-500 focus:border-red-500 focus:ring-red-500/25"
+                  : "border-border-strong focus:border-primary-text focus:ring-primary-text/25"
+              }`}
+              placeholder="/100"
+              title={
+                isMockExam
+                  ? "Enter exam score (0-100)"
+                  : `Enter raw score (0-100). Converts to ${maxExamScore}%`
+              }
+            />
+            {!isMockExam && (
+              <p className="text-muted mt-0.5 text-center text-[10px] font-medium tabular-nums">
+                = {subject.examScore}/{maxExamScore}
+              </p>
             )}
-
-            {/* Exam Score Input */}
-            <div className="col-span-2 sm:w-20">
-              <label className="mb-1 block text-[10px] font-bold text-gray-500 uppercase sm:hidden">
-                {isMockExam ? "Score" : "Exam"}
-              </label>
-              <div className="relative">
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  max="100"
-                  value={examRawInput}
-                  onChange={(e) => handleExamChange(e.target.value)}
-                  onBlur={() => handleBlur("examScore")}
-                  className={`w-full rounded-lg border px-2 py-2 text-center text-base font-bold transition-all outline-none hover:border-gray-400 focus:ring-2 sm:p-2.5 ${
-                    examScoreError
-                      ? "border-red-500 focus:border-red-500 focus:ring-red-200"
-                      : "border-gray-300 focus:border-blue-500 focus:ring-blue-200"
-                  }`}
-                  placeholder="/100"
-                  title={
-                    isMockExam
-                      ? "Enter exam score (0-100)"
-                      : `Enter raw score (0-100). Converts to ${maxExamScore}%`
-                  }
-                />
-                {showExamSaved && (
-                  <div className="animate-in fade-in zoom-in-95 absolute top-1/2 right-2 -translate-y-1/2 duration-200">
-                    <Check size={16} className="text-green-600" strokeWidth={3} />
-                  </div>
-                )}
-              </div>
-              {!isMockExam && (
-                <p className="mt-1 text-center text-[10px] text-blue-600">
-                  = {subject.examScore}/{maxExamScore}
-                </p>
-              )}
-              {examScoreError && (
-                <p className="mt-1 text-center text-[10px] font-bold text-red-600">
-                  ⚠️ {examScoreError}
-                </p>
-              )}
-            </div>
-
-            {/* Total Score - Mobile */}
-            <div className="col-span-2 flex flex-col items-center justify-center sm:hidden">
-              <label className="mb-1 block text-[10px] font-bold text-gray-500 uppercase">
-                Total
-              </label>
-              <div className="text-base font-bold text-gray-800">{total}</div>
-            </div>
-
-            {/* Grade Badge - Desktop */}
-            <div className="hidden justify-center sm:flex sm:w-16">
-              <span
-                className={`rounded-lg px-2 py-1 text-xs font-bold shadow-sm ${
-                  total < 50
-                    ? "bg-red-100 text-red-700 ring-1 ring-red-200"
-                    : "bg-green-100 text-green-700 ring-1 ring-green-200"
-                }`}
-              >
-                {grade}
-              </span>
-            </div>
-
-            {/* Desktop Delete */}
-            {onDelete && (
-              <button
-                onClick={onDelete}
-                className="hidden rounded-lg p-2.5 text-gray-400 transition-all hover:bg-red-50 hover:text-red-500 active:scale-95 sm:block"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
+            {examScoreError && (
+              <p className="mt-0.5 text-center text-[10px] font-semibold whitespace-nowrap text-red-600 dark:text-red-400">
+                {examScoreError}
+              </p>
             )}
           </div>
         </div>
-      </div>
 
-      {/* Class Score Components Section — hidden in mock exam mode */}
-      {!isMockExam && (hasComponents || hasLibrary) && showComponents && (
-        <div className="border-t border-purple-200 bg-purple-50/50 p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <p className="text-xs font-bold text-purple-900">Component Breakdown</p>
-            {hasComponents && subject.classScoreComponents && (
-              <p className="text-[10px] font-medium text-purple-700">
-                Total: {subject.classScoreComponents.reduce((sum, c) => sum + c.score, 0)}/
-                {subject.classScoreComponents.reduce((sum, c) => sum + c.maxScore, 0)} marks
-              </p>
+        {/* 3. Single-DOM Outcome (Total + Status/Grade + Optional Delete) */}
+        <div className="flex items-center justify-end gap-2 max-sm:col-start-2 max-sm:row-start-1 sm:contents">
+          {/* Single Total Node */}
+          <div className="flex items-baseline justify-end sm:flex sm:h-10 sm:items-center sm:justify-center">
+            <span
+              className={`text-sm font-bold tabular-nums ${
+                hasAnyScore ? "text-main" : "text-muted"
+              }`}
+            >
+              {hasAnyScore ? total : "—"}
+            </span>
+          </div>
+
+          {/* Honest Status / Grade + Remark */}
+          <div className="flex flex-col items-end sm:min-h-10 sm:items-center sm:justify-center">
+            {status === "unscored" ? (
+              <span
+                className="bg-subtle text-muted rounded-md px-2 py-0.5 text-[11px] font-semibold"
+                data-record="true"
+              >
+                Pending
+              </span>
+            ) : status === "partial" ? (
+              <>
+                <span
+                  className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-800/70"
+                  data-record="true"
+                >
+                  Partial
+                </span>
+                <span
+                  className="text-muted mt-0.5 hidden text-[10px] sm:block"
+                  data-record="true"
+                >
+                  {subject.classScore === 0 ? "Need class" : "Need exam"}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className={`rounded-md px-2 py-0.5 text-xs font-bold ${gradeBadgeClass}`}>
+                  {grade}
+                </span>
+                <span className="text-muted mt-0.5 hidden max-w-full truncate text-[10px] sm:block">
+                  {remark}
+                </span>
+              </>
             )}
           </div>
 
-          {/* Existing Components */}
-          {hasComponents && subject.classScoreComponents && (
-            <div className="mb-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {subject.classScoreComponents.map((component) => (
+          {onDelete && (
+            <button
+              type="button"
+              onClick={onDelete}
+              aria-label={`Remove ${subject.name}`}
+              className="text-muted flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-red-50 hover:text-red-600 active:scale-95 sm:h-10 sm:w-9 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Streamlined SBA Component Breakdown Drawer */}
+      {hasComponents && showComponents && (
+        <div className="rounded-b-xl border-t border-purple-200/80 bg-purple-50/45 px-3 py-3 sm:px-4 dark:border-purple-800/60 dark:bg-purple-950/30">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span
+              className="font-semibold text-purple-900 dark:text-purple-200"
+              data-record="true"
+            >
+              SBA Breakdown
+            </span>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
+              <span className="text-purple-700 dark:text-purple-300">
+                Raw {sbaRawTotal}/{sbaRawMax}
+              </span>
+              {sbaPace.isPartialMidTerm && sbaPace.pacePercent !== null && (
+                <>
+                  <span className="text-purple-300 dark:text-purple-700">·</span>
+                  <span className="rounded bg-amber-100/80 px-1.5 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                    {sbaPace.gradedTasks}/{sbaPace.totalTasks} graded · {sbaPace.pacePercent}% pace
+                  </span>
+                </>
+              )}
+              <span className="text-purple-300 dark:text-purple-700">·</span>
+              <span className="font-semibold text-purple-900 dark:text-purple-200">
+                Class Score: {subject.classScore}/{maxClassScore}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+            {components.map((component) => {
+              const compInputId = `${inputIdPrefix}-sba-${component.id}`;
+              const compError = componentErrors[component.id];
+              const compDraft = componentDrafts[component.id];
+              const compDisplay =
+                compDraft && compDraft.baseScore === component.score
+                  ? compDraft.raw
+                  : component.score === 0
+                    ? ""
+                    : String(component.score);
+              return (
                 <div
                   key={component.id}
-                  className="relative rounded-lg border border-purple-300 bg-white p-3 shadow-sm"
+                  className="bg-surface rounded-lg border border-purple-200 p-2.5 shadow-2xs dark:border-purple-800/60"
                 >
-                  <label className="mb-1.5 block text-xs font-bold text-purple-800">
-                    {component.name}
-                    <span className="ml-1 text-purple-500">(/{component.maxScore})</span>
+                  <label
+                    htmlFor={compInputId}
+                    className="mb-1 flex items-center justify-between gap-1 text-[11px] font-semibold text-purple-900 dark:text-purple-200"
+                  >
+                    <span className="truncate">{component.name}</span>
+                    <span className="shrink-0 text-purple-500 tabular-nums dark:text-purple-400">
+                      /{component.maxScore}
+                    </span>
                   </label>
                   <input
-                    type="number"
-                    inputMode="numeric"
-                    min="0"
-                    max={component.maxScore}
-                    value={component.score === 0 ? "" : component.score}
+                    id={compInputId}
+                    name={compInputId}
+                    ref={(el) => registerInputRef?.(`comp:${component.id}`, el)}
+                    type="text"
+                    inputMode="decimal"
+                    enterKeyHint="next"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    aria-label={`${subject.name} ${component.name} Score`}
+                    value={compDisplay}
                     onChange={(e) =>
-                      handleComponentChange(component.id, e.target.value, component.maxScore)
+                      handleComponentChange(component.id, component.maxScore, e.target.value)
                     }
-                    className="w-full rounded-lg border border-purple-300 p-2.5 text-center text-base font-bold transition-all outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-200"
+                    onBlur={() => {
+                      if (!componentDrafts[component.id]) return;
+                      scheduleTimer(
+                        `compBlur:${component.id}`,
+                        () =>
+                          setComponentDrafts((prev) => {
+                            if (!prev[component.id]) return prev;
+                            const next = { ...prev };
+                            delete next[component.id];
+                            return next;
+                          }),
+                        180,
+                      );
+                    }}
+                    onFocus={(e) => {
+                      clearTimer(`compBlur:${component.id}`);
+                      selectOnDesktopFocus(e.currentTarget);
+                    }}
+                    onKeyDown={(e) => handleFieldKeyDown(e, `comp:${component.id}`)}
+                    className={`bg-input text-main placeholder:text-muted h-10 w-full scroll-mt-24 scroll-mb-40 rounded-md border px-2 text-center text-base font-bold tabular-nums transition-colors outline-none focus:ring-2 sm:h-9 sm:text-sm ${
+                      compError
+                        ? "border-red-500 focus:border-red-500 focus:ring-red-500/25"
+                        : "border-purple-200 focus:border-purple-500 focus:ring-purple-500/30 dark:border-purple-700/70"
+                    }`}
                     placeholder={`/${component.maxScore}`}
                   />
-                  <p className="mt-1 text-center text-[10px] text-purple-600">
-                    {component.score > 0
-                      ? ((component.score / component.maxScore) * 100).toFixed(0)
-                      : 0}
-                    %
-                  </p>
+                  {compError && (
+                    <p className="mt-1 text-center text-[10px] font-semibold whitespace-nowrap text-red-600 dark:text-red-400">
+                      {compError}
+                    </p>
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
-
-          {/* Class Score Summary */}
-          {hasComponents && subject.classScoreComponents && (
-            <div className="mt-3 rounded-lg bg-purple-100 p-2 text-center">
-              <p className="text-xs font-bold text-purple-900">
-                Class Score: {subject.classScore}/{maxClassScore}
-                <span className="ml-2 text-purple-600">
-                  (
-                  {subject.classScoreComponents.length > 0
-                    ? Math.round(
-                        (subject.classScoreComponents.reduce((sum, c) => sum + c.score, 0) /
-                          subject.classScoreComponents.reduce((sum, c) => sum + c.maxScore, 0)) *
-                          100,
-                      )
-                    : 0}
-                  % achieved)
-                </span>
-              </p>
-            </div>
-          )}
-
-          {/* Info: Components are managed in Settings */}
-          {hasComponents && (
-            <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3">
-              <p className="text-xs text-blue-700">
-                ℹ️ <strong>Components managed in Settings.</strong> Go to Settings → Subject
-                Components to add or remove.
-              </p>
-            </div>
-          )}
-
-          {/* Empty State when no components */}
-          {!hasComponents && (
-            <div className="mt-3 rounded-lg border-2 border-dashed border-purple-200 bg-white p-4 text-center text-xs text-purple-400">
-              No components configured. Add components for this subject in Settings.
-            </div>
-          )}
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

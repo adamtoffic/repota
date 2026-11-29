@@ -1,5 +1,5 @@
 // src/components/charts/BarChart.tsx
-import React from "react";
+import React, { useId } from "react";
 import {
   BarChart as RechartsBarChart,
   Bar,
@@ -11,14 +11,17 @@ import {
   Cell,
   Legend,
 } from "recharts";
+import { useTheme } from "../../hooks/useTheme";
+import { getChartThemeColors } from "../../utils/theme";
 
 interface TooltipPayload {
   payload: {
     name: string;
+    fill?: string;
     [key: string]: unknown;
   };
   value: number;
-  fill: string;
+  fill?: string;
 }
 
 interface BarChartProps {
@@ -32,19 +35,29 @@ interface BarChartProps {
   showValues?: boolean;
   showLegend?: boolean;
   gradient?: boolean;
+  valueFormatter?: (value: number) => string;
 }
 
-const BarChartTooltip: React.FC<{ active?: boolean; payload?: TooltipPayload[] }> = ({
-  active,
-  payload,
-}) => {
+export const BarChartTooltip: React.FC<{
+  active?: boolean;
+  payload?: TooltipPayload[];
+  valueFormatter?: (value: number) => string;
+}> = ({ active, payload, valueFormatter = (value) => String(value) }) => {
   if (active && payload && payload.length) {
+    const swatchColor = payload[0].payload?.fill || "#3b82f6";
     return (
-      <div className="rounded-lg border border-gray-200 bg-white p-3 shadow-lg">
-        <p className="text-sm font-bold text-gray-900">{payload[0].payload.name}</p>
-        <p className="text-lg font-black" style={{ color: payload[0].fill }}>
-          {payload[0].value}%
-        </p>
+      <div className="border-border bg-elevated rounded-lg border p-3 shadow-lg">
+        <p className="text-main text-sm font-bold">{payload[0].payload.name}</p>
+        <div className="mt-0.5 flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="h-2.5 w-2.5 shrink-0 rounded-full"
+            style={{ backgroundColor: swatchColor }}
+          />
+          <p className="text-primary-text text-lg font-black tabular-nums">
+            {valueFormatter(payload[0].value)}
+          </p>
+        </div>
       </div>
     );
   }
@@ -57,7 +70,12 @@ export const BarChart: React.FC<BarChartProps> = ({
   showValues = true,
   showLegend = false,
   gradient = true,
+  valueFormatter = (value) => String(value),
 }) => {
+  const { resolvedTheme } = useTheme();
+  const chartColors = getChartThemeColors(resolvedTheme);
+  const chartId = useId().replace(/:/g, "");
+
   const getBarColor = (index: number, customColor?: string) => {
     if (customColor) return customColor;
     const colors = [
@@ -81,14 +99,14 @@ export const BarChart: React.FC<BarChartProps> = ({
   }));
 
   return (
-    <ResponsiveContainer width="100%" height={height}>
+    <ResponsiveContainer width="100%" height={height} debounce={50} className="chart-gpu-bars">
       <RechartsBarChart data={chartData} margin={{ top: 20, right: 10, left: -20, bottom: 5 }}>
         {gradient && (
           <defs>
             {chartData.map((entry, index) => (
               <linearGradient
-                key={`gradient-${index}`}
-                id={`gradient-${index}`}
+                key={`${chartId}-gradient-${index}`}
+                id={`${chartId}-gradient-${index}`}
                 x1="0"
                 y1="0"
                 x2="0"
@@ -100,17 +118,20 @@ export const BarChart: React.FC<BarChartProps> = ({
             ))}
           </defs>
         )}
-        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" vertical={false} />
+        <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} vertical={false} />
         <XAxis
           dataKey="name"
-          tick={{ fill: "#6b7280", fontSize: 12 }}
+          tick={{ fill: chartColors.axis, fontSize: 12 }}
           tickLine={false}
           angle={data.length > 8 ? -45 : 0}
           textAnchor={data.length > 8 ? "end" : "middle"}
           height={data.length > 8 ? 60 : 30}
         />
-        <YAxis tick={{ fill: "#6b7280", fontSize: 12 }} tickLine={false} axisLine={false} />
-        <Tooltip content={<BarChartTooltip />} cursor={{ fill: "rgba(59, 130, 246, 0.05)" }} />
+        <YAxis tick={{ fill: chartColors.axis, fontSize: 12 }} tickLine={false} axisLine={false} />
+        <Tooltip
+          content={<BarChartTooltip valueFormatter={valueFormatter} />}
+          cursor={{ fill: chartColors.cursor }}
+        />
         {showLegend && <Legend wrapperStyle={{ paddingTop: "20px" }} />}
         <Bar
           dataKey="value"
@@ -118,13 +139,16 @@ export const BarChart: React.FC<BarChartProps> = ({
           maxBarSize={60}
           label={
             showValues
-              ? { position: "top", fill: "#374151", fontSize: 12, fontWeight: "bold" }
+              ? { position: "top", fill: chartColors.label, fontSize: 12, fontWeight: "bold" }
               : false
           }
-          animationDuration={800}
+          isAnimationActive={false}
         >
           {chartData.map((entry, index) => (
-            <Cell key={`cell-${index}`} fill={gradient ? `url(#gradient-${index})` : entry.fill} />
+            <Cell
+              key={`cell-${index}`}
+              fill={gradient ? `url(#${chartId}-gradient-${index})` : entry.fill}
+            />
           ))}
         </Bar>
       </RechartsBarChart>

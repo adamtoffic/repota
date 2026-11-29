@@ -16,6 +16,7 @@ vi.mock("../context/SchoolContext", () => ({
 
 vi.mock("../hooks/useSchoolData", () => ({
   useSchoolData: () => state.context,
+  useSchoolSettings: () => state.context.settings,
 }));
 
 vi.mock("../hooks/useIdleTimer", () => ({
@@ -25,6 +26,7 @@ vi.mock("../hooks/useIdleTimer", () => ({
 }));
 
 vi.mock("../utils/pinSecurity", () => ({
+  PIN_CONFIG_CHANGED_EVENT: "repota:pin-config-changed",
   isPinConfigured: () => state.pinConfigured,
 }));
 

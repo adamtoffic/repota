@@ -1,7 +1,7 @@
 {
   "name": "repota",
-  "private": false,
-  "version": "1.0.0",
+  "private": true,
+  "version": "2.0.0",
   "type": "module",
   "description": "Ghana's Professional Report Card Generator for Teachers - A free, offline-first PWA for GES-compliant report cards",
   "author": "Repota Team <repota.team@proton.me>",
@@ -32,23 +32,31 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "format": "prettier --write .",
+    "generate:icons": "node scripts/generate-icons.mjs",
+    "generate:og": "node scripts/generate-og.mjs",
+    "generate:screenshots": "node scripts/generate-screenshots.mjs",
     "test": "vitest",
     "test:ui": "vitest --ui",
-    "test:coverage": "vitest --coverage"
+    "test:coverage": "vitest --coverage",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@tanstack/react-router": "^1.146.0",
     "@tanstack/react-virtual": "^3.13.18",
+    "html2canvas-pro": "^2.5.0",
     "idb": "^8.0.3",
+    "jspdf": "^4.2.1",
     "lucide-react": "^0.562.0",
     "posthog-js": "^1.360.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "recharts": "^3.7.0",
-    "sonner": "^2.0.7"
+    "sonner": "^2.0.7",
+    "zod": "^4.5.4"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
+    "@playwright/test": "^1.65.1",
     "@tailwindcss/vite": "^4.1.18",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",

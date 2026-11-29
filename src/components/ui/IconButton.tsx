@@ -15,9 +15,10 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 
 const variantStyles = {
   primary: "bg-primary hover:bg-primary/90 text-white shadow-sm",
-  secondary: "bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-300",
+  secondary:
+    "bg-gray-100 hover:bg-gray-200 dark:bg-subtle dark:hover:bg-elevated text-secondary border border-border-strong",
   danger: "bg-red-600 hover:bg-red-700 text-white shadow-sm",
-  ghost: "hover:bg-gray-100 text-gray-700",
+  ghost: "hover:bg-gray-100 dark:hover:bg-subtle text-secondary",
 } as const;
 
 const sizeStyles = {
@@ -30,6 +31,7 @@ export function IconButton({
   children,
   variant = "ghost",
   size = "md",
+  type = "button",
   isLoading = false,
   disabled,
   className = "",
@@ -37,7 +39,8 @@ export function IconButton({
 }: IconButtonProps) {
   return (
     <button
-      className={`inline-flex items-center justify-center rounded-lg transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 ${variantStyles[variant]} ${sizeStyles[size]} ${className}`}
+      type={type}
+      className={`inline-flex items-center justify-center rounded-lg transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text focus-visible:ring-offset-2 focus-visible:ring-offset-surface ${variantStyles[variant]} ${sizeStyles[size]} ${className}`}
       disabled={disabled || isLoading}
       {...props}
     >
