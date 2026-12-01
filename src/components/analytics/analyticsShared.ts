@@ -1,6 +1,6 @@
-import { BarChart3, BookOpen, Brain, Users } from "lucide-react";
+import { BarChart3, BookOpen, Brain, GitCompareArrows, Users } from "lucide-react";
 
-export type AnalyticsViewId = "overview" | "subjects" | "demographics" | "insights";
+export type AnalyticsViewId = "overview" | "subjects" | "demographics" | "insights" | "compare";
 
 export const ANALYTICS_VIEWS: ReadonlyArray<{
   id: AnalyticsViewId;
@@ -11,6 +11,7 @@ export const ANALYTICS_VIEWS: ReadonlyArray<{
   { id: "subjects", label: "Subjects", icon: BookOpen },
   { id: "demographics", label: "Demographics", icon: Users },
   { id: "insights", label: "AI Insights", icon: Brain },
+  { id: "compare", label: "Compare", icon: GitCompareArrows },
 ];
 
 export const GRADE_COLORS: Record<string, string> = {

@@ -3,11 +3,13 @@ import React, { useCallback, useId, useMemo, useRef, useState, type KeyboardEven
 import { useNavigate } from "@tanstack/react-router";
 import { BarChart3, Download, FileText, Filter, Layers, X } from "lucide-react";
 import { useSchoolSettings, useSchoolStudents } from "../hooks/useSchoolData";
+import { AnalyticsCompareTab, type LoadedBaselineDataset } from "../components/analytics/AnalyticsCompareTab";
 import { AnalyticsDemographicsTab } from "../components/analytics/AnalyticsDemographicsTab";
 import { AnalyticsInsightsTab } from "../components/analytics/AnalyticsInsightsTab";
 import { AnalyticsOverviewTab } from "../components/analytics/AnalyticsOverviewTab";
 import { AnalyticsSubjectsTab } from "../components/analytics/AnalyticsSubjectsTab";
 import { ANALYTICS_VIEWS, type AnalyticsViewId } from "../components/analytics/analyticsShared";
+import type { ComparisonMode, ManualStudentPair } from "../utils/termComparison";
 import { FilterPanel } from "../components/analytics/FilterPanel";
 import type { AnalyticsFilters } from "../components/analytics/FilterPanel";
 import { Card } from "../components/ui/Card";
@@ -65,6 +67,10 @@ export const Analytics: React.FC = () => {
   const [activeView, setActiveView] = useState<AnalyticsViewId>("overview");
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [copiedBrief, setCopiedBrief] = useState(false);
+  const [compareBaseline, setCompareBaseline] = useState<LoadedBaselineDataset | null>(null);
+  const [compareManualPairs, setCompareManualPairs] = useState<ManualStudentPair[]>([]);
+  const [compareModeOverride, setCompareModeOverride] = useState<ComparisonMode>("auto");
+  const [compareExcludeDemo, setCompareExcludeDemo] = useState(false);
   const analyticsHeaderRef = useRef<HTMLDivElement>(null);
   const analyticsContentRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Partial<Record<AnalyticsViewId, HTMLButtonElement | null>>>({});
@@ -593,50 +599,54 @@ export const Analytics: React.FC = () => {
             })}
           </div>
 
-          <div className="flex items-center gap-2 lg:hidden">
-            <button
-              type="button"
-              onClick={() => setShowMobileFilters((prev) => !prev)}
-              aria-expanded={showMobileFilters}
-              className={`flex flex-1 items-center justify-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-bold transition-all active:scale-95 ${
-                showMobileFilters || hasActiveFilters
-                  ? "border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
-                  : "border-border bg-surface text-secondary hover:bg-subtle"
-              }`}
-              data-record="true"
-            >
-              <Filter className="h-4 w-4" />
-              <span>{showMobileFilters ? "Hide Filters" : "Filters"}</span>
-              {activeFilterCount > 0 && (
-                <span className="rounded-full bg-blue-600 px-1.5 py-0.5 text-[11px] font-bold text-white">
-                  {activeFilterCount}
-                </span>
-              )}
-            </button>
-            {hasActiveFilters && (
+          {activeView !== "compare" && (
+            <div className="flex items-center gap-2 lg:hidden">
               <button
                 type="button"
-                onClick={handleResetFilters}
-                aria-label="Clear active filters"
-                className="border-border bg-surface text-secondary hover:bg-subtle inline-flex shrink-0 items-center gap-1 rounded-lg border px-3 py-2.5 text-xs font-bold transition-colors"
+                onClick={() => setShowMobileFilters((prev) => !prev)}
+                aria-expanded={showMobileFilters}
+                className={`flex flex-1 items-center justify-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-bold transition-all active:scale-95 ${
+                  showMobileFilters || hasActiveFilters
+                    ? "border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                    : "border-border bg-surface text-secondary hover:bg-subtle"
+                }`}
                 data-record="true"
               >
-                <X className="h-3.5 w-3.5" />
-                <span>Clear</span>
+                <Filter className="h-4 w-4" />
+                <span>{showMobileFilters ? "Hide Filters" : "Filters"}</span>
+                {activeFilterCount > 0 && (
+                  <span className="rounded-full bg-blue-600 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                    {activeFilterCount}
+                  </span>
+                )}
               </button>
-            )}
-          </div>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  aria-label="Clear active filters"
+                  className="border-border bg-surface text-secondary hover:bg-subtle inline-flex shrink-0 items-center gap-1 rounded-lg border px-3 py-2.5 text-xs font-bold transition-colors"
+                  data-record="true"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-4">
           {/* Filters Sidebar */}
-          <div className={`${showMobileFilters ? "block" : "hidden"} lg:col-span-1 lg:block`}>
-            <FilterPanel
-              filters={filters}
-              onFilterChange={setFilters}
-              availableSubjects={availableSubjects}
-            />
-          </div>
+          {activeView !== "compare" && (
+            <div className={`${showMobileFilters ? "block" : "hidden"} lg:col-span-1 lg:block`}>
+              <FilterPanel
+                filters={filters}
+                onFilterChange={setFilters}
+                availableSubjects={availableSubjects}
+              />
+            </div>
+          )}
 
           {/* Main Content */}
           <div
@@ -644,9 +654,11 @@ export const Analytics: React.FC = () => {
             id={`${tabsIdPrefix}-panel-${activeView}`}
             role="tabpanel"
             aria-labelledby={`${tabsIdPrefix}-tab-${activeView}`}
-            className="space-y-4 sm:space-y-6 lg:col-span-3"
+            className={`space-y-4 sm:space-y-6 ${
+              activeView === "compare" ? "lg:col-span-4" : "lg:col-span-3"
+            }`}
           >
-            {filteredStudents.length > 0 && gradedStudents.length === 0 && (
+            {activeView !== "compare" && filteredStudents.length > 0 && gradedStudents.length === 0 && (
               <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-200">
                 <span>
                   No recorded scores yet for the current selection ({filteredStudents.length}{" "}
@@ -656,7 +668,7 @@ export const Analytics: React.FC = () => {
               </div>
             )}
 
-            {ungradedStudents.length > 0 && gradedStudents.length > 0 && (
+            {activeView !== "compare" && ungradedStudents.length > 0 && gradedStudents.length > 0 && (
               <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-200">
                 <span>
                   Analyzing <strong>{gradedStudents.length}</strong> graded student
@@ -722,6 +734,28 @@ export const Analytics: React.FC = () => {
                 classMetrics={classMetrics}
                 subjectInsights={subjectInsights}
                 genderAnalysis={genderAnalysis}
+              />
+            )}
+
+            {activeView === "compare" && (
+              <AnalyticsCompareTab
+                students={students}
+                settings={settings}
+                baseline={compareBaseline}
+                onSetBaseline={setCompareBaseline}
+                onClearBaseline={() => {
+                  setCompareBaseline(null);
+                  setCompareManualPairs([]);
+                  setCompareModeOverride("auto");
+                  setCompareExcludeDemo(false);
+                }}
+                manualPairs={compareManualPairs}
+                onManualPairsChange={setCompareManualPairs}
+                modeOverride={compareModeOverride}
+                onModeOverrideChange={setCompareModeOverride}
+                excludeDemoStudents={compareExcludeDemo}
+                onExcludeDemoChange={setCompareExcludeDemo}
+                showToast={showToast}
               />
             )}
           </div>

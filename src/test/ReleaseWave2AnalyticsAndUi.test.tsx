@@ -44,6 +44,7 @@ vi.mock("recharts", () => ({
   Tooltip: () => null,
   Legend: () => null,
   LabelList: () => null,
+  ReferenceLine: () => null,
 }));
 
 vi.mock("posthog-js", () => ({
