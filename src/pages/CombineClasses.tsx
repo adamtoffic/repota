@@ -395,7 +395,7 @@ export function CombineClasses() {
               data-record="true"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to Dashboard</span>
+              <span>Back to Home</span>
             </Link>
             <div className="flex items-center gap-3">
               <div className="rounded-xl bg-blue-100 p-2.5 dark:bg-blue-950/60">

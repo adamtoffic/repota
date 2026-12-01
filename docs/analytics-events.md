@@ -11,6 +11,7 @@ This repo uses PostHog via `posthog-js`, lazy-loaded from `src/main.tsx` alongsi
   - `autocapture: true` with `mask_all_text: true`, `mask_all_element_attributes: true`, `maskAllInputs: true`, `blockSelector: "img"`, and `data-record="true"` static-label allowlisting
   - `persistence: "localStorage"` (queues events while offline)
   - `disable_session_recording: !isAnalyticsEnabled`
+  - `external_scripts_inject_target: "head"`, `disable_surveys: true`, `disable_product_tours: true`, `disable_conversations: true` (prevents PostHog widgets/scripts from appending into `document.body` below the footer)
 - **`before_send` pipeline (`src/utils/analytics.ts`)**:
   - Drops all events (`return null`) unless `app_env === "production"`
   - Sanitizes `$current_url` via `sanitizePostHogUrl()` in `src/utils/analytics.ts` (removes `?id=` on `/print` so single-student previews do not fragment URLs or leak IDs)
