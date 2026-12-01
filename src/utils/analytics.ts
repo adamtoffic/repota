@@ -71,6 +71,10 @@ export function initPostHogAnalytics(options?: { forceInTest?: boolean }): Promi
         autocapture: true,
         persistence: "localStorage", // Queues events while offline
         disable_session_recording: !isAnalyticsEnabled,
+        external_scripts_inject_target: "head",
+        disable_surveys: true,
+        disable_product_tours: true,
+        disable_conversations: true,
 
         mask_all_text: true,
         mask_all_element_attributes: true,

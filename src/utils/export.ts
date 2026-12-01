@@ -1,6 +1,7 @@
-import type { ProcessedStudent, SchoolSettings } from "../types";
+import type { ExamType, ProcessedStudent, SchoolLevel, SchoolSettings } from "../types";
 import { downloadCsvFile, escapeCsvCell, formatTemplateHeaderCell } from "./csv/tabularParser";
 import { downloadBlob } from "./fileDownload";
+import type { CombinedStudentRecord } from "./levelRanking";
 
 function parsePositionRank(position: string | undefined): number {
   if (!position) return Number.POSITIVE_INFINITY;
@@ -182,5 +183,161 @@ export function exportDetailedBroadsheetCSV(
     "\n",
   );
   downloadCsvFile(csvContent, fileName);
+  return true;
+}
+
+export type CombinedCsvMode = "summary" | "detailed";
+
+function sortCombinedStudentsByPosition(
+  students: CombinedStudentRecord[],
+): CombinedStudentRecord[] {
+  return [...students].sort((a, b) => {
+    const rankA = parsePositionRank(a.levelPosition);
+    const rankB = parsePositionRank(b.levelPosition);
+    if (rankA !== rankB) return rankA - rankB;
+    if (b.averageScore !== a.averageScore) return b.averageScore - a.averageScore;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+/**
+ * Builds a combined multi-stream CSV broadsheet ordered by `levelPosition` (`1st` -> last)
+ * without mutating `students`. Escapes all headers and cells via `escapeCsvCell` to neutralize
+ * spreadsheet formula prefixes.
+ *
+ * @throws {Error} When `students` is empty.
+ */
+export function buildCombinedLevelCSVContent(
+  students: CombinedStudentRecord[],
+  options: {
+    mode: CombinedCsvMode;
+    subjectNames?: string[];
+    examType?: ExamType;
+    level?: SchoolLevel;
+  },
+): string {
+  if (!students || students.length === 0) {
+    throw new Error("No students to export");
+  }
+
+  const rankedStudents = sortCombinedStudentsByPosition(students);
+  const isMock = options.examType === "MOCK";
+  const subjectNames =
+    options.subjectNames && options.subjectNames.length > 0
+      ? options.subjectNames
+      : Array.from(
+          new Set(
+            rankedStudents.flatMap((student) => student.subjects.map((subject) => subject.name)),
+          ),
+        );
+
+  if (options.mode === "summary") {
+    const headers = [
+      "Overall Pos",
+      "Class",
+      "Class Pos",
+      "Name",
+      ...subjectNames,
+      "Total",
+      "Average (%)",
+      "Aggregate",
+    ];
+
+    const rows = rankedStudents.map((student) => {
+      const subMap = new Map(
+        student.subjects.map((sub) => [
+          sub.name,
+          typeof sub.totalScore === "number" ? sub.totalScore : sub.classScore + sub.examScore,
+        ]),
+      );
+      const subjectCells = subjectNames.map((name) => {
+        const score = subMap.get(name);
+        return score !== undefined ? escapeCsvCell(score) : "";
+      });
+
+      return [
+        escapeCsvCell(student.levelPosition),
+        escapeCsvCell(student.sourceStreamName || student.className),
+        escapeCsvCell(student.classPosition),
+        escapeCsvCell(student.name),
+        ...subjectCells,
+        escapeCsvCell(student.totalScore),
+        escapeCsvCell(student.averageScore),
+        escapeCsvCell(student.aggregate),
+      ];
+    });
+
+    return [headers.map(escapeCsvCell).join(","), ...rows.map((r) => r.join(","))].join("\n");
+  }
+
+  const subjectHeaders = subjectNames.flatMap((name) =>
+    isMock ? [`${name} (Total)`] : [`${name} (Class)`, `${name} (Exam)`, `${name} (Total)`],
+  );
+
+  const headers = [
+    "Overall Pos",
+    "Class",
+    "Class Pos",
+    "Name",
+    "Gender",
+    ...subjectHeaders,
+    "Total",
+    "Average (%)",
+    "Aggregate",
+  ];
+
+  const rows = rankedStudents.map((student) => {
+    const subMap = new Map(student.subjects.map((sub) => [sub.name, sub]));
+    const subjectCells = subjectNames.flatMap((name) => {
+      const sub = subMap.get(name);
+      if (!sub) return isMock ? [""] : ["", "", ""];
+      const total =
+        typeof sub.totalScore === "number" ? sub.totalScore : sub.classScore + sub.examScore;
+      return isMock
+        ? [escapeCsvCell(total)]
+        : [escapeCsvCell(sub.classScore), escapeCsvCell(sub.examScore), escapeCsvCell(total)];
+    });
+
+    return [
+      escapeCsvCell(student.levelPosition),
+      escapeCsvCell(student.sourceStreamName || student.className),
+      escapeCsvCell(student.classPosition),
+      escapeCsvCell(student.name),
+      escapeCsvCell(student.gender || ""),
+      ...subjectCells,
+      escapeCsvCell(student.totalScore),
+      escapeCsvCell(student.averageScore),
+      escapeCsvCell(student.aggregate),
+    ];
+  });
+
+  return [headers.map(escapeCsvCell).join(","), ...rows.map((r) => r.join(","))].join("\n");
+}
+
+/**
+ * Exports a combined multi-stream broadsheet CSV (`summary` or `detailed` mode) sorted by
+ * `levelPosition` and triggers a browser CSV download.
+ *
+ * @throws {Error} When `students` is empty or `fileName` is blank.
+ */
+export function exportCombinedLevelCSV(
+  students: CombinedStudentRecord[],
+  options: {
+    mode: CombinedCsvMode;
+    fileName: string;
+    subjectNames?: string[];
+    examType?: ExamType;
+    level?: SchoolLevel;
+  },
+): boolean {
+  if (!students || students.length === 0) {
+    throw new Error("No students to export");
+  }
+  if (!options.fileName || options.fileName.trim() === "") {
+    throw new Error("Invalid filename");
+  }
+
+  const csvContent = buildCombinedLevelCSVContent(students, options);
+  downloadCsvFile(csvContent, options.fileName);
   return true;
 }

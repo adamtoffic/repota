@@ -1,5 +1,5 @@
 import { AlertTriangle } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "./ui/Button";
 import { Input } from "./ui/Input";
 import { Modal } from "./ui/Modal";
@@ -19,6 +19,7 @@ interface Props {
   keepOpenOnConfirm?: boolean;
   /** Allow static non-PII modal titles to appear unmasked in session replay. */
   recordTitle?: boolean;
+  children?: ReactNode;
   onConfirm: () => void;
   onClose: () => void;
   onCancel?: () => void; // Optional callback for cancel action
@@ -40,6 +41,7 @@ function ConfirmModalContent({
   isLoading = false,
   keepOpenOnConfirm = false,
   recordTitle = false,
+  children,
   onConfirm,
   onClose,
   onCancel,
@@ -115,6 +117,8 @@ function ConfirmModalContent({
             />
           </div>
         )}
+
+        {children && <div className="mt-4">{children}</div>}
 
         {/* Action Buttons */}
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">

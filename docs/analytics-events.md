@@ -11,6 +11,7 @@ This repo uses PostHog via `posthog-js`, lazy-loaded from `src/main.tsx` alongsi
   - `autocapture: true` with `mask_all_text: true`, `mask_all_element_attributes: true`, `maskAllInputs: true`, `blockSelector: "img"`, and `data-record="true"` static-label allowlisting
   - `persistence: "localStorage"` (queues events while offline)
   - `disable_session_recording: !isAnalyticsEnabled`
+  - `external_scripts_inject_target: "head"`, `disable_surveys: true`, `disable_product_tours: true`, `disable_conversations: true` (prevents PostHog widgets/scripts from appending into `document.body` below the footer)
 - **`before_send` pipeline (`src/utils/analytics.ts`)**:
   - Drops all events (`return null`) unless `app_env === "production"`
   - Sanitizes `$current_url` via `sanitizePostHogUrl()` in `src/utils/analytics.ts` (removes `?id=` on `/print` so single-student previews do not fragment URLs or leak IDs)
@@ -119,8 +120,8 @@ This repo uses PostHog via `posthog-js`, lazy-loaded from `src/main.tsx` alongsi
 - Properties: `outcome` (`"accepted" | "dismissed"`), `platform` (`"chromium" | "ios_instructions"`).
 
 #### 19) Class_Tool_Used
-- Trigger: unified event across class management & export utilities (`BulkAttendanceModal.tsx`, `BulkPromotionModal.tsx`, `Dashboard.tsx`, `SbaPage.tsx`, `QuickGradebook.tsx`, `Analytics.tsx`).
-- Properties: `tool` (`"bulk_attendance" | "bulk_promotion" | "broadsheet_csv_export" | "detailed_broadsheet_csv_export" | "gradebook_csv_export" | "sba_sheet_csv_export" | "analytics_csv_export" | "analytics_pdf_export" | "class_story_copied"`), `students_count`, `school_level`.
+- Trigger: unified event across class management & export utilities (`BulkAttendanceModal.tsx`, `BulkPromotionModal.tsx`, `Dashboard.tsx`, `SbaPage.tsx`, `QuickGradebook.tsx`, `Analytics.tsx`, `CombineClasses.tsx`).
+- Properties: `tool` (`"bulk_attendance" | "bulk_promotion" | "broadsheet_csv_export" | "detailed_broadsheet_csv_export" | "combined_broadsheet_csv_export" | "combined_detailed_broadsheet_csv_export" | "gradebook_csv_export" | "sba_sheet_csv_export" | "analytics_csv_export" | "analytics_pdf_export" | "class_story_copied"`), `students_count`, `school_level`, and optional `streams_count` (numeric count on combined CSV exports).
 
 #### 20) Pin_Lock_Configured
 - Trigger: `PinSetup` (`src/components/PinSetup.tsx`) when `setupPin` succeeds.

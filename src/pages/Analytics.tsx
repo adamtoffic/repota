@@ -1,7 +1,7 @@
 // src/pages/Analytics.tsx
 import React, { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { BarChart3, Download, FileText, Filter, X } from "lucide-react";
+import { BarChart3, Download, FileText, Filter, Layers, X } from "lucide-react";
 import { useSchoolSettings, useSchoolStudents } from "../hooks/useSchoolData";
 import { AnalyticsDemographicsTab } from "../components/analytics/AnalyticsDemographicsTab";
 import { AnalyticsInsightsTab } from "../components/analytics/AnalyticsInsightsTab";
@@ -462,14 +462,25 @@ export const Analytics: React.FC = () => {
             <p data-record="true" className="text-muted text-sm sm:text-base">
               Add students and their scores to view advanced analytics
             </p>
-            <button
-              type="button"
-              onClick={() => navigate({ to: "/" })}
-              className="bg-primary hover:bg-primary/90 mt-5 inline-flex items-center justify-center rounded-xl px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-all active:scale-95"
-              data-record="true"
-            >
-              Go to Home
-            </button>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate({ to: "/" })}
+                className="bg-primary hover:bg-primary/90 inline-flex items-center justify-center rounded-xl px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-all active:scale-95"
+                data-record="true"
+              >
+                Go to Home
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate({ to: "/combine" })}
+                className="border-border-strong bg-surface text-secondary hover:bg-subtle inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-bold shadow-xs transition-all active:scale-95"
+                data-record="true"
+              >
+                <Layers className="text-primary-text h-4 w-4" />
+                <span>Combine Classes</span>
+              </button>
+            </div>
           </Card>
         </main>
       </div>
@@ -506,8 +517,18 @@ export const Analytics: React.FC = () => {
               </div>
             </div>
 
-            {/* Export Buttons */}
-            <div className="flex items-center gap-2" data-no-print="true">
+            {/* Export & Combine Buttons */}
+            <div className="flex flex-wrap items-center gap-2" data-no-print="true">
+              <button
+                type="button"
+                onClick={() => navigate({ to: "/combine" })}
+                data-record="true"
+                className="border-border-strong bg-surface text-secondary hover:bg-subtle flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold shadow-sm transition-all active:scale-95 sm:gap-2 sm:text-sm sm:font-medium"
+                title="Combine multiple .repota class backups"
+              >
+                <Layers size={16} className="text-primary-text" />
+                <span>Combine Classes</span>
+              </button>
               <button
                 type="button"
                 onClick={handleExportData}

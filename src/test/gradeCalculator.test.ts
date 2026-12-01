@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   assignPositions,
   assignSubjectPositions,
+  calculateAggregateDetails,
   calculateGrade,
   processStudent,
 } from "../utils/gradeCalculator";
@@ -221,6 +222,29 @@ describe("processStudent", () => {
 
       const result = processStudent(jhsStudent, "JHS");
       expect(result.aggregate).toBe(1 + 2 + 2 + 3 + 1 + 2); // 11
+
+      // Equal-grade electives deterministically select the highest raw marks for CSSPS rawTotal
+      const tieElectiveStudent = processStudent(
+        {
+          id: "jhs-tie",
+          name: "JHS Tie Electives",
+          className: "JHS 3",
+          subjects: [
+            { id: "1", name: "English Language", classScore: 45, examScore: 45 }, // 90 -> 1
+            { id: "2", name: "Mathematics", classScore: 45, examScore: 45 }, // 90 -> 1
+            { id: "3", name: "Integrated Science", classScore: 45, examScore: 45 }, // 90 -> 1
+            { id: "4", name: "Social Studies", classScore: 45, examScore: 45 }, // 90 -> 1
+            { id: "5", name: "Computing", classScore: 40, examScore: 41 }, // 81 -> 2
+            { id: "6", name: "RME", classScore: 44, examScore: 45 }, // 89 -> 2 (higher raw!)
+            { id: "7", name: "French", classScore: 43, examScore: 44 }, // 87 -> 2 (higher raw!)
+          ],
+        },
+        "JHS",
+      );
+      expect(calculateAggregateDetails(tieElectiveStudent.subjects, "JHS")).toEqual({
+        aggregate: 8,
+        rawTotal: 90 * 4 + 89 + 87,
+      });
     });
 
     it("computes SHS aggregate as English + Core Math + best 3rd core + Best 3 Electives", () => {

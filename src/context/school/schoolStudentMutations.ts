@@ -1,4 +1,5 @@
 import type {
+  ClassScoreComponentConfig,
   ExamType,
   SavedSubject,
   SchoolSettings,
@@ -254,4 +255,121 @@ export function normalizeAssessmentWeightSettings(
     nextExamType,
     shouldRescale,
   };
+}
+
+const LEVEL_CORE_RENAME_PAIRS: Record<string, string> = {
+  Mathematics: "Core Mathematics",
+  "Core Mathematics": "Mathematics",
+  Science: "Integrated Science",
+  "Integrated Science": "Science",
+};
+
+/**
+ * Retains SBA component definitions whose subject exists in `newDefaultSubjects`,
+ * carrying over `Mathematics` <-> `Core Mathematics` and `Science` <-> `Integrated Science`
+ * configs across `JHS` <-> `SHS` level transitions.
+ */
+export function pruneSubjectComponentMapForLevel(
+  prevMap: Record<string, ClassScoreComponentConfig[]> | undefined,
+  newDefaultSubjects: string[],
+): Record<string, ClassScoreComponentConfig[]> {
+  const source = prevMap ?? {};
+  const pruned: Record<string, ClassScoreComponentConfig[]> = {};
+
+  for (const subject of newDefaultSubjects) {
+    if (source[subject]) {
+      pruned[subject] = source[subject];
+      continue;
+    }
+    const counterpart = LEVEL_CORE_RENAME_PAIRS[subject];
+    if (counterpart && source[counterpart]) {
+      pruned[subject] = source[counterpart];
+    }
+  }
+
+  return pruned;
+}
+
+/**
+ * Reconciles every student's `subjects` list to `newDefaultSubjects` after a School Level change:
+ * - Preserves shared subjects and safe `JHS` <-> `SHS` core renames (`Mathematics` <-> `Core Mathematics`,
+ *   `Science` <-> `Integrated Science`) along with all entered scores and SBA components.
+ * - Appends new-level subjects initialized to `0` (with configured SBA tasks when non-`MOCK`).
+ * - Drops obsolete subjects from the previous level that are absent from `newDefaultSubjects`.
+ */
+export function reconcileStudentsForLevelChange(
+  students: StudentRecord[],
+  newDefaultSubjects: string[],
+  settings: Pick<SchoolSettings, "examType" | "subjectComponentMap">,
+): StudentRecord[] {
+  return students.map((student) => {
+    const byName = new Map(student.subjects.map((sub) => [sub.name, sub]));
+
+    const nextSubjects: SavedSubject[] = newDefaultSubjects.map((targetName) => {
+      const existing =
+        byName.get(targetName) ??
+        (LEVEL_CORE_RENAME_PAIRS[targetName]
+          ? byName.get(LEVEL_CORE_RENAME_PAIRS[targetName])
+          : undefined);
+
+      if (existing) {
+        return {
+          ...existing,
+          name: targetName,
+          ...(existing.classScoreComponents
+            ? {
+                classScoreComponents: existing.classScoreComponents.map((comp) => ({ ...comp })),
+              }
+            : {}),
+        };
+      }
+
+      const configuredTasks = settings.subjectComponentMap?.[targetName];
+      return {
+        id: crypto.randomUUID(),
+        name: targetName,
+        classScore: 0,
+        examScore: 0,
+        ...(settings.examType !== "MOCK" && configuredTasks && configuredTasks.length > 0
+          ? {
+              classScoreComponents: configuredTasks.map((task) => ({
+                id: crypto.randomUUID(),
+                name: task.name,
+                score: 0,
+                maxScore: task.maxScore,
+                category: task.category,
+              })),
+            }
+          : {}),
+      };
+    });
+
+    return {
+      ...student,
+      subjects: nextSubjects,
+    };
+  });
+}
+
+/**
+ * Removes `subjectName` from every student record without mutating input arrays.
+ */
+export function removeSubjectFromStudents(
+  students: StudentRecord[],
+  subjectName: string,
+): { nextStudents: StudentRecord[]; affectedCount: number } {
+  let affectedCount = 0;
+  const nextStudents = students.map((student) => {
+    const filtered = student.subjects.filter((sub) => sub.name !== subjectName);
+    if (filtered.length === student.subjects.length) {
+      return student;
+    }
+    affectedCount += 1;
+    return {
+      ...student,
+      subjects: filtered,
+    };
+  });
+
+  return { nextStudents, affectedCount };
 }

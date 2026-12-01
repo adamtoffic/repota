@@ -24,8 +24,13 @@ import { CLASS_OPTIONS } from "../constants/classes";
 import type {
   SchoolLevel,
   SchoolSettings,
-  ClassScoreComponentConfig,
 } from "../types";
+import {
+  pruneSubjectComponentMapForLevel,
+  reconcileStudentsForLevelChange,
+  removeSubjectFromStudents,
+} from "./school/schoolStudentMutations";
+import { stripDerivedStudentFields } from "../utils/studentSanitizer";
 import { disablePinLock } from "../utils/pinSecurity";
 import {
   isBiometricAvailable,
@@ -61,6 +66,8 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
   const {
     setSettings,
     updateClassNameForAll,
+    batchUpdateStudents,
+    updateStudent,
     clearAllStudents,
     restoreDefaults,
     resetAllAppData,
@@ -100,6 +107,7 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
   const [subjectToDelete, setSubjectToDelete] = useState<{ index: number; name: string } | null>(
     null,
   );
+  const [deleteSubjectFromStudents, setDeleteSubjectFromStudents] = useState(true);
   const [showLevelChangeModal, setShowLevelChangeModal] = useState(false);
   const [pendingLevel, setPendingLevel] = useState<SchoolLevel | null>(null);
   const [showPinSetup, setShowPinSetup] = useState(false);
@@ -296,15 +304,13 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
       const previousLevel = formData.level || "unknown";
       const defaultSubs = DEFAULT_SUBJECTS[newLevel] || [];
       const defaultClass = CLASS_OPTIONS[newLevel]?.[0] || "";
+      const nextPrunedMap = pruneSubjectComponentMapForLevel(
+        formData.subjectComponentMap,
+        defaultSubs,
+      );
 
       setFormData((prev) => {
-        const validSubjects = new Set(defaultSubs);
-        const prunedMap: Record<string, ClassScoreComponentConfig[]> = {};
-        for (const [subject, comps] of Object.entries(prev.subjectComponentMap || {})) {
-          if (validSubjects.has(subject)) {
-            prunedMap[subject] = comps;
-          }
-        }
+        const prunedMap = pruneSubjectComponentMapForLevel(prev.subjectComponentMap, defaultSubs);
 
         return {
           ...prev,
@@ -314,6 +320,27 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
           subjectComponentMap: prunedMap,
         };
       });
+
+      if (studentsCountRef.current > 0) {
+        const reconcileSettings = {
+          examType: formData.examType,
+          subjectComponentMap: nextPrunedMap,
+        };
+        if (batchUpdateStudents) {
+          batchUpdateStudents(
+            (prev) => reconcileStudentsForLevelChange(prev, defaultSubs, reconcileSettings),
+            { silent: true },
+          );
+        } else {
+          const reconciled = reconcileStudentsForLevelChange(
+            students.map(stripDerivedStudentFields),
+            defaultSubs,
+            reconcileSettings,
+          );
+          reconciled.forEach((student) => updateStudent(student, true));
+        }
+      }
+
       showToast(`Loaded presets for ${newLevel}`, "info");
       captureEvent("School_Level_Changed", {
         previous_level: previousLevel,
@@ -332,7 +359,17 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
         setShowClassUpdateModal(true);
       }
     },
-    [formData.level, lastSavedSettings.className, setFormData, showToast],
+    [
+      batchUpdateStudents,
+      formData.examType,
+      formData.level,
+      formData.subjectComponentMap,
+      lastSavedSettings.className,
+      setFormData,
+      showToast,
+      students,
+      updateStudent,
+    ],
   );
 
   const handleLevelChange = useCallback(
@@ -359,10 +396,35 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
     }
   }, [formData.defaultSubjects, newSubject, setFormData]);
 
+  const deleteSubjectStats = useMemo(() => {
+    if (!subjectToDelete?.name) {
+      return { affectedStudentsCount: 0, scoredStudentsCount: 0 };
+    }
+    let affectedStudentsCount = 0;
+    let scoredStudentsCount = 0;
+
+    for (const student of students) {
+      const match = student.subjects.find((sub) => sub.name === subjectToDelete.name);
+      if (!match) continue;
+      affectedStudentsCount += 1;
+      const hasScore =
+        match.classScore > 0 ||
+        match.examScore > 0 ||
+        (match.savedDirectClassScore !== undefined && match.savedDirectClassScore > 0) ||
+        Boolean(match.classScoreComponents?.some((comp) => comp.score > 0));
+      if (hasScore) {
+        scoredStudentsCount += 1;
+      }
+    }
+
+    return { affectedStudentsCount, scoredStudentsCount };
+  }, [students, subjectToDelete]);
+
   const removeSubject = useCallback(
     (index: number) => {
       const subjectName = formData.defaultSubjects?.[index] || "";
       setSubjectToDelete({ index, name: subjectName });
+      setDeleteSubjectFromStudents(true);
       setShowDeleteSubjectModal(true);
     },
     [formData.defaultSubjects],
@@ -370,18 +432,44 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
 
   const confirmDeleteSubject = useCallback(() => {
     if (subjectToDelete === null) return;
+    const deletedName = subjectToDelete.name;
     setFormData((prev) => ({
       ...prev,
       defaultSubjects: prev.defaultSubjects?.filter((_, i) => i !== subjectToDelete.index),
       subjectComponentMap: unassignFromSubject(
         prev.subjectComponentMap || {},
-        subjectToDelete.name,
+        deletedName,
       ),
     }));
-    showToast(`Deleted ${subjectToDelete.name}`, "info");
+
+    if (deleteSubjectFromStudents && deleteSubjectStats.affectedStudentsCount > 0) {
+      if (batchUpdateStudents) {
+        batchUpdateStudents(
+          (prev) => removeSubjectFromStudents(prev, deletedName).nextStudents,
+          { silent: true },
+        );
+      } else {
+        const { nextStudents } = removeSubjectFromStudents(
+          students.map(stripDerivedStudentFields),
+          deletedName,
+        );
+        nextStudents.forEach((student) => updateStudent(student, true));
+      }
+    }
+
+    showToast(`Deleted ${deletedName}`, "info");
     setShowDeleteSubjectModal(false);
     setSubjectToDelete(null);
-  }, [setFormData, showToast, subjectToDelete]);
+  }, [
+    batchUpdateStudents,
+    deleteSubjectFromStudents,
+    deleteSubjectStats.affectedStudentsCount,
+    setFormData,
+    showToast,
+    students,
+    subjectToDelete,
+    updateStudent,
+  ]);
 
   const finalizeSave = useCallback(
     (shouldUpdateStudents = false) => {
@@ -635,7 +723,7 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
       <ConfirmModal
         isOpen={showDeleteSubjectModal}
         title="Delete Subject?"
-        message={`Are you sure you want to remove "${subjectToDelete?.name}"? This will affect report generation for students with this subject.`}
+        message={`Are you sure you want to remove "${subjectToDelete?.name}" from this class's default subjects?`}
         confirmText="Yes, Delete Subject"
         isDangerous={true}
         onClose={() => {
@@ -643,12 +731,40 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
           setSubjectToDelete(null);
         }}
         onConfirm={confirmDeleteSubject}
-      />
+      >
+        {deleteSubjectStats.affectedStudentsCount > 0 && (
+          <div className="space-y-2 rounded-xl border border-border bg-subtle/60 p-3">
+            <label className="text-main flex cursor-pointer items-start gap-2.5 text-xs font-semibold">
+              <input
+                type="checkbox"
+                checked={deleteSubjectFromStudents}
+                onChange={(e) => setDeleteSubjectFromStudents(e.target.checked)}
+                className="accent-primary mt-0.5 h-4 w-4 shrink-0 rounded"
+              />
+              <span>
+                Also remove from all {deleteSubjectStats.affectedStudentsCount} existing student
+                {deleteSubjectStats.affectedStudentsCount === 1 ? "" : "s"}
+              </span>
+            </label>
+            {deleteSubjectFromStudents && deleteSubjectStats.scoredStudentsCount > 0 && (
+              <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                {deleteSubjectStats.scoredStudentsCount} student
+                {deleteSubjectStats.scoredStudentsCount === 1 ? " already has" : "s already have"}{" "}
+                scores entered in this subject.
+              </p>
+            )}
+          </div>
+        )}
+      </ConfirmModal>
 
       <ConfirmModal
         isOpen={showLevelChangeModal}
         title="Change School Level?"
-        message={`Changing from ${formData.level} to ${pendingLevel} will reset all subjects and default configurations. This cannot be undone.`}
+        message={
+          students.length > 0
+            ? `Changing from ${formData.level} to ${pendingLevel} resets default subjects and updates all ${students.length} existing student${students.length === 1 ? "" : "s"} (shared subjects keep their scores; old-level subjects are removed). This cannot be undone.`
+            : `Changing from ${formData.level} to ${pendingLevel} will reset all subjects and default configurations. This cannot be undone.`
+        }
         confirmText="Yes, Change Level"
         isDangerous={true}
         onClose={() => {

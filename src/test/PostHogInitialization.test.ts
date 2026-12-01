@@ -22,6 +22,10 @@ describe("PostHog configuration", () => {
       capture_pageview: "history_change",
       capture_pageleave: "if_capture_pageview",
       disable_session_recording: true,
+      external_scripts_inject_target: "head",
+      disable_surveys: true,
+      disable_product_tours: true,
+      disable_conversations: true,
       mask_all_text: true,
       mask_all_element_attributes: true,
       session_recording: {

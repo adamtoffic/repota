@@ -43,6 +43,7 @@ interface ToolbarProps {
   counts?: DashboardFilterCounts;
   onExport: () => void;
   onExportDetailed?: () => void;
+  renderCombineAction?: (closeMenu: () => void) => ReactNode;
   onDeletePending: () => void;
   onImport?: () => void;
   onImportScores?: () => void;
@@ -77,6 +78,7 @@ export function DashboardToolbar({
   counts,
   onExport,
   onExportDetailed,
+  renderCombineAction,
   onDeletePending,
   onImport,
   onImportScores,
@@ -492,6 +494,7 @@ export function DashboardToolbar({
                   <FileSpreadsheet size={16} className="shrink-0 text-indigo-600 dark:text-indigo-400" /> Export Student
                   Roll (.txt)
                 </button>
+                {renderCombineAction?.(() => setShowMenu(false))}
 
                 <div className="border-border-subtle my-1.5 border-t" />
 

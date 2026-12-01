@@ -152,18 +152,34 @@ const gradeToNumber = (grade: Grade): number => {
   return map[grade as string] || 9; // Default to 9 (Fail) if unknown
 };
 
+export interface AggregateDetails {
+  /** 6-subject GES aggregate score (lower is better); `null` for `KG` or incomplete core/elective slots. */
+  aggregate: number | null;
+  /** Sum of `totalScore` across the exact 6 subjects selected for `aggregate` (CSSPS tie-breaker); `null` when `aggregate` is `null`. */
+  rawTotal: number | null;
+}
+
 /**
- * Computes the strict 6-subject GES aggregate score (lower is better) for a processed subject list:
- * - `KG`, fewer than 6 subjects, or missing required core/elective slots: `null`
+ * Computes the strict 6-subject GES aggregate score and its 6-subject raw-score sum:
+ * - `KG`, fewer than 6 subjects, or missing required core/elective slots: `{ aggregate: null, rawTotal: null }`
  * - `PRIMARY`: 3 cores (English, Math, Science) + best 3 electives
  * - `JHS`: 4 cores (English, Math, Science, Social Studies) + best 2 electives
  * - `SHS`: English + Core Math + best 1 of (Integrated Science, Social Studies) + best 3 electives
+ *
+ * Equal-grade candidates break ties deterministically by highest `totalScore`.
  */
-const calculateAggregate = (subjects: ProcessedSubject[], level: SchoolLevel): number | null => {
-  if (level === "KG" || subjects.length < 6) return null;
+export const calculateAggregateDetails = (
+  subjects: ProcessedSubject[],
+  level: SchoolLevel,
+): AggregateDetails => {
+  if (level === "KG" || subjects.length < 6) {
+    return { aggregate: null, rawTotal: null };
+  }
 
-  const byGrade = (a: ProcessedSubject, b: ProcessedSubject) =>
-    gradeToNumber(a.grade) - gradeToNumber(b.grade);
+  const byGradeThenRawDesc = (a: ProcessedSubject, b: ProcessedSubject) => {
+    const gradeDiff = gradeToNumber(a.grade) - gradeToNumber(b.grade);
+    return gradeDiff !== 0 ? gradeDiff : b.totalScore - a.totalScore;
+  };
 
   const coreBySlot = new Map<CoreSlot, ProcessedSubject>();
   const electives: ProcessedSubject[] = [];
@@ -172,7 +188,12 @@ const calculateAggregate = (subjects: ProcessedSubject[], level: SchoolLevel): n
     const slot = getCoreSubjectSlot(sub.name, level);
     if (slot) {
       const existing = coreBySlot.get(slot);
-      if (!existing || gradeToNumber(sub.grade) < gradeToNumber(existing.grade)) {
+      if (
+        !existing ||
+        gradeToNumber(sub.grade) < gradeToNumber(existing.grade) ||
+        (gradeToNumber(sub.grade) === gradeToNumber(existing.grade) &&
+          sub.totalScore > existing.totalScore)
+      ) {
         coreBySlot.set(slot, sub);
       }
     } else {
@@ -180,28 +201,33 @@ const calculateAggregate = (subjects: ProcessedSubject[], level: SchoolLevel): n
     }
   }
 
-  electives.sort(byGrade);
+  electives.sort(byGradeThenRawDesc);
+
+  const summarize = (selected: ProcessedSubject[]): AggregateDetails => ({
+    aggregate: selected.reduce((sum, s) => sum + gradeToNumber(s.grade), 0),
+    rawTotal: selected.reduce((sum, s) => sum + s.totalScore, 0),
+  });
 
   if (level === "PRIMARY") {
     const requiredCores: CoreSlot[] = ["english", "math", "science"];
-    if (requiredCores.some((slot) => !coreBySlot.has(slot)) || electives.length < 3) return null;
-    const coreSum = requiredCores.reduce(
-      (sum, slot) => sum + gradeToNumber(coreBySlot.get(slot)!.grade),
-      0,
-    );
-    const electiveSum = electives.slice(0, 3).reduce((sum, s) => sum + gradeToNumber(s.grade), 0);
-    return coreSum + electiveSum;
+    if (requiredCores.some((slot) => !coreBySlot.has(slot)) || electives.length < 3) {
+      return { aggregate: null, rawTotal: null };
+    }
+    return summarize([
+      ...requiredCores.map((slot) => coreBySlot.get(slot)!),
+      ...electives.slice(0, 3),
+    ]);
   }
 
   if (level === "JHS") {
     const requiredCores: CoreSlot[] = ["english", "math", "science", "social"];
-    if (requiredCores.some((slot) => !coreBySlot.has(slot)) || electives.length < 2) return null;
-    const coreSum = requiredCores.reduce(
-      (sum, slot) => sum + gradeToNumber(coreBySlot.get(slot)!.grade),
-      0,
-    );
-    const electiveSum = electives.slice(0, 2).reduce((sum, s) => sum + gradeToNumber(s.grade), 0);
-    return coreSum + electiveSum;
+    if (requiredCores.some((slot) => !coreBySlot.has(slot)) || electives.length < 2) {
+      return { aggregate: null, rawTotal: null };
+    }
+    return summarize([
+      ...requiredCores.map((slot) => coreBySlot.get(slot)!),
+      ...electives.slice(0, 2),
+    ]);
   }
 
   if (level === "SHS") {
@@ -211,19 +237,17 @@ const calculateAggregate = (subjects: ProcessedSubject[], level: SchoolLevel): n
       (s): s is ProcessedSubject => Boolean(s),
     );
     if (!english || !math || thirdCandidates.length === 0 || electives.length < 3) {
-      return null;
+      return { aggregate: null, rawTotal: null };
     }
-    thirdCandidates.sort(byGrade);
-    const coreSum =
-      gradeToNumber(english.grade) +
-      gradeToNumber(math.grade) +
-      gradeToNumber(thirdCandidates[0].grade);
-    const electiveSum = electives.slice(0, 3).reduce((sum, s) => sum + gradeToNumber(s.grade), 0);
-    return coreSum + electiveSum;
+    thirdCandidates.sort(byGradeThenRawDesc);
+    return summarize([english, math, thirdCandidates[0], ...electives.slice(0, 3)]);
   }
 
-  return null;
+  return { aggregate: null, rawTotal: null };
 };
+
+const calculateAggregate = (subjects: ProcessedSubject[], level: SchoolLevel): number | null =>
+  calculateAggregateDetails(subjects, level).aggregate;
 
 /**
  * Computes exact birthday-adjusted age in whole years from an ISO/parseable `dateOfBirth`,
