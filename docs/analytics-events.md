@@ -120,8 +120,8 @@ This repo uses PostHog via `posthog-js`, lazy-loaded from `src/main.tsx` alongsi
 - Properties: `outcome` (`"accepted" | "dismissed"`), `platform` (`"chromium" | "ios_instructions"`).
 
 #### 19) Class_Tool_Used
-- Trigger: unified event across class management & export utilities (`BulkAttendanceModal.tsx`, `BulkPromotionModal.tsx`, `Dashboard.tsx`, `SbaPage.tsx`, `QuickGradebook.tsx`, `Analytics.tsx`, `CombineClasses.tsx`).
-- Properties: `tool` (`"bulk_attendance" | "bulk_promotion" | "broadsheet_csv_export" | "detailed_broadsheet_csv_export" | "combined_broadsheet_csv_export" | "combined_detailed_broadsheet_csv_export" | "gradebook_csv_export" | "sba_sheet_csv_export" | "analytics_csv_export" | "analytics_pdf_export" | "class_story_copied"`), `students_count`, `school_level`, and optional `streams_count` (numeric count on combined CSV exports).
+- Trigger: unified event across class management & export utilities (`BulkAttendanceModal.tsx`, `BulkPromotionModal.tsx`, `Dashboard.tsx`, `SbaPage.tsx`, `QuickGradebook.tsx`, `Analytics.tsx`, `AnalyticsCompareTab.tsx`, `CombineClasses.tsx`).
+- Properties: `tool` (`"bulk_attendance" | "bulk_promotion" | "broadsheet_csv_export" | "detailed_broadsheet_csv_export" | "combined_broadsheet_csv_export" | "combined_detailed_broadsheet_csv_export" | "gradebook_csv_export" | "sba_sheet_csv_export" | "analytics_csv_export" | "analytics_pdf_export" | "term_comparison_csv_export" | "class_story_copied"`), `students_count`, `school_level`, and optional `streams_count` (numeric count on combined CSV exports).
 
 #### 20) Pin_Lock_Configured
 - Trigger: `PinSetup` (`src/components/PinSetup.tsx`) when `setupPin` succeeds.
