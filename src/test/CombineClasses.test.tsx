@@ -396,4 +396,53 @@ describe("CombineClasses (/combine) integration", () => {
     expect(await screen.findByRole("button", { name: /Export Summary CSV/i })).toBeInTheDocument();
     expect(screen.getAllByText("Yaa Term2").length).toBeGreaterThan(0);
   }, 15000);
+
+  it("shows Back to Home, 1-stream nudge, Clear uploaded files, and 50-row pagination for large pools", async () => {
+    renderAppAt("/combine");
+    await screen.findByRole("heading", { name: "Combine Parallel Classes" });
+
+    // 1. Back link says Back to Home and 1-stream nudge shows while only workspace stream is active
+    expect(screen.getByRole("link", { name: /Back to Home/i })).toHaveAttribute("href", "/");
+    expect(
+      screen.getByText(/Add at least one more \.repota backup above to compare parallel streams/i),
+    ).toBeInTheDocument();
+
+    // 2. Upload a 64-student backup -> 65 pooled students triggers 50-row pagination
+    const sixtyFourStudents = Array.from({ length: 64 }, (_, idx) =>
+      makeStudent(
+        `pool-${idx + 1}`,
+        `Scholar ${String(idx + 1).padStart(2, "0")}`,
+        "JHS 1B",
+        fullScores(60 + (idx % 30)),
+        idx % 2 === 0 ? "Female" : "Male",
+      ),
+    );
+    const largeBackup = await makeRepotaFile(
+      "JHS1B_Large.repota",
+      sixtyFourStudents,
+      makeJhsSettings({ className: "JHS 1B" }),
+    );
+
+    const fileInput = screen.getByLabelText("Upload .repota or JSON backup files");
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [largeBackup] } });
+    });
+
+    expect(await screen.findByText(/Showing 1–50 of 65 students/i)).toBeInTheDocument();
+    expect(screen.getByText(/Page 1 of 2/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(screen.getByText(/Showing 51–65 of 65 students/i)).toBeInTheDocument();
+    expect(screen.getByText(/Page 2 of 2/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Show all 65/i }));
+    expect(screen.getByText(/Showing 1–65 of 65 students/i)).toBeInTheDocument();
+
+    // 3. Clear uploaded files returns cleanly to single workspace stream
+    fireEvent.click(screen.getByRole("button", { name: /Clear uploaded files/i }));
+    expect(
+      screen.getByText(/Add at least one more \.repota backup above to compare parallel streams/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Clear uploaded files/i })).not.toBeInTheDocument();
+  }, 15000);
 });
