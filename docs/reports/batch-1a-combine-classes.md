@@ -14,26 +14,29 @@
   - Added `removeSubjectFromStudents` and a checked-by-default `"Also remove from all X existing students"` checkbox (with scored-student warning) inside the `"Delete Subject?"` `ConfirmModal`, while keeping `"Sync Subjects & SBA Tasks"` additive.
 - **Combined Broadsheet CSV Export (`src/utils/export.ts`):**
   - Added `buildCombinedLevelCSVContent` and `exportCombinedLevelCSV` supporting `"summary"` and `"detailed"` (`Class / Exam / Total` for `TERMLY`, `Total` for `MOCK`) modes sorted by `Overall Pos` with CSV formula-prefix escaping via `escapeCsvCell`.
-- **`/combine` Route & Entry Points (`src/pages/CombineClasses.tsx`, `src/router.tsx`, `src/components/DashboardToolbar.tsx`, `src/pages/Dashboard.tsx`, `src/pages/Analytics.tsx`):**
-  - Added `/combine` inside `shellRoute` (leaving the 4-item mobile bottom navigation dock untouched) with workspace class inclusion, multi-file `.repota`/JSON upload & password-unlock queue, guardrail/demo banners, Subject Alignment preview, Two-Tier Duplicate Resolver, KPI cards, Stream-vs-Stream table, Overall Top 10, Combined Ranking table, collapsible `"How overall ranking & BECE aggregate work"` guide, and CSV exports.
-  - Linked `/combine` from Dashboard (`Class Tools` menu + empty state shortcut) and Analytics (header action + empty state) using existing router primitives (`Link` / `useNavigate`) and zero-PII `Class_Tool_Used` telemetry.
+- **`/combine` Route, Modular UI & PostHog DOM Hardening (`src/pages/CombineClasses.tsx`, `src/components/combine/*`, `src/router.tsx`, `src/components/DashboardToolbar.tsx`, `src/pages/Dashboard.tsx`, `src/pages/Analytics.tsx`, `src/utils/analytics.ts`):**
+  - Wired `/combine` inside `shellRoute` (keeping the 4-item mobile bottom navigation dock untouched) and linked it from Dashboard (`Class Tools` menu + empty state) and Analytics (header action + empty state), with `"Back to Home"` link copy.
+  - Split `/combine` UI into `CombineStreamLoader`, `CombineAlignmentAndDuplicates`, and `CombineResultsView` with mobile polish: `text-base sm:text-xs` inputs/selects to prevent iOS Safari zoom, `min-h-11 sm:min-h-0` mobile tap targets, anti-flicker `onDragLeave`, `"Clear uploaded files"`, 1-stream guidance banner, `whitespace-nowrap` table cells, 50-row pagination (`Show all` toggle), `<ScrollButton />`, and collapsible `"How overall ranking & BECE aggregate work"` guide.
+  - Hardened `posthog.init` (`external_scripts_inject_target: "head"`, `disable_surveys: true`, `disable_product_tours: true`, `disable_conversations: true`) so `posthog-js` never appends scripts or UI widgets below the footer.
 - **Docs & Tests:**
-  - Added `src/test/classLevelNormalizer.test.ts`, `src/test/levelRanking.test.ts`, `src/test/exportCombinedLevelCSV.test.ts`, `src/test/CombineClasses.test.tsx`, and `src/test/SettingsSubjectCleanup.test.tsx`, plus CSSPS best-6 tests in `src/test/gradeCalculator.test.ts`.
+  - Added `src/test/classLevelNormalizer.test.ts`, `src/test/levelRanking.test.ts`, `src/test/exportCombinedLevelCSV.test.ts`, `src/test/CombineClasses.test.tsx`, `src/test/SettingsSubjectCleanup.test.tsx`, and `e2e/combine-classes.spec.ts`, plus updates to `gradeCalculator.test.ts` and `PostHogInitialization.test.ts`.
   - Updated `docs/analytics-events.md` and checked off Batch 1A in `docs/MASTER-PLAN.md`.
 
 ## Why
 
-Schools with parallel streams (e.g., `JHS 1A`, `JHS 1B`, `BS 7C`) need an immediate, zero-storage-risk way to combine existing `.repota` backups into one level-wide ranking and master CSV broadsheet without modifying IndexedDB schemas or silently dropping Ghanaian homonyms. Follow-up fixes also resolved leftover old-level subjects after switching `PRIMARY` -> `JHS`, added optional student cascade on single-subject deletion, and aligned Aggregate-mode tie-breaking with Ghana CSSPS (6-subject raw total).
+Schools with parallel streams (`JHS 1A`, `JHS 1B`, `BS 7C`) need a zero-storage-risk way to combine existing `.repota` backups into a level-wide ranking and CSV broadsheet without touching IndexedDB schemas or dropping Ghanaian homonyms. Follow-up polish resolved leftover Primary subjects after `PRIMARY -> JHS`, added optional student cascade on single-subject deletion, added CSSPS 6-subject raw-total tie-breaking, fixed mobile Safari zoom/touch ergonomics, added 50-row pagination for large pools, and prevented PostHog DOM injections below the footer.
 
 ## What Was Verified
 
 - `npm run lint` — passed (0 errors).
 - `npx tsc -b` — passed (0 errors).
-- `npx vitest run --maxWorkers=2` — passed (**74 test files, 657 tests passed**).
+- `npx vitest run --maxWorkers=2` — passed (**74 test files, 658 tests passed**).
+- `npm run build` — passed (Vite + PWA SW precache built cleanly).
+- `npx playwright test` — passed (**15/15 E2E tests passed** across all 4 specs including `e2e/combine-classes.spec.ts` on Desktop & Mobile Light/Dark viewports).
 
 ## What Could NOT Be Verified
 
-- Live browser drag-and-drop, visual responsive layout inspection across desktop/mobile viewports, and manual download opening in Excel/Google Sheets on a deployed Vercel Preview URL.
+- Manual CSV opening in Microsoft Excel / Google Sheets and visual inspection on a physical iOS Safari device on the deployed Vercel Preview URL.
 
 ## Summary for Reviewer
 
@@ -42,6 +45,7 @@ Schools with parallel streams (e.g., `JHS 1A`, `JHS 1B`, `BS 7C`) need an immedi
 3. Enforced hard blocks (`schoolLevel`, `examType`) and `"Proceed anyway"` gates (`academicYear`, `term`, weights).
 4. Implemented per-stream `isStudentPending`, competition ranking (`averageScore` default + JHS/SHS CSSPS Aggregate tie-breaking), and demo exclusion.
 5. Implemented two-tier duplicate handling (Tier-1 pre-excludes less complete; Tier-2 keeps Ghanaian homonyms by default).
-6. Added `exportCombinedLevelCSV` (Summary & Detailed modes) with formula-injection escaping and zero-PII `Class_Tool_Used` events.
+6. Added `exportCombinedLevelCSV` (Summary & Detailed modes) with formula escaping and zero-PII `Class_Tool_Used` events.
 7. Reconciled student subjects automatically on School Level change and added a checked-by-default cascade option on single-subject deletion.
-8. Wired `/combine` inside `shellRoute` (keeping the 4-tab mobile dock untouched) and verified `lint`, `tsc -b`, and all 74 test files (657 tests).
+8. Modularized `/combine` with iOS non-zoom inputs, `min-h-11` mobile targets, 50-row pagination, `<ScrollButton />`, and headless `posthog-js` hardening.
+9. Verified `lint`, `tsc -b`, `build`, all 74 Vitest suites (658 tests), and all 15 Playwright E2E specs.
