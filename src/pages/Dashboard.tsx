@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { HelpCircle, X, Printer, Plus, List, TableProperties, Upload } from "lucide-react";
+import { HelpCircle, Layers, X, Printer, Plus, List, TableProperties, Upload } from "lucide-react";
 import type { ProcessedStudent } from "../types";
 import {
   useSchoolActions,
@@ -394,6 +394,30 @@ export function Dashboard() {
               onImport={() => setShowImportModal(true)}
               onLoadDemo={() => setShowDemoModal(true)}
             />
+            <div className="border-border bg-surface mt-4 flex flex-col items-start justify-between gap-3 rounded-xl border p-4 shadow-xs sm:flex-row sm:items-center">
+              <div className="flex items-start gap-3">
+                <div className="rounded-lg bg-blue-100 p-2 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+                  <Layers className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-main text-sm font-bold" data-record="true">
+                    Combining Parallel Streams?
+                  </h2>
+                  <p className="text-muted text-xs" data-record="true">
+                    Drop multiple .repota backups (e.g. JHS 1A, 1B, 1C) to rank students across
+                    the level and export a combined broadsheet CSV.
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/combine"
+                data-record="true"
+                className="border-border-strong bg-subtle text-main hover:bg-surface inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors"
+              >
+                <Layers className="text-primary-text h-4 w-4" />
+                <span>Combine .repota Files</span>
+              </Link>
+            </div>
             <div className="mt-6 rounded-xl border border-blue-100 bg-blue-50/50 p-5 shadow-sm dark:border-blue-800/70 dark:bg-blue-950/40">
               <div className="flex items-start gap-4">
                 <div className="bg-primary flex h-10 w-10 shrink-0 items-center justify-center rounded-lg">
@@ -505,6 +529,18 @@ export function Dashboard() {
               counts={filterCounts}
               onExport={handleExportFullData}
               onExportDetailed={handleExportDetailedBroadsheet}
+              renderCombineAction={(closeMenu) => (
+                <Link
+                  to="/combine"
+                  role="menuitem"
+                  onClick={closeMenu}
+                  className="hover:bg-subtle text-secondary flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-left text-sm font-medium sm:py-2.5"
+                  data-record="true"
+                >
+                  <Layers size={16} className="shrink-0 text-blue-600 dark:text-blue-400" /> Combine
+                  Parallel Classes
+                </Link>
+              )}
               onImport={() => setShowImportModal(true)}
               onImportScores={() => setShowScoreImportModal(true)}
               onBulkAttendance={() => setShowBulkAttendanceModal(true)}

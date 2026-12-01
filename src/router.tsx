@@ -101,6 +101,9 @@ const SbaPage = lazyWithRetry(() =>
 const Analytics = lazyWithRetry(() =>
   import("./pages/Analytics").then((module) => ({ default: module.Analytics })),
 );
+const CombineClasses = lazyWithRetry(() =>
+  import("./pages/CombineClasses").then((module) => ({ default: module.CombineClasses })),
+);
 const SettingsHub = lazyWithRetry(() =>
   import("./pages/settings/SettingsHub").then((module) => ({ default: module.SettingsHub })),
 );
@@ -168,6 +171,12 @@ const analyticsRoute = createRoute({
   component: Analytics,
 });
 
+const combineRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/combine",
+  component: CombineClasses,
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => settingsFormRoute,
   path: "/settings",
@@ -219,6 +228,7 @@ export const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     indexRoute,
     analyticsRoute,
+    combineRoute,
     settingsFormRoute.addChildren([
       sbaRoute,
       settingsRoute,
