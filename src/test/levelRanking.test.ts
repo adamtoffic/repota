@@ -440,6 +440,7 @@ describe("combineClassDatasets & assignLevelPositions", () => {
           sourceStreamName: "1A",
           isPending: false,
           isDemo: false,
+          aggregateRawTotal: 80,
           levelPosition: "",
           levelRankNumber: null,
         },
@@ -456,6 +457,7 @@ describe("combineClassDatasets & assignLevelPositions", () => {
           sourceStreamName: "1B",
           isPending: false,
           isDemo: false,
+          aggregateRawTotal: 80,
           levelPosition: "",
           levelRankNumber: null,
         },
@@ -472,6 +474,7 @@ describe("combineClassDatasets & assignLevelPositions", () => {
           sourceStreamName: "1B",
           isPending: false,
           isDemo: false,
+          aggregateRawTotal: 75,
           levelPosition: "",
           levelRankNumber: null,
         },
@@ -480,5 +483,57 @@ describe("combineClassDatasets & assignLevelPositions", () => {
     );
 
     expect(result.map((s) => s.levelPosition)).toEqual(["1st", "1st", "3rd"]);
+  });
+
+  it("breaks equal JHS aggregates CSSPS-style by 6-subject raw total before overall average", () => {
+    // Both students have Aggregate 6 (six Grade 1s) and identical 7-subject average (86.0),
+    // but Student A has higher 6-subject raw total (576 vs 552) because 7th subject differs.
+    const studentA = makeStudent("cssps-a", "Higher Core Raw", {
+      "English Language": [28, 68], // 96 -> 1
+      Mathematics: [28, 68], // 96 -> 1
+      Science: [28, 68], // 96 -> 1
+      "Social Studies": [28, 68], // 96 -> 1
+      RME: [28, 68], // 96 -> 1
+      Computing: [28, 68], // 96 -> 1 (6-sub raw = 576)
+      French: [10, 16], // 26 -> 9 (total = 602, avg = 86)
+    });
+    const studentB = makeStudent("cssps-b", "Lower Core Raw", {
+      "English Language": [28, 64], // 92 -> 1
+      Mathematics: [28, 64], // 92 -> 1
+      Science: [28, 64], // 92 -> 1
+      "Social Studies": [28, 64], // 92 -> 1
+      RME: [28, 64], // 92 -> 1
+      Computing: [28, 64], // 92 -> 1 (6-sub raw = 552)
+      French: [20, 30], // 50 -> 6 (total = 602, avg = 86)
+    });
+
+    const combined = combineClassDatasets(
+      [
+        {
+          streamId: "s1",
+          streamName: "JHS 3A",
+          source: "file",
+          settings: makeSettings({
+            className: "JHS 3A",
+            defaultSubjects: [
+              "English Language",
+              "Mathematics",
+              "Science",
+              "Social Studies",
+              "RME",
+              "Computing",
+              "French",
+            ],
+          }),
+          students: [studentB, studentA],
+        },
+      ],
+      { rankBy: "aggregate" },
+    );
+
+    expect(combined.rankedStudents.map((s) => s.id)).toEqual(["cssps-a", "cssps-b"]);
+    expect(combined.rankedStudents.map((s) => s.levelPosition)).toEqual(["1st", "2nd"]);
+    expect(combined.rankedStudents[0].aggregateRawTotal).toBe(576);
+    expect(combined.rankedStudents[1].aggregateRawTotal).toBe(552);
   });
 });

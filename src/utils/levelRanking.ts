@@ -6,7 +6,7 @@ import type {
   StudentRecord,
   ProcessedStudent,
 } from "../types";
-import { assignPositions, processStudent } from "./gradeCalculator";
+import { assignPositions, calculateAggregateDetails, processStudent } from "./gradeCalculator";
 import { isDemoStudent } from "./reportAnalytics";
 import { getScoredSubjectCounts, isStudentPending } from "./studentValidation";
 import {
@@ -80,6 +80,8 @@ export interface CombinedStudentRecord extends ProcessedStudent {
   sourceStreamName: string;
   isPending: boolean;
   isDemo: boolean;
+  /** Sum of `totalScore` across the 6 subjects used for `aggregate` (CSSPS tie-breaker). */
+  aggregateRawTotal: number | null;
   levelPosition: string;
   levelRankNumber: number | null;
 }
@@ -184,8 +186,15 @@ function compareRankKeys(
     const aHasAgg = a.aggregate !== null;
     const bHasAgg = b.aggregate !== null;
     if (aHasAgg !== bHasAgg) return aHasAgg ? -1 : 1;
-    if (a.aggregate !== null && b.aggregate !== null && a.aggregate !== b.aggregate) {
-      return a.aggregate - b.aggregate;
+    if (a.aggregate !== null && b.aggregate !== null) {
+      if (a.aggregate !== b.aggregate) {
+        return a.aggregate - b.aggregate;
+      }
+      if (a.aggregateRawTotal !== null && b.aggregateRawTotal !== null) {
+        if (a.aggregateRawTotal !== b.aggregateRawTotal) {
+          return b.aggregateRawTotal - a.aggregateRawTotal;
+        }
+      }
     }
   }
   return b.averageScore - a.averageScore;
@@ -528,6 +537,10 @@ export function combineClassDatasets(
         subjectAlignment.rawToCanonical,
       );
       const processed = processStudent(mappedRaw, stream.settings.level);
+      const { rawTotal: aggregateRawTotal } = calculateAggregateDetails(
+        processed.subjects,
+        stream.settings.level,
+      );
       const { scored, total } = getScoredSubjectCounts(rawStudent, isMock);
       const extrasScore =
         Number(Boolean(rawStudent.pictureUrl)) +
@@ -543,6 +556,7 @@ export function combineClassDatasets(
           sourceStreamName: stream.streamName,
           isPending,
           isDemo: isDemoStudent(rawStudent),
+          aggregateRawTotal,
           levelPosition: "Pending...",
           levelRankNumber: null,
         },

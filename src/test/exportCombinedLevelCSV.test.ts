@@ -38,6 +38,7 @@ function makeCombinedStudent(
     sourceStreamName: "JHS 1A",
     isPending: false,
     isDemo: false,
+    aggregateRawTotal: null,
     levelPosition: "1st",
     levelRankNumber: 1,
     ...overrides,

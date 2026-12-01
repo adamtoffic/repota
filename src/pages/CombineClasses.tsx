@@ -9,6 +9,7 @@ import {
   Download,
   FileSpreadsheet,
   GitMerge,
+  Info,
   Layers,
   Lock,
   RotateCcw,
@@ -925,61 +926,92 @@ export function CombineClasses() {
         {result.includedStreamCount > 0 && !result.isBlocked && (
           <div className="space-y-5">
             {/* Export & Rank Toggle Bar */}
-            <Card padding="sm" className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                  <span className="text-main text-sm font-bold">
-                    {effectiveGroupLabel.trim() || result.suggestedGroupLabel}
-                  </span>
-                  <span className="text-muted text-xs">
-                    ({result.overallStats.totalStudents} students across{" "}
-                    {result.includedStreamCount}{" "}
-                    {result.includedStreamCount === 1 ? "stream" : "streams"})
-                  </span>
+            <Card padding="sm" className="space-y-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-main text-sm font-bold">
+                      {effectiveGroupLabel.trim() || result.suggestedGroupLabel}
+                    </span>
+                    <span className="text-muted text-xs">
+                      ({result.overallStats.totalStudents} students across{" "}
+                      {result.includedStreamCount}{" "}
+                      {result.includedStreamCount === 1 ? "stream" : "streams"})
+                    </span>
+                  </div>
+
+                  {result.supportsAggregateRanking && (
+                    <label
+                      htmlFor="combine-rank-by-aggregate"
+                      className="border-border bg-subtle text-main inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold"
+                    >
+                      <input
+                        id="combine-rank-by-aggregate"
+                        type="checkbox"
+                        checked={result.effectiveRankBy === "aggregate"}
+                        onChange={(e) =>
+                          setRankBy(e.target.checked ? "aggregate" : "average")
+                        }
+                        className="accent-primary h-4 w-4 rounded"
+                      />
+                      <span data-record="true">Rank by Aggregate (lowest first)</span>
+                    </label>
+                  )}
                 </div>
 
-                {result.supportsAggregateRanking && (
-                  <label
-                    htmlFor="combine-rank-by-aggregate"
-                    className="border-border bg-subtle text-main inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold"
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={result.rankedStudents.length === 0}
+                    onClick={() => handleExportCsv("summary")}
+                    data-record="true"
+                    className="border-border-strong bg-surface text-secondary hover:bg-subtle inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold shadow-xs disabled:opacity-50"
                   >
-                    <input
-                      id="combine-rank-by-aggregate"
-                      type="checkbox"
-                      checked={result.effectiveRankBy === "aggregate"}
-                      onChange={(e) =>
-                        setRankBy(e.target.checked ? "aggregate" : "average")
-                      }
-                      className="accent-primary h-4 w-4 rounded"
-                    />
-                    <span data-record="true">Rank by Aggregate (lowest first)</span>
-                  </label>
-                )}
+                    <Download className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                    <span>Export Summary CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={result.rankedStudents.length === 0}
+                    onClick={() => handleExportCsv("detailed")}
+                    data-record="true"
+                    className="bg-primary hover:bg-primary/90 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="h-4 w-4" />
+                    <span>Export Detailed Broadsheet</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={result.rankedStudents.length === 0}
-                  onClick={() => handleExportCsv("summary")}
+              <details className="border-border bg-subtle/50 rounded-xl border px-3 py-2 text-xs">
+                <summary
                   data-record="true"
-                  className="border-border-strong bg-surface text-secondary hover:bg-subtle inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold shadow-xs disabled:opacity-50"
+                  className="text-secondary hover:text-main flex cursor-pointer items-center gap-1.5 font-bold select-none"
                 >
-                  <Download className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                  <span>Export Summary CSV</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={result.rankedStudents.length === 0}
-                  onClick={() => handleExportCsv("detailed")}
-                  data-record="true"
-                  className="bg-primary hover:bg-primary/90 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm disabled:opacity-50"
-                >
-                  <FileSpreadsheet className="h-4 w-4" />
-                  <span>Export Detailed Broadsheet</span>
-                </button>
-              </div>
+                  <Info className="text-primary-text h-3.5 w-3.5 shrink-0" />
+                  <span>How overall ranking &amp; BECE aggregate work</span>
+                </summary>
+                <div className="text-muted mt-2 space-y-1 pl-5 leading-relaxed">
+                  <p>
+                    <strong className="text-main">Overall Position:</strong> Defaults to descending{" "}
+                    <strong className="text-main">Overall Average (%)</strong> so streams taking
+                    different subject counts rank fairly. Pending students remain{" "}
+                    <code className="text-main">Pending...</code> without shifting rank numbers.
+                  </p>
+                  {result.supportsAggregateRanking && (
+                    <p>
+                      <strong className="text-main">Aggregate Mode (JHS/SHS):</strong> Ranks lowest
+                      6-subject aggregate first (JHS: 4 cores + best 2 electives; SHS: English +
+                      Core Math + best of Science/Social + best 3 electives), breaking ties
+                      CSSPS-style by <strong className="text-main">6-subject raw total</strong>,
+                      then overall average. JHS 1–9 bands use standard GES school cutoffs
+                      (90/80/70/60/55/50/40/35); national WAEC BECE uses norm-referenced Stanine
+                      curves.
+                    </p>
+                  )}
+                </div>
+              </details>
             </Card>
 
             {/* KPI Cards */}
