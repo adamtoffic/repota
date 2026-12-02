@@ -445,4 +445,33 @@ describe("CombineClasses (/combine) integration", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Clear uploaded files/i })).not.toBeInTheDocument();
   }, 15000);
+
+  it("keeps accept='.repota,.json' on desktop and omits accept on iOS so .repota files stay selectable", async () => {
+    const originalUserAgent = navigator.userAgent;
+    try {
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value:
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/135.0.0.0 Safari/537.36",
+      });
+      const desktopView = renderAppAt("/combine");
+      const desktopInput = await screen.findByLabelText("Upload .repota or JSON backup files");
+      expect(desktopInput).toHaveAttribute("accept", ".repota,.json");
+      desktopView.unmount();
+
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value:
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
+      });
+      renderAppAt("/combine");
+      const iosInput = await screen.findByLabelText("Upload .repota or JSON backup files");
+      expect(iosInput).not.toHaveAttribute("accept");
+    } finally {
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value: originalUserAgent,
+      });
+    }
+  });
 });

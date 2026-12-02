@@ -3,6 +3,7 @@ import { Info, Lock, Trash2, Upload } from "lucide-react";
 import { Card } from "../ui/Card";
 import type { SchoolSettings } from "../../types";
 import { parseClassLevelHint } from "../../utils/classLevelNormalizer";
+import { isIOSDevice } from "../../utils/iosInteraction";
 import type { CombineStreamInput } from "../../utils/levelRanking";
 
 export interface LockedBackupItem {
@@ -53,6 +54,7 @@ export function CombineStreamLoader({
 }: CombineStreamLoaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const isIOS = isIOSDevice();
 
   const handleFileInputChange = async (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -132,7 +134,7 @@ export function CombineStreamLoader({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".repota,.json"
+          accept={isIOS ? undefined : ".repota,.json"}
           multiple
           aria-label="Upload .repota or JSON backup files"
           onChange={handleFileInputChange}

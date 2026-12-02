@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -57,6 +59,7 @@ import { createAppRouter } from "../router";
 import { createBackupPayload } from "../utils/backupValidation";
 import { clearPendingCombinedBroadsheet } from "../utils/broadsheetSession";
 import { encryptAppSealedBackup } from "../utils/fileEncryption";
+import * as pdfPrint from "../utils/pdfPrint";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = class ResizeObserver {
@@ -421,5 +424,89 @@ describe("BroadsheetPrintPreview (/print-broadsheet)", () => {
     expect(within(pageEl).getByText("Kwame StreamB")).toBeInTheDocument();
     expect(within(pageEl).getByRole("cell", { name: "JHS 1B" })).toBeInTheDocument();
     expect(within(pageEl).getByText("Examination Officer")).toBeInTheDocument();
+  });
+
+  it("avoids named @page broadsheet rules in src/index.css so print never inserts blank leading/trailing pages", () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), "src/index.css"), "utf8");
+    expect(css).not.toContain("@page broadsheet-landscape");
+    expect(css).not.toContain("page: broadsheet-landscape");
+    expect(css).toMatch(/@page\s*\{\s*size:\s*A4 portrait;\s*margin:\s*0mm;\s*\}/);
+  });
+
+  it("downloads PDF directly on desktop (even if navigator.share exists) and opens native share sheet on mobile", async () => {
+    const originalUserAgent = navigator.userAgent;
+    const originalShare = navigator.share;
+    const originalCanShare = navigator.canShare;
+
+    const fakePdf = new File(["%PDF-1.4"], "JHS-1A-broadsheet.pdf", { type: "application/pdf" });
+    const generateSpy = vi
+      .spyOn(pdfPrint, "generateLandscapeBroadsheetPdfFile")
+      .mockResolvedValue(fakePdf);
+    const downloadSpy = vi.spyOn(pdfPrint, "downloadPdfFile").mockImplementation(() => {});
+    const shareSpy = vi.fn().mockResolvedValue(undefined);
+
+    Object.defineProperty(navigator, "canShare", { configurable: true, value: () => true });
+    Object.defineProperty(navigator, "share", { configurable: true, value: shareSpy });
+
+    try {
+      // 1. Desktop (Windows): Save PDF must download directly without calling navigator.share
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value:
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/135.0.0.0 Safari/537.36",
+      });
+
+      const desktopView = renderAppAt("/print-broadsheet?source=class");
+      await screen.findByRole("heading", { name: "Broadsheet Preview" });
+
+      const savePdfBtn = screen.getByRole("button", { name: /^Save PDF$/i });
+      await act(async () => {
+        fireEvent.click(savePdfBtn);
+      });
+
+      await waitFor(() => {
+        expect(downloadSpy).toHaveBeenCalledWith(fakePdf);
+      });
+      expect(generateSpy).toHaveBeenCalledTimes(1);
+      expect(shareSpy).not.toHaveBeenCalled();
+      expect(analyticsMock.captureEvent).toHaveBeenCalledWith(
+        "Class_Tool_Used",
+        expect.objectContaining({ tool: "broadsheet_pdf_export" }),
+      );
+      expect(analyticsMock.captureEvent).not.toHaveBeenCalledWith(
+        "Ios_Pdf_Fallback_Used",
+        expect.anything(),
+      );
+
+      desktopView.unmount();
+      generateSpy.mockClear();
+      downloadSpy.mockClear();
+      shareSpy.mockClear();
+      analyticsMock.captureEvent.mockClear();
+
+      // 2. Mobile (iPhone): renders "Share / Save PDF" and invokes native share sheet
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value:
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
+      });
+
+      renderAppAt("/print-broadsheet?source=class");
+      await screen.findByRole("heading", { name: "Broadsheet Preview" });
+
+      const mobileShareBtn = screen.getByRole("button", { name: /Share \/ Save PDF/i });
+      await act(async () => {
+        fireEvent.click(mobileShareBtn);
+      });
+
+      await waitFor(() => {
+        expect(shareSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(downloadSpy).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(navigator, "userAgent", { configurable: true, value: originalUserAgent });
+      Object.defineProperty(navigator, "share", { configurable: true, value: originalShare });
+      Object.defineProperty(navigator, "canShare", { configurable: true, value: originalCanShare });
+    }
   });
 });

@@ -92,7 +92,7 @@ export function BroadsheetPrintView({
               ? { height: `${Math.ceil(A4_LANDSCAPE_HEIGHT_PX * effectiveScale) + 12}px` }
               : undefined
           }
-          className={`broadsheet-wrapper ph-no-capture mb-4 flex overflow-hidden sm:mb-6 print:m-0 print:mb-0 print:block print:h-[209.5mm] print:overflow-hidden print:p-0 ${
+          className={`broadsheet-wrapper ph-no-capture mb-4 flex overflow-hidden sm:mb-6 print:m-0 print:mb-0 print:block print:h-[209mm] print:overflow-hidden print:p-0 ${
             previewZoom === "full" && isCompactPreview
               ? "w-max min-w-full justify-start"
               : "justify-center"

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { captureEvent } from "../utils/analytics";
 import { useToast } from "./useToast";
-import { isIOSPWA, shouldUseIOSPdfPrintFallback } from "../utils/iosInteraction";
+import { isIOSPWA, isMobileDevice, shouldUseIOSPdfPrintFallback } from "../utils/iosInteraction";
 import { markPrintStarted } from "../utils/printHandler";
 import {
   downloadPdfFile,
@@ -61,11 +61,12 @@ export function usePdfShareFlow({
   const abortRef = useRef<AbortController | null>(null);
   const watchdogCleanupRef = useRef<(() => void) | null>(null);
   const onPdfCompletedRef = useRef(onPdfCompleted);
-  const triggerReasonRef = useRef<"ios27_auto" | "watchdog_recovery">("ios27_auto");
+  const triggerReasonRef = useRef<"ios27_auto" | "watchdog_recovery" | "direct_export">("ios27_auto");
+  const lastDeliveryRef = useRef<"auto" | "share" | "download">("auto");
 
   const trackFallbackOutcome = useCallback(
     (outcome: "shared" | "downloaded" | "aborted" | "error") => {
-      if (!analyticsSource) return;
+      if (!analyticsSource || triggerReasonRef.current === "direct_export") return;
       captureEvent("Ios_Pdf_Fallback_Used", {
         trigger_reason: triggerReasonRef.current,
         outcome,
@@ -131,41 +132,74 @@ export function usePdfShareFlow({
     [trackFallbackOutcome],
   );
 
-  const startPdfFlow = useCallback(async () => {
-    setShowFallbackNotice(false);
-    const cached = cacheRef.current;
-    if (cached && cached.key === cacheKey) {
-      await triggerShare(cached.file);
-      return;
-    }
+  const startPdfFlow = useCallback(
+    async (options?: {
+      delivery?: "auto" | "share" | "download";
+      triggerReason?: "ios27_auto" | "watchdog_recovery" | "direct_export";
+    }) => {
+      if (options?.triggerReason) {
+        triggerReasonRef.current = options.triggerReason;
+      }
+      const requestedDelivery =
+        options?.delivery ?? (options?.triggerReason ? "auto" : lastDeliveryRef.current);
+      lastDeliveryRef.current = requestedDelivery;
 
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+      const deliverFile = async (targetFile: File) => {
+        const effectiveDelivery =
+          requestedDelivery === "download" || requestedDelivery === "share"
+            ? requestedDelivery
+            : triggerReasonRef.current === "direct_export" && !isMobileDevice()
+              ? "download"
+              : "share";
 
-    setFile(null);
-    setError(null);
-    setStatus("generating");
-    setProgress({ current: 0, total: totalCount });
-    setIsOpen(true);
+        if (effectiveDelivery === "download") {
+          downloadPdfFile(targetFile);
+          trackFallbackOutcome("downloaded");
+          onPdfCompletedRef.current?.("download");
+          setIsOpen(false);
+          setStatus("idle");
+          return;
+        }
 
-    try {
-      const generated = await buildPdf({
-        onProgress: setProgress,
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
+        await triggerShare(targetFile);
+      };
 
-      cacheRef.current = { key: cacheKey, file: generated };
-      setFile(generated);
-      await triggerShare(generated);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      trackFallbackOutcome("error");
-      setStatus("error");
-      setError(err instanceof Error ? err.message : "Failed to build PDF.");
-    }
-  }, [buildPdf, cacheKey, totalCount, trackFallbackOutcome, triggerShare]);
+      setShowFallbackNotice(false);
+      const cached = cacheRef.current;
+      if (cached && cached.key === cacheKey) {
+        await deliverFile(cached.file);
+        return;
+      }
+
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setFile(null);
+      setError(null);
+      setStatus("generating");
+      setProgress({ current: 0, total: totalCount });
+      setIsOpen(true);
+
+      try {
+        const generated = await buildPdf({
+          onProgress: setProgress,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+
+        cacheRef.current = { key: cacheKey, file: generated };
+        setFile(generated);
+        await deliverFile(generated);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        trackFallbackOutcome("error");
+        setStatus("error");
+        setError(err instanceof Error ? err.message : "Failed to build PDF.");
+      }
+    },
+    [buildPdf, cacheKey, totalCount, trackFallbackOutcome, triggerShare],
+  );
 
   const armWatchdog = useCallback(() => {
     watchdogCleanupRef.current?.();
@@ -200,8 +234,7 @@ export function usePdfShareFlow({
           {
             label: "Print / Save PDF",
             onClick: () => {
-              triggerReasonRef.current = "watchdog_recovery";
-              void startPdfFlow();
+              void startPdfFlow({ delivery: "share", triggerReason: "watchdog_recovery" });
             },
           },
           { duration: 15_000 },
@@ -230,8 +263,7 @@ export function usePdfShareFlow({
     (triggerNativePrint: () => void): "native" | "pdf-fallback" => {
       setShowFallbackNotice(false);
       if (shouldUseIOSPdfPrintFallback()) {
-        triggerReasonRef.current = "ios27_auto";
-        void startPdfFlow();
+        void startPdfFlow({ delivery: "share", triggerReason: "ios27_auto" });
         return "pdf-fallback";
       }
       if (isIOSPWA()) {
@@ -244,8 +276,7 @@ export function usePdfShareFlow({
   );
 
   const openPdfFallback = useCallback(() => {
-    triggerReasonRef.current = "watchdog_recovery";
-    void startPdfFlow();
+    void startPdfFlow({ delivery: "share", triggerReason: "watchdog_recovery" });
   }, [startPdfFlow]);
 
   const dismissFallbackNotice = useCallback(() => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from "@tanstack/react-router";
-import { AlertCircle, ArrowLeft, FileDown, Printer, X } from "lucide-react";
+import { AlertCircle, ArrowLeft, FileDown, Printer, Share2, X } from "lucide-react";
 import {
   A4_LANDSCAPE_WIDTH_PX,
   BroadsheetPrintView,
@@ -9,6 +9,7 @@ import { PdfExportModal } from "../components/PdfExportModal";
 import { ScrollButton } from "../components/ScrollButton";
 import { usePdfShareFlow } from "../hooks/usePdfShareFlow";
 import { useSchoolSettings, useSchoolStudents } from "../hooks/useSchoolData";
+import { useToast } from "../hooks/useToast";
 import type { PrintMode } from "../types";
 import { captureEvent } from "../utils/analytics";
 import {
@@ -16,6 +17,7 @@ import {
   buildSingleClassBroadsheetModel,
 } from "../utils/broadsheetData";
 import { getPendingCombinedBroadsheet } from "../utils/broadsheetSession";
+import { isMobileDevice } from "../utils/iosInteraction";
 import type { CombinedRankCriterion } from "../utils/levelRanking";
 import {
   buildBroadsheetPdfFilename,
@@ -29,6 +31,8 @@ const PRINT_TRIGGER_COOLDOWN_MS = 1500;
 export function BroadsheetPrintPreview() {
   const workspaceStudents = useSchoolStudents();
   const workspaceSettings = useSchoolSettings();
+  const { showToast } = useToast();
+  const isMobile = isMobileDevice();
   const { source } = useSearch({ from: "/print-broadsheet" });
   const effectiveSource: "class" | "combined" = source === "combined" ? "combined" : "class";
   const combinedPayload =
@@ -245,9 +249,15 @@ export function BroadsheetPrintPreview() {
     });
   }, []);
 
-  const handlePdfCompleted = useCallback(() => {
-    emitBroadsheetAnalytics("broadsheet_pdf_export");
-  }, [emitBroadsheetAnalytics]);
+  const handlePdfCompleted = useCallback(
+    (method: "share" | "download") => {
+      emitBroadsheetAnalytics("broadsheet_pdf_export");
+      if (method === "download") {
+        showToast("Broadsheet PDF downloaded!", "success");
+      }
+    },
+    [emitBroadsheetAnalytics, showToast],
+  );
 
   const {
     modalProps: pdfModalProps,
@@ -411,13 +421,27 @@ export function BroadsheetPrintPreview() {
 
             <button
               type="button"
-              onClick={() => void startPdfFlow()}
+              onClick={() =>
+                void startPdfFlow({
+                  delivery: isMobile ? "share" : "download",
+                  triggerReason: "direct_export",
+                })
+              }
               disabled={isGenerating}
               data-record="true"
               className="border-border bg-surface text-secondary hover:bg-subtle inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold shadow-2xs transition-colors disabled:cursor-not-allowed disabled:opacity-60 sm:h-9 sm:min-h-0"
             >
-              <FileDown className="text-primary-text h-4 w-4 shrink-0" />
-              <span>Save PDF</span>
+              {isMobile ? (
+                <>
+                  <Share2 className="text-primary-text h-4 w-4 shrink-0" />
+                  <span>Share / Save PDF</span>
+                </>
+              ) : (
+                <>
+                  <FileDown className="text-primary-text h-4 w-4 shrink-0" />
+                  <span>Save PDF</span>
+                </>
+              )}
             </button>
 
             <button

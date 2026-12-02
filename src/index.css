@@ -557,11 +557,6 @@ a[role="button"]:active {
     margin: 0mm;
   }
 
-  @page broadsheet-landscape {
-    size: A4 landscape;
-    margin: 0mm;
-  }
-
   :root,
   :root.dark {
     --brand-primary: #1e3a8a;
@@ -682,8 +677,8 @@ a[role="button"]:active {
 
   .broadsheet-page {
     width: 297mm !important;
-    height: 209.5mm !important;
-    max-height: 209.5mm !important;
+    height: 209mm !important;
+    max-height: 209mm !important;
     min-height: 0 !important;
     margin: 0 auto !important;
     page-break-after: auto !important;
@@ -697,10 +692,9 @@ a[role="button"]:active {
   }
 
   .broadsheet-wrapper {
-    page: broadsheet-landscape;
     width: 297mm !important;
-    height: 209.5mm !important;
-    max-height: 209.5mm !important;
+    height: 209mm !important;
+    max-height: 209mm !important;
     margin: 0 !important;
     padding: 0 !important;
     border: none !important;

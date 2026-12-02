@@ -425,4 +425,36 @@ describe("AnalyticsCompareTab", () => {
     expect(within(matchedCard).queryByText("Kofi Mensah")).not.toBeInTheDocument();
     expect(within(matchedCard).queryByText("Yaw Pending")).not.toBeInTheDocument();
   });
+
+  it("keeps accept='.repota,.json' on desktop and omits accept on iOS so .repota files stay selectable", async () => {
+    const user = userEvent.setup();
+    const originalUserAgent = navigator.userAgent;
+    try {
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value:
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/135.0.0.0 Safari/537.36",
+      });
+      const desktopView = renderAnalyticsWithContext();
+      await user.click(screen.getByRole("tab", { name: /Compare/i }));
+      const desktopInput = screen.getByLabelText(/Upload baseline \.repota or JSON backup file/i);
+      expect(desktopInput).toHaveAttribute("accept", ".repota,.json");
+      desktopView.unmount();
+
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value:
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
+      });
+      renderAnalyticsWithContext();
+      await user.click(screen.getByRole("tab", { name: /Compare/i }));
+      const iosInput = screen.getByLabelText(/Upload baseline \.repota or JSON backup file/i);
+      expect(iosInput).not.toHaveAttribute("accept");
+    } finally {
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value: originalUserAgent,
+      });
+    }
+  });
 });

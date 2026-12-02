@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { FileSpreadsheet, GitCompareArrows, Lock, Trash2, Upload } from "lucide-react";
+import { isIOSDevice } from "../../../utils/iosInteraction";
 import type { ComparisonMode, TermComparisonResult } from "../../../utils/termComparison";
 import { Card } from "../../ui/Card";
 import type { LockedBaselineFile } from "./compareShared";
@@ -33,6 +34,7 @@ export function CompareBaselineLoader({
 }: CompareBaselineLoaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const isIOS = isIOSDevice();
 
   const handleFileInputChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -55,7 +57,7 @@ export function CompareBaselineLoader({
     <input
       ref={fileInputRef}
       type="file"
-      accept=".repota,.json"
+      accept={isIOS ? undefined : ".repota,.json"}
       aria-label="Upload baseline .repota or JSON backup file"
       onChange={handleFileInputChange}
       className="sr-only"
