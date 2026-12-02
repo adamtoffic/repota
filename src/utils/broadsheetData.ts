@@ -10,7 +10,7 @@ import {
   type CombinedLevelResult,
   type CombinedRankCriterion,
 } from "./levelRanking";
-import { isStudentPending } from "./studentValidation";
+import { getSubjectScoreStatus, isStudentPending } from "./studentValidation";
 
 export type BroadsheetScope = "class" | "combined";
 export type BroadsheetDensity = "comfortable" | "compact" | "dense";
@@ -34,6 +34,11 @@ export interface BroadsheetStudentRow {
    * in the subject or has zero scores entered (`classScore === 0 && examScore === 0`).
    */
   subjectTotals: Record<string, number | null>;
+  /**
+   * Marks subjects with partial/incomplete scores (e.g., `TERMLY` class score entered without exam score)
+   * so `Subject Mean` and `Pass Rate` exclude unfinished entries.
+   */
+  incompleteSubjects?: Record<string, boolean>;
   totalScore: number;
   averageScore: number;
   aggregate: number | null;
@@ -314,27 +319,33 @@ export function paginateBroadsheetRows(
   }
 
   const slices: BroadsheetStudentRow[][] = [];
-  slices.push(rows.slice(0, budget.firstPageMultiMax));
+  if (rows.length <= budget.firstPageMultiMax + 3) {
+    const firstPageTake = Math.min(budget.firstPageMultiMax, Math.max(1, rows.length - 4));
+    slices.push(rows.slice(0, firstPageTake));
+    slices.push(rows.slice(firstPageTake));
+  } else {
+    slices.push(rows.slice(0, budget.firstPageMultiMax));
 
-  let offset = budget.firstPageMultiMax;
-  while (offset < rows.length) {
-    const remaining = rows.length - offset;
-    if (remaining <= budget.lastPageMax) {
-      slices.push(rows.slice(offset));
-      break;
+    let offset = budget.firstPageMultiMax;
+    while (offset < rows.length) {
+      const remaining = rows.length - offset;
+      if (remaining <= budget.lastPageMax) {
+        slices.push(rows.slice(offset));
+        break;
+      }
+
+      if (remaining <= budget.middlePageMax + 3) {
+        // Reserve 4 rows for the final page so summary + signatures never sit alone or with a 1-row tail
+        const take = Math.min(budget.middlePageMax, Math.max(1, remaining - 4));
+        slices.push(rows.slice(offset, offset + take));
+        offset += take;
+        slices.push(rows.slice(offset));
+        break;
+      }
+
+      slices.push(rows.slice(offset, offset + budget.middlePageMax));
+      offset += budget.middlePageMax;
     }
-
-    if (remaining <= budget.middlePageMax) {
-      // Reserve up to 4 rows for the final page so summary + signatures never sit alone
-      const take = Math.max(1, remaining - 4);
-      slices.push(rows.slice(offset, offset + take));
-      offset += take;
-      slices.push(rows.slice(offset));
-      break;
-    }
-
-    slices.push(rows.slice(offset, offset + budget.middlePageMax));
-    offset += budget.middlePageMax;
   }
 
   const totalPages = slices.length;
@@ -359,6 +370,7 @@ function buildBroadsheetSummary(
   const subjectStats: Record<string, BroadsheetSubjectStats> = {};
   for (const col of subjectColumns) {
     const scores = rows
+      .filter((r) => !r.incompleteSubjects?.[col.name])
       .map((r) => r.subjectTotals[col.name])
       .filter((score): score is number => score !== null && score !== undefined);
     const scoredCount = scores.length;
@@ -427,22 +439,30 @@ function buildBroadsheetSummary(
 function buildSubjectTotalsMap(
   subjects: ProcessedStudent["subjects"],
   subjectNames: string[],
-): Record<string, number | null> {
+  isMockExam: boolean,
+): {
+  subjectTotals: Record<string, number | null>;
+  incompleteSubjects: Record<string, boolean>;
+} {
   const byName = new Map<string, ProcessedStudent["subjects"][number]>();
   for (const sub of subjects) {
     byName.set(sub.name.trim(), sub);
   }
 
-  const totals: Record<string, number | null> = {};
+  const subjectTotals: Record<string, number | null> = {};
+  const incompleteSubjects: Record<string, boolean> = {};
   for (const subjectName of subjectNames) {
     const sub = byName.get(subjectName.trim());
     if (!sub || (sub.classScore <= 0 && sub.examScore <= 0)) {
-      totals[subjectName] = null;
+      subjectTotals[subjectName] = null;
     } else {
-      totals[subjectName] = sub.totalScore;
+      subjectTotals[subjectName] = sub.totalScore;
+      if (getSubjectScoreStatus(sub, isMockExam) === "partial") {
+        incompleteSubjects[subjectName] = true;
+      }
     }
   }
-  return totals;
+  return { subjectTotals, incompleteSubjects };
 }
 
 function sortBroadsheetRows(rows: BroadsheetStudentRow[]): BroadsheetStudentRow[] {
@@ -562,13 +582,20 @@ export function buildSingleClassBroadsheetModel(
       }
     }
 
+    const { subjectTotals, incompleteSubjects } = buildSubjectTotalsMap(
+      student.subjects,
+      subjectNames,
+      examType === "MOCK",
+    );
+
     return {
       rowKey: student.id,
       rankLabel,
       rankNumber,
       name: student.name,
       gender: student.gender,
-      subjectTotals: buildSubjectTotalsMap(student.subjects, subjectNames),
+      subjectTotals,
+      incompleteSubjects,
       totalScore: student.totalScore,
       averageScore: student.averageScore,
       aggregate: student.aggregate,
@@ -630,20 +657,28 @@ export function buildCombinedBroadsheetModel(
   const useCompactHeaders = subjectNames.length >= 6;
   const subjectColumns = buildSubjectColumns(subjectNames, useCompactHeaders);
 
-  const rawRows: BroadsheetStudentRow[] = filteredPool.map((student) => ({
-    rowKey: student.entryKey,
-    rankLabel: student.levelRankNumber !== null ? student.levelPosition : "Pending",
-    rankNumber: student.levelRankNumber,
-    streamName: student.sourceStreamName,
-    classPosition: student.isPending ? "Pending" : student.classPosition,
-    name: student.name,
-    gender: student.gender,
-    subjectTotals: buildSubjectTotalsMap(student.subjects, subjectNames),
-    totalScore: student.totalScore,
-    averageScore: student.averageScore,
-    aggregate: student.aggregate,
-    isPending: student.isPending,
-  }));
+  const rawRows: BroadsheetStudentRow[] = filteredPool.map((student) => {
+    const { subjectTotals, incompleteSubjects } = buildSubjectTotalsMap(
+      student.subjects,
+      subjectNames,
+      examType === "MOCK",
+    );
+    return {
+      rowKey: student.entryKey,
+      rankLabel: student.levelRankNumber !== null ? student.levelPosition : "Pending",
+      rankNumber: student.levelRankNumber,
+      streamName: student.sourceStreamName,
+      classPosition: student.isPending ? "Pending" : student.classPosition,
+      name: student.name,
+      gender: student.gender,
+      subjectTotals,
+      incompleteSubjects,
+      totalScore: student.totalScore,
+      averageScore: student.averageScore,
+      aggregate: student.aggregate,
+      isPending: student.isPending,
+    };
+  });
 
   const rows = sortBroadsheetRows(rawRows);
   const pages = paginateBroadsheetRows(rows, density);

@@ -373,7 +373,7 @@ describe("broadsheetData", () => {
     ]);
   });
 
-  it("paginates 1, 15, 40, 65, 150, and 250 rows deterministically without losing or duplicating students", () => {
+  it("paginates 1..100, 150, and 250 rows across all densities without single-page overflow or 1-row tails", () => {
     const makeDummyRows = (count: number): BroadsheetStudentRow[] =>
       Array.from({ length: count }, (_, idx) => ({
         rowKey: `row-${idx + 1}`,
@@ -387,27 +387,90 @@ describe("broadsheetData", () => {
         isPending: false,
       }));
 
+    const budgets = {
+      comfortable: { firstOnly: 17, firstMulti: 23, middle: 26, last: 20 },
+      compact: { firstOnly: 19, firstMulti: 25, middle: 28, last: 22 },
+      dense: { firstOnly: 21, firstMulti: 27, middle: 30, last: 24 },
+    } as const;
+
     expect(paginateBroadsheetRows([], "comfortable")).toEqual([]);
 
-    for (const count of [1, 15, 40, 65, 150, 250]) {
-      const rows = makeDummyRows(count);
-      const pages = paginateBroadsheetRows(rows, "comfortable");
-      const flattened = pages.flatMap((p) => p.rows);
+    const counts = [...Array.from({ length: 100 }, (_, i) => i + 1), 150, 250];
+    for (const density of ["comfortable", "compact", "dense"] as const) {
+      const b = budgets[density];
+      for (const count of counts) {
+        const rows = makeDummyRows(count);
+        const pages = paginateBroadsheetRows(rows, density);
+        const flattened = pages.flatMap((p) => p.rows);
 
-      expect(flattened.map((r) => r.rowKey)).toEqual(rows.map((r) => r.rowKey));
-      expect(pages[0].isFirstPage).toBe(true);
-      expect(pages[pages.length - 1].isLastPage).toBe(true);
-      pages.forEach((p, idx) => {
-        expect(p.pageNumber).toBe(idx + 1);
-        expect(p.totalPages).toBe(pages.length);
-        expect(p.rows.length).toBeGreaterThan(0);
-      });
-      if (count <= 17) {
-        expect(pages.length).toBe(1);
-      } else {
-        expect(pages.length).toBeGreaterThan(1);
+        expect(flattened.map((r) => r.rowKey)).toEqual(rows.map((r) => r.rowKey));
+        expect(pages[0].isFirstPage).toBe(true);
+        expect(pages[pages.length - 1].isLastPage).toBe(true);
+
+        pages.forEach((p, idx) => {
+          expect(p.pageNumber).toBe(idx + 1);
+          expect(p.totalPages).toBe(pages.length);
+          expect(p.rows.length).toBeGreaterThan(0);
+        });
+
+        if (count <= b.firstOnly) {
+          expect(pages.length).toBe(1);
+        } else {
+          // Critical: 18-23 (comfortable), 20-25 (compact), 22-27 (dense) MUST split to >=2 pages!
+          expect(pages.length).toBeGreaterThanOrEqual(2);
+          expect(pages[0].rows.length).toBeLessThanOrEqual(b.firstMulti);
+          for (let i = 1; i < pages.length - 1; i++) {
+            expect(pages[i].rows.length).toBeLessThanOrEqual(b.middle);
+          }
+          const lastRows = pages[pages.length - 1].rows.length;
+          expect(lastRows).toBeLessThanOrEqual(b.last);
+          expect(lastRows).toBeGreaterThanOrEqual(4);
+        }
       }
     }
+  });
+
+  it("excludes incomplete TERMLY subject entries from Subject Mean & Pass Rate while keeping completed subjects", () => {
+    const settings = makeSettings();
+    const completeStudent = makeProcessedStudent(
+      "s1",
+      "Kofi Complete",
+      makeScoreMap(settings.defaultSubjects, 80),
+      settings,
+      "Male",
+    );
+    // Pending student has completed English (90) and partial Computing (classScore=20, examScore=0)
+    const partialStudent = makeProcessedStudent(
+      "s2",
+      "Ama Partial",
+      {
+        ...makeScoreMap(settings.defaultSubjects, 90),
+        Computing: [20, 0],
+      },
+      settings,
+      "Female",
+    );
+
+    const model = buildSingleClassBroadsheetModel([completeStudent, partialStudent], settings);
+    const partialRow = model.rows.find((r) => r.name === "Ama Partial")!;
+    expect(partialRow.isPending).toBe(true);
+    expect(partialRow.incompleteSubjects?.Computing).toBe(true);
+    expect(partialRow.incompleteSubjects?.["English Language"]).toBeUndefined();
+
+    // Computing excludes Ama Partial's 20/0 partial entry -> mean 80, passRate 100%
+    expect(model.summary.subjectStats.Computing).toEqual({
+      subjectName: "Computing",
+      meanScore: 80,
+      passRate: 100,
+      scoredCount: 1,
+    });
+    // English Language includes both students' completed scores -> mean (80+90)/2 = 85
+    expect(model.summary.subjectStats["English Language"]).toEqual({
+      subjectName: "English Language",
+      meanScore: 85,
+      passRate: 100,
+      scoredCount: 2,
+    });
   });
 });
 

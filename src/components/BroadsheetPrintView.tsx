@@ -334,17 +334,30 @@ export function BroadsheetPrintView({
                           </td>
                           {model.subjectColumns.map((col) => {
                             const score = row.subjectTotals[col.name];
+                            const isIncomplete = Boolean(row.incompleteSubjects?.[col.name]);
                             const isFailing =
-                              score !== null && score !== undefined && score < 50;
+                              !isIncomplete &&
+                              score !== null &&
+                              score !== undefined &&
+                              score < 50;
                             return (
                               <td
                                 key={col.name}
+                                title={
+                                  isIncomplete
+                                    ? "Incomplete score — excluded from Subject Mean & Pass Rate"
+                                    : undefined
+                                }
                                 className={`border-r text-center tabular-nums whitespace-nowrap ${densityStyle.bodyCell} ${
                                   isBw
-                                    ? "border-gray-300 text-black"
-                                    : isFailing
-                                      ? "border-slate-200 font-semibold text-red-700"
-                                      : "border-slate-200 text-slate-800"
+                                    ? isIncomplete
+                                      ? "border-gray-300 text-gray-500 italic"
+                                      : "border-gray-300 text-black"
+                                    : isIncomplete
+                                      ? "border-slate-200 text-slate-400 italic"
+                                      : isFailing
+                                        ? "border-slate-200 font-semibold text-red-700"
+                                        : "border-slate-200 text-slate-800"
                                 }`}
                               >
                                 {score !== null && score !== undefined ? score : "—"}
@@ -487,11 +500,9 @@ export function BroadsheetPrintView({
                           </td>
                           {model.showAggregateColumn && (
                             <td
-                              className={`text-center text-[8px] tabular-nums whitespace-nowrap ${densityStyle.bodyCell}`}
+                              className={`text-center tabular-nums whitespace-nowrap ${densityStyle.bodyCell}`}
                             >
-                              {model.summary.gradedStudents > 0
-                                ? `Exc ${model.summary.excellenceRate}%`
-                                : "—"}
+                              &mdash;
                             </td>
                           )}
                         </tr>

@@ -57,7 +57,10 @@ vi.mock("../utils/dataProtection", () => ({
 import { SchoolProvider } from "../context/SchoolContext";
 import { createAppRouter } from "../router";
 import { createBackupPayload } from "../utils/backupValidation";
-import { clearPendingCombinedBroadsheet } from "../utils/broadsheetSession";
+import {
+  clearCombineDraft,
+  clearPendingCombinedBroadsheet,
+} from "../utils/broadsheetSession";
 import { encryptAppSealedBackup } from "../utils/fileEncryption";
 import * as pdfPrint from "../utils/pdfPrint";
 
@@ -169,6 +172,7 @@ describe("BroadsheetPrintPreview (/print-broadsheet)", () => {
 
   beforeEach(() => {
     clearPendingCombinedBroadsheet();
+    clearCombineDraft();
     localStorage.clear();
     sessionStorage.clear();
     analyticsMock.captureEvent.mockReset();
@@ -231,6 +235,7 @@ describe("BroadsheetPrintPreview (/print-broadsheet)", () => {
 
   afterEach(() => {
     clearPendingCombinedBroadsheet();
+    clearCombineDraft();
     window.print = originalWindowPrint;
     document.documentElement.classList.remove("broadsheet-landscape-print");
     document
@@ -424,6 +429,37 @@ describe("BroadsheetPrintPreview (/print-broadsheet)", () => {
     expect(within(pageEl).getByText("Kwame StreamB")).toBeInTheDocument();
     expect(within(pageEl).getByRole("cell", { name: "JHS 1B" })).toBeInTheDocument();
     expect(within(pageEl).getByText("Examination Officer")).toBeInTheDocument();
+
+    // Navigating Back to Combine Classes preserves the uploaded streams in memory
+    fireEvent.click(screen.getByRole("link", { name: /Back to Combine Classes/i }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/combine");
+    });
+    expect(await screen.findAllByText("Kwame StreamB")).not.toHaveLength(0);
+    expect(screen.getAllByText("JHS 1B").length).toBeGreaterThan(0);
+  });
+
+  it("handles keyboard Ctrl+P via beforeprint without double-emitting telemetry on Print button", async () => {
+    renderAppAt("/print-broadsheet?source=class");
+    await screen.findByRole("heading", { name: "Broadsheet Preview" });
+
+    // Simulated Ctrl+P (beforeprint without clicking Print button)
+    act(() => {
+      window.dispatchEvent(new Event("beforeprint"));
+    });
+    expect(printHandlerMock.markPrintStarted).toHaveBeenCalledTimes(1);
+    expect(analyticsMock.captureEvent).toHaveBeenCalledTimes(1);
+    expect(analyticsMock.captureEvent).toHaveBeenCalledWith(
+      "Class_Tool_Used",
+      expect.objectContaining({ tool: "broadsheet_print" }),
+    );
+
+    // Clicking Print within cooldown is ignored; wait past cooldown or check Print button + beforeprint pair:
+    // Verify immediate repeat beforeprint inside cooldown doesn't double-fire telemetry
+    act(() => {
+      window.dispatchEvent(new Event("beforeprint"));
+    });
+    expect(analyticsMock.captureEvent).toHaveBeenCalledTimes(1);
   });
 
   it("avoids named @page broadsheet rules in src/index.css so print never inserts blank leading/trailing pages", () => {

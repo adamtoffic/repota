@@ -45,6 +45,7 @@ vi.mock("../utils/dataProtection", () => ({
 import { SchoolProvider } from "../context/SchoolContext";
 import { createAppRouter } from "../router";
 import { createBackupPayload } from "../utils/backupValidation";
+import { clearCombineDraft } from "../utils/broadsheetSession";
 import { encryptAppSealedBackup, encryptBackupFile } from "../utils/fileEncryption";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
@@ -153,6 +154,7 @@ describe("CombineClasses (/combine) integration", () => {
   }, 60000);
 
   beforeEach(() => {
+    clearCombineDraft();
     localStorage.clear();
     sessionStorage.clear();
     analyticsMock.captureEvent.mockReset();
@@ -182,6 +184,7 @@ describe("CombineClasses (/combine) integration", () => {
   });
 
   afterEach(() => {
+    clearCombineDraft();
     vi.restoreAllMocks();
     localStorage.clear();
     sessionStorage.clear();

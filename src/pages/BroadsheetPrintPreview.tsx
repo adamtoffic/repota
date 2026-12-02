@@ -53,6 +53,7 @@ export function BroadsheetPrintPreview() {
 
   const printAreaRef = useRef<HTMLElement>(null);
   const lastButtonClickAtRef = useRef<number>(-Infinity);
+  const lastNativePrintTrackedAtRef = useRef<number>(-Infinity);
 
   useEffect(() => {
     const html = document.documentElement;
@@ -287,9 +288,27 @@ export function BroadsheetPrintPreview() {
       window.print();
     });
     if (channel === "native") {
+      lastNativePrintTrackedAtRef.current = now;
       emitBroadsheetAnalytics("broadsheet_print");
     }
   };
+
+  useEffect(() => {
+    const onBeforePrint = () => {
+      markPrintStarted();
+      const now = Date.now();
+      if (now - lastNativePrintTrackedAtRef.current < PRINT_TRIGGER_COOLDOWN_MS) {
+        return;
+      }
+      lastNativePrintTrackedAtRef.current = now;
+      emitBroadsheetAnalytics("broadsheet_print");
+    };
+
+    window.addEventListener("beforeprint", onBeforePrint);
+    return () => {
+      window.removeEventListener("beforeprint", onBeforePrint);
+    };
+  }, [emitBroadsheetAnalytics]);
 
   const backTarget = effectiveSource === "combined" ? "/combine" : "/";
   const backLabel = effectiveSource === "combined" ? "Back to Combine Classes" : "Back to Home";
@@ -601,7 +620,8 @@ export function BroadsheetPrintPreview() {
         <div className="mx-auto max-w-6xl px-3 pt-3 sm:px-4 print:hidden">
           <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs text-blue-950 dark:border-blue-800/60 dark:bg-blue-950/40 dark:text-blue-200">
             <strong>Large broadsheet ({model.pages.length} pages):</strong> Native{" "}
-            <strong>Print</strong> is instant; <strong>Save PDF</strong> automatically adjusts
+            <strong>Print</strong> is instant;{" "}
+            <strong>{isMobile ? "Share / Save PDF" : "Save PDF"}</strong> automatically adjusts
             capture resolution on mobile devices for memory safety.
           </div>
         </div>
