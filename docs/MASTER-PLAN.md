@@ -155,10 +155,10 @@ Cross-term comparison supports two distinct analytical modes:
 **Goal:** Let teachers compare current class performance against any prior `.repota`/JSON backup (same term last year OR earlier term/mock) directly in Analytics without overwriting current data.
 - **Target Files:** `src/utils/termComparison.ts` (new), `src/components/analytics/analyticsShared.ts`, `src/components/analytics/AnalyticsCompareTab.tsx` (new), `src/pages/Analytics.tsx`.
 - **Tasks:**
-  - [ ] Build `compareTermDatasets` in `src/utils/termComparison.ts` supporting both **Aggregate / YoY Comparison** and **Deterministic Longitudinal Student Matching** (`id` → `admissionNumber` → normalized `name + gender` + unique token-sorted match) with manual-pair override support.
-  - [ ] Add `"compare"` (`Compare`) tab to `ANALYTICS_VIEWS` in `src/components/analytics/analyticsShared.ts`.
-  - [ ] Build `AnalyticsCompareTab.tsx` with `.repota` baseline loader (in-memory only), KPI delta cards (`Δ Avg`, `Δ Pass Rate`, `Δ Excellence`, `Δ Mean Aggregate`), Recharts Subject Δ bar chart, **Most Improved** & **Declining / At-Risk** tables, collapsible **"New / Left"** panel with one-click manual pairing, and Comparison CSV export.
-  - [ ] Add unit tests for `termComparison.ts` (matching priority, token-sorted reversed names, manual pairing, zero-subject/pending guards) + verify `lint`, `tsc -b`, `test`.
+  - [x] Build `compareTermDatasets` in `src/utils/termComparison.ts` supporting both **Aggregate / YoY Comparison** and **Deterministic Longitudinal Student Matching** (`id` → `admissionNumber` → normalized `name + gender` + unique token-sorted match) with manual-pair override support.
+  - [x] Add `"compare"` (`Compare`) tab to `ANALYTICS_VIEWS` in `src/components/analytics/analyticsShared.ts`.
+  - [x] Build `AnalyticsCompareTab.tsx` with `.repota` baseline loader (in-memory only), KPI delta cards (`Δ Avg`, `Δ Pass Rate`, `Δ Excellence`, `Δ Mean Aggregate`), Recharts Subject Δ bar chart, **Most Improved** & **Declining / At-Risk** tables, collapsible **"New / Left"** panel with one-click manual pairing, and Comparison CSV export.
+  - [x] Add unit tests for `termComparison.ts` (matching priority, token-sorted reversed names, manual pairing, zero-subject/pending guards) + verify `lint`, `tsc -b`, `test`.
 
 #### Batch 1C: Print-Ready A4 Landscape Broadsheet (Master Mark Sheet PDF) *(High-Impact Pick #1)*
 **Goal:** Generate clean, inspection-ready A4 Landscape Broadsheets (for both a single class and a combined Level pool from Batch 1A) using native print and iOS PDF share fallback.
