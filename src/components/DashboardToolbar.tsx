@@ -43,6 +43,7 @@ interface ToolbarProps {
   counts?: DashboardFilterCounts;
   onExport: () => void;
   onExportDetailed?: () => void;
+  renderPrintBroadsheetAction?: (closeMenu: () => void) => ReactNode;
   renderCombineAction?: (closeMenu: () => void) => ReactNode;
   onDeletePending: () => void;
   onImport?: () => void;
@@ -78,6 +79,7 @@ export function DashboardToolbar({
   counts,
   onExport,
   onExportDetailed,
+  renderPrintBroadsheetAction,
   renderCombineAction,
   onDeletePending,
   onImport,
@@ -454,6 +456,7 @@ export function DashboardToolbar({
                 >
                   Export &amp; Share
                 </p>
+                {renderPrintBroadsheetAction?.(() => setShowMenu(false))}
                 <button
                   type="button"
                   role="menuitem"

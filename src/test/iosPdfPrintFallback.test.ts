@@ -2,9 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getSafariMajorVersion,
   isIOSPWA,
+  isMobileDevice,
   shouldUseIOSPdfPrintFallback,
 } from "../utils/iosInteraction";
-import { buildAnalyticsPdfFilename, buildPdfFilename, sharePdfFile } from "../utils/pdfPrint";
+import {
+  buildAnalyticsPdfFilename,
+  buildBroadsheetPdfFilename,
+  buildPdfFilename,
+  sharePdfFile,
+} from "../utils/pdfPrint";
 
 describe("iosInteraction print detection", () => {
   const originalUserAgent = navigator.userAgent;
@@ -77,6 +83,43 @@ describe("iosInteraction print detection", () => {
     expect(isIOSPWA()).toBe(true);
     expect(shouldUseIOSPdfPrintFallback()).toBe(false);
   });
+
+  it("distinguishes desktop from mobile/tablet devices in isMobileDevice()", () => {
+    const originalMaxTouchPoints = navigator.maxTouchPoints;
+    try {
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 0 });
+      mockEnv({
+        ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/135.0.0.0 Safari/537.36",
+      });
+      expect(isMobileDevice()).toBe(false);
+
+      mockEnv({
+        ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15",
+      });
+      expect(isMobileDevice()).toBe(false);
+
+      mockEnv({
+        ua: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/135.0.0.0 Mobile Safari/537.36",
+      });
+      expect(isMobileDevice()).toBe(true);
+
+      mockEnv({
+        ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
+      });
+      expect(isMobileDevice()).toBe(true);
+
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+      mockEnv({
+        ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15",
+      });
+      expect(isMobileDevice()).toBe(true);
+    } finally {
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        configurable: true,
+        value: originalMaxTouchPoints,
+      });
+    }
+  });
 });
 
 describe("pdfPrint helpers", () => {
@@ -97,6 +140,10 @@ describe("pdfPrint helpers", () => {
       "Basic-6-A-analytics-subjects.pdf",
     );
     expect(buildAnalyticsPdfFilename("", "")).toBe("Repota-analytics-overview.pdf");
+    expect(buildBroadsheetPdfFilename("JHS 1A", false)).toBe("JHS-1A-broadsheet.pdf");
+    expect(buildBroadsheetPdfFilename("JHS 1", true)).toBe("JHS-1-combined-broadsheet.pdf");
+    expect(buildBroadsheetPdfFilename("", false)).toBe("Repota-broadsheet.pdf");
+    expect(buildBroadsheetPdfFilename("", true)).toBe("Repota-combined-broadsheet.pdf");
   });
 
   it("returns share outcomes cleanly", async () => {

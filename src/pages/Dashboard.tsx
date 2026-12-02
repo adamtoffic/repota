@@ -529,6 +529,19 @@ export function Dashboard() {
               counts={filterCounts}
               onExport={handleExportFullData}
               onExportDetailed={handleExportDetailedBroadsheet}
+              renderPrintBroadsheetAction={(closeMenu) => (
+                <Link
+                  to="/print-broadsheet"
+                  search={{ source: "class" }}
+                  role="menuitem"
+                  onClick={closeMenu}
+                  className="hover:bg-subtle text-secondary flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-left text-sm font-medium sm:py-2.5"
+                  data-record="true"
+                >
+                  <Printer size={16} className="shrink-0 text-blue-600 dark:text-blue-400" /> Print
+                  Broadsheet
+                </Link>
+              )}
               renderCombineAction={(closeMenu) => (
                 <Link
                   to="/combine"

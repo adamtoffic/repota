@@ -32,6 +32,13 @@ export const isIOSDevice = (): boolean => {
   );
 };
 
+/**
+ * Returns `true` on phones and tablets (iOS/iPadOS/Android/mobile UAs) where the native
+ * OS Share Sheet offers Save to Files, AirPrint, and messaging apps; returns `false` on desktop.
+ */
+export const isMobileDevice = (): boolean =>
+  isIOSDevice() || /Android|webOS|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+
 export const isIOSPWA = (): boolean => {
   const nav = window.navigator as NavigatorStandalone;
   const standalone =

@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertOctagon, AlertTriangle, ArrowLeft, Layers } from "lucide-react";
 import { parseIncomingBackupContent } from "../components/backup/backupOperations";
 import { CombineAlignmentAndDuplicates } from "../components/combine/CombineAlignmentAndDuplicates";
@@ -14,6 +14,13 @@ import { useSchoolSettings, useSchoolStudents } from "../hooks/useSchoolData";
 import { useToast } from "../hooks/useToast";
 import type { SchoolSettings, StudentRecord } from "../types";
 import { captureEvent } from "../utils/analytics";
+import {
+  clearCombineDraft,
+  getCombineDraft,
+  saveCombineDraft,
+  setPendingCombinedBroadsheet,
+  type CombineUploadedStreamItem,
+} from "../utils/broadsheetSession";
 import { exportCombinedLevelCSV, type CombinedCsvMode } from "../utils/export";
 import {
   combineClassDatasets,
@@ -22,10 +29,6 @@ import {
 } from "../utils/levelRanking";
 import { sha256Hex } from "../utils/reportAnalytics";
 import { stripDerivedStudentFields } from "../utils/studentSanitizer";
-
-interface UploadedStreamItem extends CombineStreamInput {
-  id: string;
-}
 
 async function readBrowserFileText(file: File): Promise<string> {
   if (typeof file.text === "function") {
@@ -42,23 +45,48 @@ function sanitizeFilenamePart(value: string): string {
 }
 
 export function CombineClasses() {
+  const navigate = useNavigate();
   const workspaceStudents = useSchoolStudents();
   const workspaceSettings = useSchoolSettings();
   const { showToast } = useToast();
 
-  const [includeWorkspace, setIncludeWorkspace] = useState(() => workspaceStudents.length > 0);
-  const [uploadedStreams, setUploadedStreams] = useState<UploadedStreamItem[]>([]);
+  const [initialDraft] = useState(() => getCombineDraft());
+
+  useEffect(() => {
+    clearCombineDraft();
+  }, []);
+
+  const [includeWorkspace, setIncludeWorkspace] = useState(
+    () => initialDraft?.includeWorkspace ?? workspaceStudents.length > 0,
+  );
+  const [uploadedStreams, setUploadedStreams] = useState<CombineUploadedStreamItem[]>(
+    () => initialDraft?.uploadedStreams ?? [],
+  );
   const [lockedBackups, setLockedBackups] = useState<LockedBackupItem[]>([]);
 
-  const [customGroupLabel, setCustomGroupLabel] = useState<string | null>(null);
-  const [proceedWithWarnings, setProceedWithWarnings] = useState(false);
-  const [rankBy, setRankBy] = useState<CombinedRankCriterion>("average");
-  const [excludeDemoStudents, setExcludeDemoStudents] = useState(false);
-  const [subjectOverrides, setSubjectOverrides] = useState<Record<string, string>>({});
-  const [excludedEntryKeys, setExcludedEntryKeys] = useState<Record<string, boolean>>({});
+  const [customGroupLabel, setCustomGroupLabel] = useState<string | null>(
+    () => initialDraft?.customGroupLabel ?? null,
+  );
+  const [proceedWithWarnings, setProceedWithWarnings] = useState(
+    () => initialDraft?.proceedWithWarnings ?? false,
+  );
+  const [rankBy, setRankBy] = useState<CombinedRankCriterion>(
+    () => initialDraft?.rankBy ?? "average",
+  );
+  const [excludeDemoStudents, setExcludeDemoStudents] = useState(
+    () => initialDraft?.excludeDemoStudents ?? false,
+  );
+  const [subjectOverrides, setSubjectOverrides] = useState<Record<string, string>>(
+    () => initialDraft?.subjectOverrides ?? {},
+  );
+  const [excludedEntryKeys, setExcludedEntryKeys] = useState<Record<string, boolean>>(
+    () => initialDraft?.excludedEntryKeys ?? {},
+  );
 
-  const [streamFilter, setStreamFilter] = useState<string>("ALL");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [streamFilter, setStreamFilter] = useState<string>(
+    () => initialDraft?.streamFilter ?? "ALL",
+  );
+  const [searchQuery, setSearchQuery] = useState(() => initialDraft?.searchQuery ?? "");
 
   const workspaceHasStudents = workspaceStudents.length > 0;
 
@@ -248,6 +276,7 @@ export function CombineClasses() {
     setUploadedStreams([]);
     setLockedBackups([]);
     setProceedWithWarnings(false);
+    clearCombineDraft();
   };
 
   const handleSubjectOverride = (rawName: string, targetName: string) => {
@@ -315,6 +344,33 @@ export function CombineClasses() {
   };
 
   const hasSubjectOverrides = Object.keys(subjectOverrides).length > 0;
+
+  const handlePrintBroadsheet = () => {
+    const includedStreams = allStreams.filter((stream) => stream.included !== false);
+    const headerSettings = workspaceSettings.schoolName?.trim()
+      ? workspaceSettings
+      : (includedStreams[0]?.settings ?? workspaceSettings);
+
+    saveCombineDraft({
+      includeWorkspace,
+      uploadedStreams,
+      customGroupLabel,
+      proceedWithWarnings,
+      rankBy,
+      excludeDemoStudents,
+      subjectOverrides,
+      excludedEntryKeys,
+      streamFilter,
+      searchQuery,
+    });
+    setPendingCombinedBroadsheet({
+      groupLabel: effectiveGroupLabel.trim() || result.suggestedGroupLabel,
+      result,
+      headerSettings,
+      initialRankBy: result.effectiveRankBy,
+    });
+    void navigate({ to: "/print-broadsheet", search: { source: "combined" } });
+  };
   const canonicalChoices = useMemo(
     () => result.subjectAlignment.canonicalOrder,
     [result.subjectAlignment.canonicalOrder],
@@ -500,6 +556,7 @@ export function CombineClasses() {
             onStreamFilterChange={setStreamFilter}
             onRankByChange={setRankBy}
             onExportCsv={handleExportCsv}
+            onPrintBroadsheet={handlePrintBroadsheet}
           />
         )}
       </main>
