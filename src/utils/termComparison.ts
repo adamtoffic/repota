@@ -51,6 +51,11 @@ export interface CompareTermOptions {
   /** Optional subject alignment overrides keyed by raw subject name (passed to `buildSubjectAlignmentPreview`). */
   subjectOverrides?: Record<string, string>;
   excludeDemoStudents?: boolean;
+  /**
+   * When `true`, matched pending students with scores in both periods are compared on their
+   * shared scored canonical subjects instead of being excluded (`deltaAggregate` remains `null`).
+   */
+  includePendingStudents?: boolean;
 }
 
 export type TermComparisonWarningCode =
@@ -132,8 +137,12 @@ export interface MatchedStudentComparison {
   gender: "Male" | "Female";
   admissionNumber?: string;
   matchMethod: StudentMatchMethod;
-  /** Only `"comparable"` pairs (non-pending with recorded scores in both periods) receive numeric deltas. */
+  /** Only `"comparable"` pairs receive numeric deltas. */
   comparisonStatus: "comparable" | "pending" | "ungraded";
+  /** `true` when either baseline or current record is `isStudentPending`. */
+  isPendingPair: boolean;
+  /** `true` when `includePendingStudents` enabled averaging over shared scored subjects for a pending pair. */
+  comparedOnSharedSubjects: boolean;
   baselineAverage: number | null;
   currentAverage: number | null;
   deltaAverage: number | null;
@@ -162,6 +171,8 @@ export interface UnmatchedStudentItem {
 export interface CohortSummary {
   matchedTotal: number;
   comparableCount: number;
+  /** Total matched pairs where both periods have recorded scores and at least one side is `isStudentPending`. */
+  pendingMatchedCount: number;
   excludedPendingCount: number;
   excludedUngradedCount: number;
   improvedCount: number;
@@ -577,6 +588,7 @@ export function compareTermDatasets(
   options: CompareTermOptions = {},
 ): TermComparisonResult {
   const excludeDemoStudents = options.excludeDemoStudents ?? false;
+  const includePendingStudents = options.includePendingStudents ?? false;
   const baseline = preparePeriod(baselineInput, "Baseline Period", excludeDemoStudents);
   const current = preparePeriod(currentInput, "Current Period", excludeDemoStudents);
 
@@ -888,15 +900,52 @@ export function compareTermDatasets(
 
   const matchedStudents: MatchedStudentComparison[] = pairs.map(
     ({ baseline: baseEntry, current: currEntry, method }) => {
-      const comparisonStatus: MatchedStudentComparison["comparisonStatus"] =
-        !baseEntry.hasScores || !currEntry.hasScores
-          ? "ungraded"
-          : baseEntry.isPending || currEntry.isPending
-            ? "pending"
-            : "comparable";
+      const bothHaveScores = baseEntry.hasScores && currEntry.hasScores;
+      const isPendingPair = bothHaveScores && (baseEntry.isPending || currEntry.isPending);
 
-      const baselineAverage = baseEntry.hasScores ? baseEntry.processed.averageScore : null;
-      const currentAverage = currEntry.hasScores ? currEntry.processed.averageScore : null;
+      let sharedSubjects: string[] = [];
+      let baseSubs = new Map<string, number>();
+      let currSubs = new Map<string, number>();
+
+      if (bothHaveScores) {
+        baseSubs = buildSubjectTotalsMap(
+          baseEntry,
+          baseline.examType,
+          subjectAlignment.rawToCanonical,
+        );
+        currSubs = buildSubjectTotalsMap(
+          currEntry,
+          current.examType,
+          subjectAlignment.rawToCanonical,
+        );
+        sharedSubjects = Array.from(currSubs.keys())
+          .filter((subName) => baseSubs.has(subName))
+          .sort((a, b) => a.localeCompare(b));
+      }
+
+      const comparedOnSharedSubjects = Boolean(
+        isPendingPair && includePendingStudents && sharedSubjects.length > 0,
+      );
+
+      const comparisonStatus: MatchedStudentComparison["comparisonStatus"] = !bothHaveScores
+        ? "ungraded"
+        : !isPendingPair || comparedOnSharedSubjects
+          ? "comparable"
+          : "pending";
+
+      const averageOverSubjects = (map: Map<string, number>, subjects: string[]) =>
+        roundOne(subjects.reduce((sum, name) => sum + map.get(name)!, 0) / subjects.length);
+
+      const baselineAverage = comparedOnSharedSubjects
+        ? averageOverSubjects(baseSubs, sharedSubjects)
+        : baseEntry.hasScores
+          ? baseEntry.processed.averageScore
+          : null;
+      const currentAverage = comparedOnSharedSubjects
+        ? averageOverSubjects(currSubs, sharedSubjects)
+        : currEntry.hasScores
+          ? currEntry.processed.averageScore
+          : null;
       const deltaAverage =
         comparisonStatus === "comparable" &&
         baselineAverage !== null &&
@@ -910,6 +959,7 @@ export function compareTermDatasets(
         supportsAggregateDelta && currEntry.hasScores ? currEntry.processed.aggregate : null;
       const deltaAggregate =
         comparisonStatus === "comparable" &&
+        !isPendingPair &&
         supportsAggregateDelta &&
         baselineAggregate !== null &&
         currentAggregate !== null
@@ -920,21 +970,6 @@ export function compareTermDatasets(
       let biggestSubjectDrop: { subjectName: string; delta: number } | null = null;
 
       if (comparisonStatus === "comparable") {
-        const baseSubs = buildSubjectTotalsMap(
-          baseEntry,
-          baseline.examType,
-          subjectAlignment.rawToCanonical,
-        );
-        const currSubs = buildSubjectTotalsMap(
-          currEntry,
-          current.examType,
-          subjectAlignment.rawToCanonical,
-        );
-
-        const sharedSubjects = Array.from(currSubs.keys())
-          .filter((subName) => baseSubs.has(subName))
-          .sort((a, b) => a.localeCompare(b));
-
         for (const subjectName of sharedSubjects) {
           const delta = roundDelta(currSubs.get(subjectName)!, baseSubs.get(subjectName)!);
           if (delta > 0 && (!biggestSubjectGain || delta > biggestSubjectGain.delta)) {
@@ -973,6 +1008,8 @@ export function compareTermDatasets(
         admissionNumber: currEntry.raw.admissionNumber || baseEntry.raw.admissionNumber,
         matchMethod: method,
         comparisonStatus,
+        isPendingPair,
+        comparedOnSharedSubjects,
         baselineAverage,
         currentAverage,
         deltaAverage,
@@ -1028,6 +1065,7 @@ export function compareTermDatasets(
     options.mode === "longitudinal" ? "longitudinal" : suggestedMode;
 
   const comparableCount = comparableStudents.length;
+  const pendingMatchedCount = matchedStudents.filter((item) => item.isPendingPair).length;
   const excludedPendingCount = matchedStudents.filter(
     (item) => item.comparisonStatus === "pending",
   ).length;
@@ -1073,6 +1111,7 @@ export function compareTermDatasets(
   const cohortSummary: CohortSummary = {
     matchedTotal: matchedStudents.length,
     comparableCount,
+    pendingMatchedCount,
     excludedPendingCount,
     excludedUngradedCount,
     improvedCount,
@@ -1106,7 +1145,7 @@ export function compareTermDatasets(
   };
 }
 
-function formatMatchMethodLabel(method: StudentMatchMethod): string {
+export function formatMatchMethodLabel(method: StudentMatchMethod): string {
   switch (method) {
     case "manual":
       return "Manual";
@@ -1254,7 +1293,9 @@ export function buildTermComparisonCSVContent(
     for (const student of result.matchedStudents) {
       const statusLabel =
         student.comparisonStatus === "comparable"
-          ? "Matched"
+          ? student.comparedOnSharedSubjects
+            ? "Matched (Pending - Shared Subjects)"
+            : "Matched"
           : student.comparisonStatus === "pending"
             ? "Matched (Pending)"
             : "Matched (Ungraded)";

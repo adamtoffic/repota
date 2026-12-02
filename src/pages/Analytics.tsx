@@ -71,6 +71,7 @@ export const Analytics: React.FC = () => {
   const [compareManualPairs, setCompareManualPairs] = useState<ManualStudentPair[]>([]);
   const [compareModeOverride, setCompareModeOverride] = useState<ComparisonMode>("auto");
   const [compareExcludeDemo, setCompareExcludeDemo] = useState(false);
+  const [compareIncludePending, setCompareIncludePending] = useState(false);
   const analyticsHeaderRef = useRef<HTMLDivElement>(null);
   const analyticsContentRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Partial<Record<AnalyticsViewId, HTMLButtonElement | null>>>({});
@@ -357,7 +358,7 @@ export const Analytics: React.FC = () => {
     () =>
       `${activeView}|${settings.className || ""}|${JSON.stringify(filters)}|${filteredStudents
         .map((s) => `${s.id}:${s.totalScore ?? 0}`)
-        .join(",")}|${compareBaseline?.fileName ?? ""}|${compareBaseline?.students.length ?? 0}|${compareModeOverride}|${compareExcludeDemo}|${compareManualPairs
+        .join(",")}|${compareBaseline?.loadId ?? ""}|${compareBaseline?.students.length ?? 0}|${compareModeOverride}|${compareExcludeDemo}|${compareIncludePending}|${compareManualPairs
         .map((p) => `${p.baselineStudentId}:${p.currentStudentId}`)
         .join(",")}`,
     [
@@ -368,6 +369,7 @@ export const Analytics: React.FC = () => {
       compareBaseline,
       compareModeOverride,
       compareExcludeDemo,
+      compareIncludePending,
       compareManualPairs,
     ],
   );
@@ -762,6 +764,7 @@ export const Analytics: React.FC = () => {
                   setCompareManualPairs([]);
                   setCompareModeOverride("auto");
                   setCompareExcludeDemo(false);
+                  setCompareIncludePending(false);
                 }}
                 manualPairs={compareManualPairs}
                 onManualPairsChange={setCompareManualPairs}
@@ -769,6 +772,8 @@ export const Analytics: React.FC = () => {
                 onModeOverrideChange={setCompareModeOverride}
                 excludeDemoStudents={compareExcludeDemo}
                 onExcludeDemoChange={setCompareExcludeDemo}
+                includePendingStudents={compareIncludePending}
+                onIncludePendingChange={setCompareIncludePending}
                 showToast={showToast}
               />
             )}
@@ -776,7 +781,7 @@ export const Analytics: React.FC = () => {
         </div>
       </main>
 
-      {filteredStudents.length > 0 && <ScrollButton />}
+      {(activeView === "compare" || filteredStudents.length > 0) && <ScrollButton />}
 
       <PdfExportModal {...pdfModalProps} />
     </div>

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { ManualStudentPair, TermComparisonResult } from "../../../utils/termComparison";
 import { Card } from "../../ui/Card";
+import { CompareMatchedStudentsCard } from "./CompareMatchedStudentsCard";
 import { formatSignedDelta } from "./compareShared";
 import { DeltaBadge } from "./DeltaBadge";
 
@@ -19,6 +20,8 @@ interface CompareCohortSectionProps {
   comparison: TermComparisonResult;
   manualPairs: ManualStudentPair[];
   onManualPairsChange: (pairs: ManualStudentPair[]) => void;
+  includePendingStudents: boolean;
+  onIncludePendingChange: (include: boolean) => void;
   showToast: (message: string, type?: "success" | "error" | "info") => void;
 }
 
@@ -26,6 +29,8 @@ export function CompareCohortSection({
   comparison,
   manualPairs,
   onManualPairsChange,
+  includePendingStudents,
+  onIncludePendingChange,
   showToast,
 }: CompareCohortSectionProps) {
   const [showUnmatchedPanel, setShowUnmatchedPanel] = useState(false);
@@ -132,6 +137,30 @@ export function CompareCohortSection({
             </>
           )}
         </p>
+        {(comparison.cohortSummary.pendingMatchedCount > 0 || includePendingStudents) && (
+          <div
+            data-no-print="true"
+            className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-200"
+          >
+            <label className="flex cursor-pointer items-start gap-2 font-semibold">
+              <input
+                type="checkbox"
+                checked={includePendingStudents}
+                onChange={(e) => onIncludePendingChange(e.target.checked)}
+                className="accent-primary mt-0.5 h-4 w-4 shrink-0 rounded"
+              />
+              <span>
+                <span data-record="true">
+                  Include pending students (compare on shared scored subjects)
+                </span>
+                <span className="text-muted block text-[11px] font-normal">
+                  Compares incomplete records across subjects scored in both periods without
+                  estimating missing subjects or aggregate deltas.
+                </span>
+              </span>
+            </label>
+          </div>
+        )}
       </Card>
 
       {/* Most Improved & Declining / At-Risk Tables */}
@@ -186,7 +215,14 @@ export function CompareCohortSection({
                   {visibleImproved.map((student) => (
                     <tr key={student.pairKey} className="border-border border-b last:border-b-0">
                       <td className="px-3 py-2">
-                        <p className="text-main font-semibold">{student.name}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-main font-semibold">{student.name}</p>
+                          {student.comparedOnSharedSubjects && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                              Pending (shared)
+                            </span>
+                          )}
+                        </div>
                         {student.biggestSubjectGain && (
                           <p className="text-muted text-[11px]">
                             Top gain: {student.biggestSubjectGain.subjectName} (+
@@ -262,7 +298,14 @@ export function CompareCohortSection({
                   {visibleDeclining.map((student) => (
                     <tr key={student.pairKey} className="border-border border-b last:border-b-0">
                       <td className="px-3 py-2">
-                        <p className="text-main font-semibold">{student.name}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-main font-semibold">{student.name}</p>
+                          {student.comparedOnSharedSubjects && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                              Pending (shared)
+                            </span>
+                          )}
+                        </div>
                         <div className="mt-0.5 flex flex-wrap gap-1">
                           {student.riskReasons.map((reason) => (
                             <span
@@ -289,6 +332,11 @@ export function CompareCohortSection({
           )}
         </Card>
       </div>
+
+      <CompareMatchedStudentsCard
+        matchedStudents={comparison.matchedStudents}
+        cohortSummary={comparison.cohortSummary}
+      />
 
       {/* Collapsible New / Left & Manual Pairing Panel */}
       <Card padding="md" className="space-y-3">

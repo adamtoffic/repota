@@ -1,6 +1,7 @@
 import type { SchoolSettings, StudentRecord } from "../../../types";
 
 export interface LoadedBaselineDataset {
+  loadId: string;
   fileName: string;
   students: StudentRecord[];
   settings: SchoolSettings;

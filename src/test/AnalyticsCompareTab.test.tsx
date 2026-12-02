@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "../constants/defaultSettings";
@@ -336,5 +336,93 @@ describe("AnalyticsCompareTab", () => {
       expect(screen.queryByRole("checkbox", { name: /Exclude demo students/i })).not.toBeInTheDocument();
     });
     expect(screen.getByText(/Baseline Backup/i)).toBeInTheDocument();
+  });
+
+  it("supports opt-in pending student comparison, searchable All Matched Students table, and inline GES alias visibility", async () => {
+    const user = userEvent.setup();
+
+    // Current class has a pending student (missing Computing) while Ama & Kofi are complete
+    const pendingCurrent: ProcessedStudent[] = [
+      processStudent(makeStudent("s1", "Ama Serwaa", 88, "Female"), currentSettings.level),
+      processStudent(makeStudent("s2", "Kofi Mensah", 62, "Male"), currentSettings.level),
+      processStudent(
+        {
+          id: "s-pending",
+          name: "Yaw Pending",
+          className: "JHS 2A",
+          gender: "Male",
+          subjects: makeScores(80).map((sub) =>
+            sub.name === "Computing" ? { ...sub, classScore: 0, examScore: 0 } : sub,
+          ),
+        },
+        currentSettings.level,
+      ),
+    ];
+
+    renderAnalyticsWithContext({ students: pendingCurrent });
+    await user.click(screen.getByRole("tab", { name: /Compare/i }));
+
+    // Baseline uses "Maths" alias instead of "Mathematics" and includes Yaw Pending with lower scores
+    const aliasBaseline: StudentRecord[] = [
+      {
+        ...makeStudent("s1", "Ama Serwaa", 72, "Female"),
+        subjects: makeScores(72).map((sub) =>
+          sub.name === "Mathematics" ? { ...sub, name: "Maths" } : sub,
+        ),
+      },
+      {
+        ...makeStudent("s2", "Kofi Mensah", 62, "Male"),
+        subjects: makeScores(62).map((sub) =>
+          sub.name === "Mathematics" ? { ...sub, name: "Maths" } : sub,
+        ),
+      },
+      {
+        ...makeStudent("s-pending", "Yaw Pending", 60, "Male"),
+        subjects: makeScores(60).map((sub) =>
+          sub.name === "Mathematics" ? { ...sub, name: "Maths" } : sub,
+        ),
+      },
+    ];
+
+    const aliasBaselineSettings: SchoolSettings = {
+      ...baselineSettings,
+      defaultSubjects: ["English Language", "Maths", "Science", "Social Studies", "RME", "Computing"],
+    };
+
+    const file = new File(
+      [JSON.stringify(createBackupPayload(aliasBaseline, aliasBaselineSettings))],
+      "alias_pending.json",
+      { type: "application/json" },
+    );
+    const input = screen.getByLabelText(/Upload baseline \.repota or JSON backup file/i);
+    fireEvent.change(input, { target: { files: [file] } });
+
+    // Inline auto-aligned GES alias text shown
+    expect(await screen.findByText(/Auto-aligned GES aliases:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Maths → Mathematics/i)).toBeInTheDocument();
+
+    // Initially only Ama is in Most Improved (Yaw Pending is excluded by default)
+    expect(screen.getByRole("heading", { name: /Most Improved \(1\)/i })).toBeInTheDocument();
+
+    // Opt in to comparing pending students on shared scored subjects
+    const pendingToggle = screen.getByRole("checkbox", {
+      name: /Include pending students/i,
+    });
+    await user.click(pendingToggle);
+
+    expect(screen.getByRole("heading", { name: /Most Improved \(2\)/i })).toBeInTheDocument();
+    expect(screen.getByText("Yaw Pending")).toBeInTheDocument();
+    expect(screen.getByText("Pending (shared)")).toBeInTheDocument();
+
+    // Expand collapsible All Matched Students card, check match-method badge, and search
+    await user.click(screen.getByRole("button", { name: /All Matched Students/i }));
+    expect(screen.getAllByText("Student ID").length).toBeGreaterThanOrEqual(3);
+
+    const searchInput = screen.getByLabelText(/Search matched students/i);
+    await user.type(searchInput, "Ama");
+    const matchedCard = screen.getByRole("button", { name: /All Matched Students/i }).parentElement!;
+    expect(within(matchedCard).getByText("Ama Serwaa")).toBeInTheDocument();
+    expect(within(matchedCard).queryByText("Kofi Mensah")).not.toBeInTheDocument();
+    expect(within(matchedCard).queryByText("Yaw Pending")).not.toBeInTheDocument();
   });
 });

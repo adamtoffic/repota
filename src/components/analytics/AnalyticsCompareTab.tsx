@@ -33,6 +33,8 @@ interface AnalyticsCompareTabProps {
   onModeOverrideChange: (mode: ComparisonMode) => void;
   excludeDemoStudents: boolean;
   onExcludeDemoChange: (exclude: boolean) => void;
+  includePendingStudents: boolean;
+  onIncludePendingChange: (include: boolean) => void;
   showToast: (message: string, type?: "success" | "error" | "info") => void;
 }
 
@@ -48,6 +50,8 @@ export function AnalyticsCompareTab({
   onModeOverrideChange,
   excludeDemoStudents,
   onExcludeDemoChange,
+  includePendingStudents,
+  onIncludePendingChange,
   showToast,
 }: AnalyticsCompareTabProps) {
   const [lockedFile, setLockedFile] = useState<LockedBaselineFile | null>(null);
@@ -67,9 +71,18 @@ export function AnalyticsCompareTab({
         mode: modeOverride,
         manualPairs,
         excludeDemoStudents,
+        includePendingStudents,
       },
     );
-  }, [baseline, students, settings, modeOverride, manualPairs, excludeDemoStudents]);
+  }, [
+    baseline,
+    students,
+    settings,
+    modeOverride,
+    manualPairs,
+    excludeDemoStudents,
+    includePendingStudents,
+  ]);
 
   const applyParsedBaseline = (
     fileName: string,
@@ -80,6 +93,7 @@ export function AnalyticsCompareTab({
       stripDerivedStudentFields,
     );
     onSetBaseline({
+      loadId: crypto.randomUUID(),
       fileName,
       students: parsedStudents,
       settings: parsedSettings,
@@ -87,6 +101,7 @@ export function AnalyticsCompareTab({
     onManualPairsChange([]);
     onModeOverrideChange("auto");
     onExcludeDemoChange(false);
+    onIncludePendingChange(false);
     setLockedFile(null);
   };
 
@@ -180,13 +195,16 @@ export function AnalyticsCompareTab({
         onExcludeDemoChange={onExcludeDemoChange}
       />
 
-      {comparison && (
+      {comparison && baseline && (
         <>
           <CompareMetricsSection comparison={comparison} />
           <CompareCohortSection
+            key={baseline.loadId}
             comparison={comparison}
             manualPairs={manualPairs}
             onManualPairsChange={onManualPairsChange}
+            includePendingStudents={includePendingStudents}
+            onIncludePendingChange={onIncludePendingChange}
             showToast={showToast}
           />
         </>

@@ -489,4 +489,78 @@ describe("termComparison", () => {
     expect(result.baseline.gradedStudents).toBe(1);
     expect(result.baseline.ungradedStudents).toBe(1);
   });
+
+  it("supports opt-in includePendingStudents comparison on shared scored subjects while guarding zero-overlap pending pairs", () => {
+    const baseSettings = makeSettings({ term: "First Term" });
+    const currSettings = makeSettings({ term: "Second Term" });
+
+    const baselineStudents: StudentRecord[] = [
+      // Missing Computing in baseline -> pending; shared scored with current: Math (60), Science (50) -> avg 55
+      makeStudent("p-shared", "Yaw Pending", {
+        ...makeFullScores(50),
+        Mathematics: [18, 42], // 60
+        Science: [15, 35], // 50
+        Computing: [0, 0],
+      }),
+      // Only English scored in baseline vs only Mathematics scored in current -> 0 shared scored subjects
+      makeStudent("p-disjoint", "Abena Disjoint", {
+        ...makeFullScores(0),
+        "English Language": [20, 50],
+      }),
+    ];
+
+    const currentStudents: StudentRecord[] = [
+      makeStudent("p-shared", "Yaw Pending", {
+        ...makeFullScores(50),
+        Mathematics: [24, 56], // 80
+        Science: [21, 49], // 70
+        Computing: [0, 0], // still pending
+      }),
+      makeStudent("p-disjoint", "Abena Disjoint", {
+        ...makeFullScores(0),
+        Mathematics: [25, 55],
+      }),
+    ];
+
+    // Default (includePendingStudents: false) excludes both pending pairs
+    const strictResult = compareTermDatasets(
+      { students: baselineStudents, settings: baseSettings },
+      { students: currentStudents, settings: currSettings },
+    );
+    expect(strictResult.cohortSummary?.pendingMatchedCount).toBe(2);
+    expect(strictResult.cohortSummary?.excludedPendingCount).toBe(2);
+    expect(strictResult.mostImproved).toHaveLength(0);
+
+    // Opt-in (includePendingStudents: true) compares p-shared on its 6 shared scored subjects (incl. Math 60->80, Science 50->70),
+    // keeps deltaAggregate null, and keeps p-disjoint excluded due to 0 overlapping scored subjects
+    const optInResult = compareTermDatasets(
+      { students: baselineStudents, settings: baseSettings },
+      { students: currentStudents, settings: currSettings },
+      { includePendingStudents: true },
+    );
+
+    const byId = new Map(optInResult.matchedStudents.map((m) => [m.currentStudentId, m]));
+    const shared = byId.get("p-shared")!;
+    expect(shared.comparisonStatus).toBe("comparable");
+    expect(shared.isPendingPair).toBe(true);
+    expect(shared.comparedOnSharedSubjects).toBe(true);
+    // 5 shared subjects: Eng(50->50), Math(60->80), Sci(50->70), Soc(50->50), RME(50->50) => 52.0 -> 60.0 (+8.0)
+    expect(shared.baselineAverage).toBe(52);
+    expect(shared.currentAverage).toBe(60);
+    expect(shared.deltaAverage).toBe(8);
+    expect(shared.deltaAggregate).toBeNull();
+    expect(optInResult.mostImproved.map((s) => s.currentStudentId)).toEqual(["p-shared"]);
+
+    const disjoint = byId.get("p-disjoint")!;
+    expect(disjoint.comparisonStatus).toBe("pending");
+    expect(disjoint.comparedOnSharedSubjects).toBe(false);
+    expect(disjoint.deltaAverage).toBeNull();
+
+    expect(optInResult.cohortSummary?.pendingMatchedCount).toBe(2);
+    expect(optInResult.cohortSummary?.excludedPendingCount).toBe(1);
+    expect(optInResult.cohortSummary?.comparableCount).toBe(1);
+
+    const csv = buildTermComparisonCSVContent(optInResult);
+    expect(csv).toContain("Matched (Pending - Shared Subjects)");
+  });
 });

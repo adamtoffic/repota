@@ -80,6 +80,23 @@ export function CompareMetricsSection({ comparison }: CompareMetricsSectionProps
     [comparison.subjectComparisons],
   );
 
+  const autoAlignedPairs = useMemo(() => {
+    const pairs: string[] = [];
+    const seen = new Set<string>();
+    for (const group of comparison.subjectAlignment.groups) {
+      for (const variant of group.variants) {
+        if (variant.source === "auto" && variant.rawName !== group.canonicalName) {
+          const label = `${variant.rawName} → ${group.canonicalName}`;
+          if (!seen.has(label)) {
+            seen.add(label);
+            pairs.push(label);
+          }
+        }
+      }
+    }
+    return pairs;
+  }, [comparison.subjectAlignment.groups]);
+
   const hasGradeShifts = comparison.gradeDistributionComparison.length > 0;
 
   return (
@@ -270,6 +287,12 @@ export function CompareMetricsSection({ comparison }: CompareMetricsSectionProps
               </span>
             )}
           </div>
+          {autoAlignedPairs.length > 0 && (
+            <p className="text-muted mb-3 text-xs">
+              <span data-record="true">Auto-aligned GES aliases:</span>{" "}
+              {autoAlignedPairs.join(", ")}
+            </p>
+          )}
           <div className="-mx-4 overflow-x-auto sm:mx-0">
             <table className="w-full min-w-[540px] text-left text-xs">
               <thead className="bg-subtle">
