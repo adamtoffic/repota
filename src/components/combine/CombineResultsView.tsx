@@ -7,6 +7,7 @@ import {
   Download,
   FileSpreadsheet,
   Info,
+  Printer,
   Search,
 } from "lucide-react";
 import { Card } from "../ui/Card";
@@ -24,6 +25,7 @@ interface CombineResultsViewProps {
   onStreamFilterChange: (streamId: string) => void;
   onRankByChange: (rankBy: CombinedRankCriterion) => void;
   onExportCsv: (mode: CombinedCsvMode) => void;
+  onPrintBroadsheet?: () => void;
 }
 
 export function CombineResultsView({
@@ -35,6 +37,7 @@ export function CombineResultsView({
   onStreamFilterChange,
   onRankByChange,
   onExportCsv,
+  onPrintBroadsheet,
 }: CombineResultsViewProps) {
   const [currentPage, setCurrentPage] = useState(1);
   const [showAllRows, setShowAllRows] = useState(false);
@@ -121,11 +124,23 @@ export function CombineResultsView({
               disabled={result.rankedStudents.length === 0}
               onClick={() => onExportCsv("detailed")}
               data-record="true"
-              className="bg-primary hover:bg-primary/90 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm disabled:opacity-50 sm:min-h-0"
+              className="border-border-strong bg-surface text-secondary hover:bg-subtle inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold shadow-xs disabled:opacity-50 sm:min-h-0"
             >
-              <FileSpreadsheet className="h-4 w-4" />
+              <FileSpreadsheet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               <span>Export Detailed Broadsheet</span>
             </button>
+            {onPrintBroadsheet && (
+              <button
+                type="button"
+                disabled={result.rankedStudents.length === 0}
+                onClick={onPrintBroadsheet}
+                data-record="true"
+                className="bg-primary hover:bg-primary/90 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm disabled:opacity-50 sm:min-h-0"
+              >
+                <Printer className="h-4 w-4" />
+                <span>Print Combined Broadsheet</span>
+              </button>
+            )}
           </div>
         </div>
 

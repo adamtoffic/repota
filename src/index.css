@@ -162,10 +162,11 @@
   }
 }
 
-/* Lock printable report cards, template previews, and off-screen PDF stages to light paper */
+/* Lock printable report cards, broadsheets, template previews, and off-screen PDF stages to light paper */
 @layer components {
   .report-page,
-  [data-paper-surface="true"] {
+  [data-paper-surface="true"],
+  .broadsheet-page {
     --brand-primary: #1e3a8a;
     --brand-primary-foreground: #ffffff;
     --brand-primary-text: #1e3a8a;
@@ -192,6 +193,17 @@
   .report-page {
     width: 210mm;
     min-height: 297mm;
+    background: white;
+    box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+    margin: 0 auto;
+    position: relative;
+    color: black;
+    box-sizing: border-box;
+  }
+
+  .broadsheet-page {
+    width: 297mm;
+    height: 210mm;
     background: white;
     box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
     margin: 0 auto;
@@ -545,6 +557,11 @@ a[role="button"]:active {
     margin: 0mm;
   }
 
+  @page broadsheet-landscape {
+    size: A4 landscape;
+    margin: 0mm;
+  }
+
   :root,
   :root.dark {
     --brand-primary: #1e3a8a;
@@ -649,6 +666,54 @@ a[role="button"]:active {
 
   .report-wrapper:last-child,
   .report-wrapper[data-is-last="true"] {
+    break-after: auto;
+    page-break-after: auto !important;
+  }
+
+  html.broadsheet-landscape-print,
+  html.broadsheet-landscape-print body {
+    width: 297mm !important;
+  }
+
+  .broadsheet-scale-stage {
+    transform: none !important;
+    width: 297mm !important;
+  }
+
+  .broadsheet-page {
+    width: 297mm !important;
+    height: 209.5mm !important;
+    max-height: 209.5mm !important;
+    min-height: 0 !important;
+    margin: 0 auto !important;
+    page-break-after: auto !important;
+    break-inside: avoid;
+    page-break-inside: avoid !important;
+    position: relative;
+    overflow: hidden !important;
+    background: white !important;
+    box-shadow: none !important;
+    box-sizing: border-box !important;
+  }
+
+  .broadsheet-wrapper {
+    page: broadsheet-landscape;
+    width: 297mm !important;
+    height: 209.5mm !important;
+    max-height: 209.5mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    display: block !important;
+    overflow: hidden !important;
+    break-after: page;
+    page-break-after: always !important;
+    break-inside: avoid;
+    page-break-inside: avoid !important;
+  }
+
+  .broadsheet-wrapper:last-child,
+  .broadsheet-wrapper[data-is-last="true"] {
     break-after: auto;
     page-break-after: auto !important;
   }

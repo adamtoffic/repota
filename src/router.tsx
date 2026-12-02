@@ -115,6 +115,11 @@ const SettingsSecurityPage = lazyWithRetry(() => import("./pages/settings/Settin
 const PrintPreview = lazyWithRetry(() =>
   import("./pages/PrintPreview").then((module) => ({ default: module.PrintPreview })),
 );
+const BroadsheetPrintPreview = lazyWithRetry(() =>
+  import("./pages/BroadsheetPrintPreview").then((module) => ({
+    default: module.BroadsheetPrintPreview,
+  })),
+);
 
 // 2. Define the Root Layout
 const rootRoute = createRootRoute({
@@ -223,6 +228,24 @@ const printRoute = createRoute({
   },
 });
 
+const printBroadsheetRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/print-broadsheet",
+  component: () => (
+    <DataGate>
+      <BroadsheetPrintPreview />
+    </DataGate>
+  ),
+  validateSearch: (search: Record<string, unknown>): { source?: "class" | "combined" } => ({
+    source:
+      search.source === "combined"
+        ? "combined"
+        : search.source === "class"
+          ? "class"
+          : undefined,
+  }),
+});
+
 // 5. Build the Tree
 export const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
@@ -239,6 +262,7 @@ export const routeTree = rootRoute.addChildren([
     ]),
   ]),
   printRoute,
+  printBroadsheetRoute,
 ]);
 
 // 6. Create the Router

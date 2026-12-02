@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertOctagon, AlertTriangle, ArrowLeft, Layers } from "lucide-react";
 import { parseIncomingBackupContent } from "../components/backup/backupOperations";
 import { CombineAlignmentAndDuplicates } from "../components/combine/CombineAlignmentAndDuplicates";
@@ -14,6 +14,7 @@ import { useSchoolSettings, useSchoolStudents } from "../hooks/useSchoolData";
 import { useToast } from "../hooks/useToast";
 import type { SchoolSettings, StudentRecord } from "../types";
 import { captureEvent } from "../utils/analytics";
+import { setPendingCombinedBroadsheet } from "../utils/broadsheetSession";
 import { exportCombinedLevelCSV, type CombinedCsvMode } from "../utils/export";
 import {
   combineClassDatasets,
@@ -42,6 +43,7 @@ function sanitizeFilenamePart(value: string): string {
 }
 
 export function CombineClasses() {
+  const navigate = useNavigate();
   const workspaceStudents = useSchoolStudents();
   const workspaceSettings = useSchoolSettings();
   const { showToast } = useToast();
@@ -315,6 +317,21 @@ export function CombineClasses() {
   };
 
   const hasSubjectOverrides = Object.keys(subjectOverrides).length > 0;
+
+  const handlePrintBroadsheet = () => {
+    const includedStreams = allStreams.filter((stream) => stream.included !== false);
+    const headerSettings = workspaceSettings.schoolName?.trim()
+      ? workspaceSettings
+      : (includedStreams[0]?.settings ?? workspaceSettings);
+
+    setPendingCombinedBroadsheet({
+      groupLabel: effectiveGroupLabel.trim() || result.suggestedGroupLabel,
+      result,
+      headerSettings,
+      initialRankBy: result.effectiveRankBy,
+    });
+    void navigate({ to: "/print-broadsheet", search: { source: "combined" } });
+  };
   const canonicalChoices = useMemo(
     () => result.subjectAlignment.canonicalOrder,
     [result.subjectAlignment.canonicalOrder],
@@ -500,6 +517,7 @@ export function CombineClasses() {
             onStreamFilterChange={setStreamFilter}
             onRankByChange={setRankBy}
             onExportCsv={handleExportCsv}
+            onPrintBroadsheet={handlePrintBroadsheet}
           />
         )}
       </main>
