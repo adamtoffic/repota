@@ -15,8 +15,8 @@ Repota is an offline-first, privacy-first PWA for Ghanaian GES report cards buil
 
 - **Provider & Route Hierarchy (`src/App.tsx`, `src/router.tsx`):**
   - `SchoolProvider` wraps `AppContent` (PIN auto-lock, idle timer, `PRINT_STARTED_EVENT` lock suppression, `STORAGE_QUOTA_EXCEEDED_EVENT` toast) and `RouterProvider`.
-  - `shellRoute` (`DataGate` -> `AppShell`) wraps `/`, `/analytics`, and `settingsFormRoute` (`SettingsFormProvider` for `/sba` and `/settings/*`).
-  - `/print` (`PrintPreview`) sits directly under `rootRoute` inside `DataGate` and intentionally **outside** `AppShell`.
+  - `shellRoute` (`DataGate` -> `AppShell`) wraps `/`, `/analytics`, `/combine`, and `settingsFormRoute` (`SettingsFormProvider` for `/sba` and `/settings/*`).
+  - `/print` (`PrintPreview`) and `/print-broadsheet` (`BroadsheetPrintPreview`) sit directly under `rootRoute` inside `DataGate` and intentionally **outside** `AppShell`.
   - **Mount order:** `DataGate` must always wrap `SettingsFormProvider` because `SettingsFormProvider` snapshots `SchoolContext.settings` on mount; `DataGate` blocks child rendering until startup hydration settles and renders recovery UI on `loadError` or `isRollbackIncomplete`.
 - **State & Persistence (`src/context/SchoolContext.tsx`, `src/hooks/useSchoolData.ts`, `src/utils/backupValidation.ts`):**
   - Prefer granular slice hooks (`useSchoolStudents`, `useSchoolSettings`, `useSchoolActions`, `useSchoolLifecycle`) over `useSchoolData()` in leaf components to avoid unnecessary re-renders.

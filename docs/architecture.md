@@ -1,4 +1,4 @@
-# Architecture (Repota v2.0.0)
+# Architecture (Repota v2.1.0)
 
 Repota is a browser-only, offline-first Progressive Web App for generating GES-aligned report cards. All authoritative school, student, score, and media data stay on the user's device with zero school-data backend.
 
@@ -8,9 +8,9 @@ Repota is a browser-only, offline-first Progressive Web App for generating GES-a
 - **Root & Lock Guard (`src/App.tsx`)**: `SchoolProvider` wraps `AppContent` (idle auto-lock, hidden-tab grace lock, `PRINT_STARTED_EVENT` / `beforeprint` lock suppression, and `STORAGE_QUOTA_EXCEEDED_EVENT` toast) and renders `RouterProvider`.
 - **Route Hierarchy (`src/router.tsx`)**:
   - `rootRoute`: Top-level `Suspense` (`PageLoader`).
-  - `shellRoute` (`DataGate` → `AppShell`): Wraps `/` (`Dashboard`), `/analytics` (`Analytics`), and `settingsFormRoute`.
+  - `shellRoute` (`DataGate` → `AppShell`): Wraps `/` (`Dashboard`), `/analytics` (`Analytics`), `/combine` (`CombineClasses`), and `settingsFormRoute`.
   - `settingsFormRoute` (`SettingsFormLayout` → `SettingsFormProvider`): Isolates form draft state and debounced auto-save to `/sba` (`SbaPage`) and `/settings/*` (`SettingsHub`, `/settings/school`, `/settings/academic`, `/settings/templates`, `/settings/security`).
-  - `/print` (`PrintPreview`): Mounted directly under `rootRoute` inside `DataGate` and intentionally **outside** `AppShell`.
+  - `/print` (`PrintPreview`) and `/print-broadsheet` (`BroadsheetPrintPreview`): Mounted directly under `rootRoute` inside `DataGate` and intentionally **outside** `AppShell`.
   - **Mount Invariant**: `DataGate` always wraps `SettingsFormProvider` because `SettingsFormProvider` snapshots `SchoolContext.settings` on initial mount; `DataGate` blocks rendering until startup hydration finishes and shows recovery controls on `loadError` or `isRollbackIncomplete`.
 
 ## 2. State Management & Persistence
@@ -29,11 +29,12 @@ Repota is a browser-only, offline-first Progressive Web App for generating GES-a
 
 - **Grading & Ranking (`src/utils/gradeCalculator.ts`, `src/utils/studentValidation.ts`)**: Computes level-specific scales (`KG`, `PRIMARY`, `JHS`, `SHS`), JHS/SHS core + elective aggregates, pending exclusions (`isStudentPending`), and class positions.
 - **Weighted Exam Units & SBA Reconciliation (`src/utils/scoreConversion.ts`, `src/utils/sbaReconciliation.ts`)**: `SavedSubject.examScore` is persisted weighted (`0..SchoolSettings.examScoreMax`) and converted via `convertExamRawToWeighted` / `formatExamWeightedAsRaw` for UI entry and CSV import/export (`src/utils/csvImport.ts`, `src/utils/export.ts`).
+- **In-Memory Multi-Stream Combine & Cross-Term Compare (`src/utils/classLevelNormalizer.ts`, `src/utils/levelRanking.ts`, `src/utils/termComparison.ts`)**: Operates strictly in-memory on `.repota`/JSON backups and weighted totals (never altering IndexedDB schemas or persisting combined pools) for GES subject alignment, duplicate resolution, CSSPS aggregate tie-breaking, and Aggregate/YoY or deterministic Longitudinal cohort comparison.
 
 ## 4. Report Templates & Print/PDF Pipeline
 
 - **Templates (`src/templates/registry.ts`, `src/templates/`)**: Renders 7 A4 templates (`original`, `classic`, `modern`, `minimal`, `executive`, `heritage`, `scholar`) with Color / monochrome `B&W` modes and custom brand colors.
-- **Print & iOS PDF Fallback (`src/pages/PrintPreview.tsx`, `src/utils/pdfPrint.ts`, `src/utils/printHandler.ts`)**: Uses native `window.print()` on desktop/standard browsers and multi-page A4 `html2canvas-pro` + `jsPDF` capture with Web Share Sheet fallback on standalone iOS PWAs.
+- **Print & PDF Export (`src/pages/PrintPreview.tsx`, `src/pages/BroadsheetPrintPreview.tsx`, `src/utils/broadsheetData.ts`, `src/utils/broadsheetSession.ts`, `src/utils/pdfPrint.ts`, `src/utils/printHandler.ts`)**: Uses native `window.print()` alongside multi-page `html2canvas-pro` + `jsPDF` A4 Portrait report-card export and A4 Landscape Master Broadsheet export (`generateLandscapeBroadsheetPdfFile`, desktop direct download vs. mobile OS Share Sheet).
 
 ## 5. Offline PWA, Telemetry & Security Headers
 

@@ -139,7 +139,7 @@ Cross-term comparison supports two distinct analytical modes:
 
 ---
 
-### Release v2.1 — Immediate Multi-Stream, Comparison & Broadsheet Pack *(Priority 1 — Zero Storage-Schema Risk)*
+### Release v2.1 — Immediate Multi-Stream, Comparison & Broadsheet Pack *(Priority 1 — Zero Storage-Schema Risk · Shipped in v2.1.0)*
 
 #### Batch 1A: Combine `.repota` Files & Level Broadsheet CSV
 **Goal:** Unblock schools with parallel streams (e.g., JHS 1A, 1B, 1C / BS 7 A, B, C) immediately using their existing `.repota` backups on a dedicated `/combine` route, without touching IndexedDB storage schemas.
