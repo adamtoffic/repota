@@ -4,7 +4,12 @@ import {
   isIOSPWA,
   shouldUseIOSPdfPrintFallback,
 } from "../utils/iosInteraction";
-import { buildAnalyticsPdfFilename, buildPdfFilename, sharePdfFile } from "../utils/pdfPrint";
+import {
+  buildAnalyticsPdfFilename,
+  buildBroadsheetPdfFilename,
+  buildPdfFilename,
+  sharePdfFile,
+} from "../utils/pdfPrint";
 
 describe("iosInteraction print detection", () => {
   const originalUserAgent = navigator.userAgent;
@@ -97,6 +102,10 @@ describe("pdfPrint helpers", () => {
       "Basic-6-A-analytics-subjects.pdf",
     );
     expect(buildAnalyticsPdfFilename("", "")).toBe("Repota-analytics-overview.pdf");
+    expect(buildBroadsheetPdfFilename("JHS 1A", false)).toBe("JHS-1A-broadsheet.pdf");
+    expect(buildBroadsheetPdfFilename("JHS 1", true)).toBe("JHS-1-combined-broadsheet.pdf");
+    expect(buildBroadsheetPdfFilename("", false)).toBe("Repota-broadsheet.pdf");
+    expect(buildBroadsheetPdfFilename("", true)).toBe("Repota-combined-broadsheet.pdf");
   });
 
   it("returns share outcomes cleanly", async () => {

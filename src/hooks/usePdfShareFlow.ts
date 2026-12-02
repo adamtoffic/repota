@@ -34,7 +34,7 @@ interface UsePdfShareFlowOptions {
     signal: AbortSignal;
   }) => Promise<File>;
   onPdfCompleted?: (method: "share" | "download") => void;
-  analyticsSource?: "report_cards" | "analytics";
+  analyticsSource?: "report_cards" | "analytics" | "broadsheet";
 }
 
 /**

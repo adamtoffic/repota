@@ -15,6 +15,8 @@ export type SharePdfOutcome = "shared" | "aborted" | "activation-expired" | "uns
 
 const A4_WIDTH_MM = 210;
 const A4_HEIGHT_MM = 297;
+const A4_LANDSCAPE_WIDTH_MM = 297;
+const A4_LANDSCAPE_HEIGHT_MM = 210;
 const BLOCK_MARGIN_MM = 10;
 const BLOCK_GAP_MM = 4;
 const WATERMARK_URL = "/assets/coat-of-arms.png";
@@ -118,6 +120,11 @@ export const buildAnalyticsPdfFilename = (className?: string, viewName?: string)
   const prefix = sanitizeFilenamePart(className, "Repota");
   const view = sanitizeFilenamePart(viewName, "overview");
   return `${prefix}-analytics-${view}.pdf`;
+};
+
+export const buildBroadsheetPdfFilename = (label?: string, isCombined = false): string => {
+  const prefix = sanitizeFilenamePart(label, "Repota");
+  return isCombined ? `${prefix}-combined-broadsheet.pdf` : `${prefix}-broadsheet.pdf`;
 };
 
 /**
@@ -394,6 +401,123 @@ export async function generateBlocksPdfFile(
 
   const blob = pdf.output("blob");
   const filename = options.filename || "repota-analytics.pdf";
+  return new File([blob], filename, { type: "application/pdf" });
+}
+
+/**
+ * Render each broadsheet page node (`[data-pdf-broadsheet-page="true"]`) into an unscaled
+ * off-screen A4 Landscape host and combine them into a multi-page A4 Landscape PDF File.
+ */
+export async function generateLandscapeBroadsheetPdfFile(
+  container: HTMLElement,
+  options: {
+    filename?: string;
+    onProgress?: (progress: PdfGenerationProgress) => void;
+    signal?: AbortSignal;
+  } = {},
+): Promise<File> {
+  const pageNodes = Array.from(
+    container.querySelectorAll<HTMLElement>('[data-pdf-broadsheet-page="true"]'),
+  );
+  if (pageNodes.length === 0) {
+    throw new Error("No broadsheet pages found to export.");
+  }
+
+  const { jsPDF, html2canvas } = await loadPdfDependencies();
+  const pdf = new jsPDF({
+    orientation: "landscape",
+    unit: "mm",
+    format: "a4",
+    compress: true,
+  });
+
+  const total = pageNodes.length;
+
+  for (let i = 0; i < total; i++) {
+    if (options.signal?.aborted) {
+      throw new DOMException("PDF generation cancelled", "AbortError");
+    }
+
+    options.onProgress?.({ current: i + 1, total });
+
+    const sourcePage = pageNodes[i];
+
+    const stage = document.createElement("div");
+    stage.setAttribute("aria-hidden", "true");
+    stage.dataset.paperSurface = "true";
+    stage.style.cssText =
+      "position:fixed;left:-10000px;top:0;width:297mm;min-height:210mm;background:#ffffff;margin:0;padding:0;pointer-events:none;z-index:-1;";
+    const clone = sourcePage.cloneNode(true) as HTMLElement;
+    stage.appendChild(clone);
+    document.body.appendChild(stage);
+
+    let canvas: HTMLCanvasElement | null = null;
+    try {
+      await waitForImages(clone);
+      if (options.signal?.aborted) {
+        throw new DOMException("PDF generation cancelled", "AbortError");
+      }
+
+      canvas = await html2canvas(clone, {
+        scale: resolvePdfCaptureScale(total),
+        useCORS: true,
+        backgroundColor: "#ffffff",
+        logging: false,
+        windowWidth: clone.scrollWidth || 1123,
+        ignoreElements: buildStageIgnoreElements(stage),
+        onclone: (clonedDoc) => {
+          clonedDoc.documentElement.classList.remove("dark");
+          clonedDoc.documentElement.style.colorScheme = "light";
+        },
+      });
+      if (options.signal?.aborted) {
+        throw new DOMException("PDF generation cancelled", "AbortError");
+      }
+
+      if (i > 0) {
+        pdf.addPage("a4", "landscape");
+      }
+
+      const imgData = canvas.toDataURL("image/jpeg", 0.92);
+      const rawHeightMm = (canvas.height * A4_LANDSCAPE_WIDTH_MM) / canvas.width;
+
+      if (rawHeightMm <= A4_LANDSCAPE_HEIGHT_MM) {
+        pdf.addImage(
+          imgData,
+          "JPEG",
+          0,
+          0,
+          A4_LANDSCAPE_WIDTH_MM,
+          rawHeightMm,
+          undefined,
+          "FAST",
+        );
+      } else {
+        const fittedWidthMm = (A4_LANDSCAPE_HEIGHT_MM * canvas.width) / canvas.height;
+        const offsetX = (A4_LANDSCAPE_WIDTH_MM - fittedWidthMm) / 2;
+        pdf.addImage(
+          imgData,
+          "JPEG",
+          offsetX,
+          0,
+          fittedWidthMm,
+          A4_LANDSCAPE_HEIGHT_MM,
+          undefined,
+          "FAST",
+        );
+      }
+    } finally {
+      freeCanvas(canvas);
+      stage.remove();
+    }
+
+    if (i < total - 1) {
+      await yieldToMain();
+    }
+  }
+
+  const blob = pdf.output("blob");
+  const filename = options.filename || "repota-broadsheet.pdf";
   return new File([blob], filename, { type: "application/pdf" });
 }
 
