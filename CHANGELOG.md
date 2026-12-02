@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-02
+
+### Added
+
+- **Combine Parallel Streams (`/combine`)**: Load multiple app-sealed or password-locked `.repota`/JSON backups alongside the active workspace class strictly in-memory with Ghana class-level hints (`parseClassLevelHint`), safe GES subject-alias alignment with undo and manual mapping overrides, hard blocks on incompatible `schoolLevel`/`examType`, explicit confirmation gates for year/term/weight mismatches, two-tier duplicate detection preserving Ghanaian homonyms, competition ranking with optional JHS/SHS CSSPS Aggregate-first tie-breaking, and Summary/Detailed Level Broadsheet CSV export
+- **Cross-Term Comparison (`Compare` tab in Analytics)**: Compare the active class in-memory against any prior `.repota`/JSON backup in both **Aggregate / Year-over-Year** and **Longitudinal Cohort** modes, with deterministic student matching (`id` → `admissionNumber` → `name + gender` → unique token-sorted reversed names with DOB homonym protection), manual pairing, opt-in pending-student shared-subject comparison, KPI and subject deltas (negative-is-better GES aggregate delta), Most Improved & At-Risk cohorts, searchable matched-student audit table, and Comparison CSV export
+- **Print-Ready A4 Landscape Broadsheet (`/print-broadsheet`)**: Generate single-class (from Dashboard `Class Tools`) and combined-level (from `/combine`) Master Mark Sheets with compact GES subject abbreviations + collision disambiguation, 3 density tiers (6–15 subjects), balanced multi-page pagination with continuation headers, Color & `B&W` ink modes, `Subject Mean` & `Pass Rate (≥50%)` summary rows, Form Master / Examination Officer / Headteacher signature blocks, and direct A4 Landscape `jsPDF` + `html2canvas-pro` export
+- **Subject & Level Transition Hygiene**: Automatic student subject reconciliation on School Level changes (preserving shared/aliased core subjects) and opt-in cascade removal when deleting a subject in Settings
+
+### Fixed & Hardened
+
+- Removed named `@page` rules from broadsheet print styling so A4 Landscape printing produces zero leading or trailing blank pages while keeping A4 Portrait `/print` report cards isolated
+- Switched desktop **Save PDF** to direct `.pdf` download (avoiding the Windows Share dialog) while preserving mobile **Share / Save PDF** via OS Share Sheet
+- Omitted `accept` filters on iOS `<input type="file">` pickers in `/combine` and Analytics `Compare` so encrypted `.repota` backups stay selectable in iOS Files
+- Fixed 18–27 student landscape broadsheet pagination clipping, excluded incomplete `TERMLY` subjects from broadsheet Subject Mean & Pass Rate calculations, preserved `/combine` uploaded streams in memory on **Back to Combine Classes**, added `beforeprint` print-lock suppression, and prevented `posthog-js` from injecting external scripts/widgets below the footer
+
+### Compatibility
+
+- 100% backward-compatible with `v2.0.0` and `v1.0.0` local storage (`ges_v1_students`, `ges_v1_settings`), IndexedDB (`repota-storage` v2 with `idb-blob://`), JSON backups, and encrypted `.repota` archives; all `v2.1.0` Combine, Compare, and Broadsheet features operate strictly in-memory with zero storage-schema changes
+
 ## [2.0.0] - 2026-11-29
 
 ### Added
@@ -53,6 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional PIN protection
 - No tracking or telemetry
 
-[Unreleased]: https://github.com/adamtoffic/repota/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/adamtoffic/repota/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/adamtoffic/repota/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/adamtoffic/repota/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/adamtoffic/repota/releases/tag/v1.0.0
