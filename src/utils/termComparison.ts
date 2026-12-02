@@ -296,11 +296,11 @@ function preparePeriod(
   );
 
   const { graded } = partitionGradedStudents(processedList);
-  const gradedIds = new Set(graded.map((s) => s.id));
+  const gradedSet = new Set(graded);
 
   const entries: PreparedStudentEntry[] = activeStudents.map((raw, index) => {
     const processed = processedList[index];
-    const hasScores = gradedIds.has(raw.id);
+    const hasScores = gradedSet.has(processed);
     const isPending = isStudentPending(raw, settings);
     return {
       raw,

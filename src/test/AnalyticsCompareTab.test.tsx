@@ -283,4 +283,58 @@ describe("AnalyticsCompareTab", () => {
     await user.click(screen.getByRole("button", { name: /Longitudinal \(Same Cohort\)/i }));
     expect(screen.getByText(/Longitudinal Cohort Tracking/i)).toBeInTheDocument();
   });
+
+  it("resets header subtitle to full class, hides single-class Export CSV on Compare, sets scope='col' on table headers, and resets demo exclusion when swapping files", async () => {
+    const user = userEvent.setup();
+    renderAnalyticsWithContext();
+
+    // Apply Female filter on Overview (1 of 3 students)
+    await user.selectOptions(screen.getByDisplayValue("All Students"), "Female");
+    expect(screen.getByText(/2 of 3 students/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export CSV/i })).toBeInTheDocument();
+
+    // Switch to Compare: subtitle reflects full class and single-class Export CSV is hidden
+    await user.click(screen.getByRole("tab", { name: /Compare/i }));
+    expect(screen.getByText(/3 students \(full class comparison\)/i)).toBeInTheDocument();
+    expect(screen.queryByTitle("Export analytics data as CSV")).not.toBeInTheDocument();
+
+    // Load a baseline containing a demo student alongside real students -> Exclude demo checkbox appears
+    const mixedBaseline = [
+      ...baselineRawStudents,
+      makeStudent("demo-1", "Demo Baseline", 90, "Female"),
+    ];
+    const mixedFile = new File(
+      [JSON.stringify(createBackupPayload(mixedBaseline, baselineSettings))],
+      "mixed_term1.json",
+      { type: "application/json" },
+    );
+    const input = screen.getByLabelText(/Upload baseline \.repota or JSON backup file/i);
+    fireEvent.change(input, { target: { files: [mixedFile] } });
+
+    expect(await screen.findByText(/Subject Score Change/i)).toBeInTheDocument();
+    const excludeCheckbox = screen.getByRole("checkbox", { name: /Exclude demo students/i });
+    await user.click(excludeCheckbox);
+    expect(excludeCheckbox).toBeChecked();
+
+    // Every <th> across Compare tables has scope="col"
+    const headers = screen.getAllByRole("columnheader");
+    expect(headers.length).toBeGreaterThan(0);
+    for (const th of headers) {
+      expect(th).toHaveAttribute("scope", "col");
+    }
+
+    // Swapping to a new baseline without demo students resets excludeDemoStudents to false
+    const cleanFile = new File(
+      [JSON.stringify(createBackupPayload(baselineRawStudents, baselineSettings))],
+      "clean_term1.json",
+      { type: "application/json" },
+    );
+    const changeInput = screen.getByLabelText(/Upload baseline \.repota or JSON backup file/i);
+    fireEvent.change(changeInput, { target: { files: [cleanFile] } });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("checkbox", { name: /Exclude demo students/i })).not.toBeInTheDocument();
+    });
+    expect(screen.getByText(/Baseline Backup/i)).toBeInTheDocument();
+  });
 });

@@ -357,8 +357,19 @@ export const Analytics: React.FC = () => {
     () =>
       `${activeView}|${settings.className || ""}|${JSON.stringify(filters)}|${filteredStudents
         .map((s) => `${s.id}:${s.totalScore ?? 0}`)
+        .join(",")}|${compareBaseline?.fileName ?? ""}|${compareBaseline?.students.length ?? 0}|${compareModeOverride}|${compareExcludeDemo}|${compareManualPairs
+        .map((p) => `${p.baselineStudentId}:${p.currentStudentId}`)
         .join(",")}`,
-    [activeView, settings.className, filters, filteredStudents],
+    [
+      activeView,
+      settings.className,
+      filters,
+      filteredStudents,
+      compareBaseline,
+      compareModeOverride,
+      compareExcludeDemo,
+      compareManualPairs,
+    ],
   );
 
   const buildAnalyticsPdf = useCallback(
@@ -517,8 +528,9 @@ export const Analytics: React.FC = () => {
                   Advanced Analytics
                 </h1>
                 <p className="text-muted mt-0.5 text-sm">
-                  Deep insights for {settings.className || "your class"} • {filteredStudents.length}{" "}
-                  of {students.length} students
+                  {activeView === "compare"
+                    ? `Deep insights for ${settings.className || "your class"} • ${students.length} ${students.length === 1 ? "student" : "students"} (full class comparison)`
+                    : `Deep insights for ${settings.className || "your class"} • ${filteredStudents.length} of ${students.length} students`}
                 </p>
               </div>
             </div>
@@ -535,17 +547,19 @@ export const Analytics: React.FC = () => {
                 <Layers size={16} className="text-primary-text" />
                 <span>Combine Classes</span>
               </button>
-              <button
-                type="button"
-                onClick={handleExportData}
-                data-record="true"
-                className="border-border-strong bg-surface text-secondary hover:bg-subtle flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold shadow-sm transition-all active:scale-95 sm:gap-2 sm:text-sm sm:font-medium"
-                title="Export analytics data as CSV"
-              >
-                <FileText size={16} />
-                <span className="sm:hidden">CSV</span>
-                <span className="hidden sm:inline">Export CSV</span>
-              </button>
+              {activeView !== "compare" && (
+                <button
+                  type="button"
+                  onClick={handleExportData}
+                  data-record="true"
+                  className="border-border-strong bg-surface text-secondary hover:bg-subtle flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold shadow-sm transition-all active:scale-95 sm:gap-2 sm:text-sm sm:font-medium"
+                  title="Export analytics data as CSV"
+                >
+                  <FileText size={16} />
+                  <span className="sm:hidden">CSV</span>
+                  <span className="hidden sm:inline">Export CSV</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleExportPDF}

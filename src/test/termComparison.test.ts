@@ -466,4 +466,27 @@ describe("termComparison", () => {
     expect(csv).toContain(`"-15"`);
     expect(csv).not.toContain(`"'-15"`);
   });
+
+  it("counts an ungraded duplicate-ID record accurately without misclassifying it as graded", () => {
+    const baseSettings = makeSettings({ term: "First Term" });
+    const currSettings = makeSettings({ term: "Second Term" });
+
+    const baselineStudents: StudentRecord[] = [
+      makeStudent("dup-id", "Kofi Graded", makeFullScores(70), { gender: "Male" }),
+      makeStudent("dup-id", "Kofi Ungraded", {}, { gender: "Male" }),
+    ];
+    const currentStudents: StudentRecord[] = [
+      makeStudent("c1", "Ama Current", makeFullScores(80), { gender: "Female" }),
+    ];
+
+    const result = compareTermDatasets(
+      { students: baselineStudents, settings: baseSettings },
+      { students: currentStudents, settings: currSettings },
+      { mode: "aggregate" },
+    );
+
+    expect(result.baseline.totalStudents).toBe(2);
+    expect(result.baseline.gradedStudents).toBe(1);
+    expect(result.baseline.ungradedStudents).toBe(1);
+  });
 });
