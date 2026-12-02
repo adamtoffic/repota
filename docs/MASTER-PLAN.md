@@ -128,7 +128,7 @@ Cross-term comparison supports two distinct analytical modes:
 
 | Status | High-Impact Feature | Priority Tier | Scheduled Batch |
 | :---: | :--- | :--- | :--- |
-| `[ ]` | **#1 — Print-Ready A4 Landscape Broadsheet (Master Mark Sheet PDF)** | Priority 1 (Now) | `Release v2.1 → Batch 1C` |
+| `[x]` | **#1 — Print-Ready A4 Landscape Broadsheet (Master Mark Sheet PDF)** | Priority 1 (Now) | `Release v2.1 → Batch 1C` |
 | `[ ]` | **#2 — Multi-Subject Teacher Sheet Merger ("Collect & Merge")** | Priority 2 (Core Collab) | `Release v2.3 → Batch 3C` |
 | `[ ]` | **#3 — End-of-Term Rollover Wizard** | Priority 3 (Term Continuity) | `Release v2.4 → Batch 4B` |
 | `[ ]` | **#4 — One-Tap WhatsApp Parent Sharing & 2-Up Ink-Saver Slips** | Backlog | `Release v2.5+ → Batch 5A` |
@@ -164,10 +164,10 @@ Cross-term comparison supports two distinct analytical modes:
 **Goal:** Generate clean, inspection-ready A4 Landscape Broadsheets (for both a single class and a combined Level pool from Batch 1A) using native print and iOS PDF share fallback.
 - **Target Files:** `src/components/BroadsheetPrintView.tsx` (new), `src/pages/PrintPreview.tsx` (or `/print-broadsheet` route in `src/router.tsx`), `src/utils/pdfPrint.ts`.
 - **Tasks:**
-  - [ ] Design A4 Landscape (`@page { size: A4 landscape; }`) Master Mark Sheet layout: School crest/header, Class/Level title, Term/Year, Rank (`Overall Pos` + `Class` + `Class Pos` when combined), Name, compact Subject Total columns (auto-fit font/padding for 6–15 subjects), Total, Average, Aggregate, Class Stats summary row, and Form Master / Headmaster signature block; respect Aggregate-first toggle for JHS/SHS when enabled.
-  - [ ] Support both `window.print()` (with `markPrintStarted()`) and `html2canvas-pro` + `jsPDF` landscape export (`orientation: "landscape"`) for iOS standalone PWA fallback.
-  - [ ] Wire entry points from Dashboard ("Print Broadsheet") and Batch 1A `/combine` page ("Print Combined Broadsheet").
-  - [ ] Verify print layout, Color & B&W modes, and multi-page pagination for 40–150+ students + run `lint`, `tsc -b`, `test`.
+  - [x] Design A4 Landscape (`@page { size: A4 landscape; }`) Master Mark Sheet layout: School crest/header, Class/Level title, Term/Year, Rank (`Overall Pos` + `Class` + `Class Pos` when combined), Name, compact Subject Total columns (auto-fit font/padding for 6–15 subjects), Total, Average, Aggregate, Class Stats summary row, and Form Master / Headmaster signature block; respect Aggregate-first toggle for JHS/SHS when enabled.
+  - [x] Support both `window.print()` (with `markPrintStarted()`) and `html2canvas-pro` + `jsPDF` landscape export (`orientation: "landscape"`) for iOS standalone PWA fallback.
+  - [x] Wire entry points from Dashboard ("Print Broadsheet") and Batch 1A `/combine` page ("Print Combined Broadsheet").
+  - [x] Verify print layout, Color & B&W modes, and multi-page pagination for 40–150+ students + run `lint`, `tsc -b`, `test`.
 
 ---
 

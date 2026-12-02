@@ -104,8 +104,8 @@ This repo uses PostHog via `posthog-js`, lazy-loaded from `src/main.tsx` alongsi
 - Properties: `students_count`, `from_recovery_mode`, `had_warnings`.
 
 #### 16) Ios_Pdf_Fallback_Used
-- Trigger: `usePdfShareFlow` (`src/hooks/usePdfShareFlow.ts`) when invoked from report cards (`"report_cards"`) or analytics (`"analytics"`).
-- Properties: `trigger_reason` (`"ios27_auto" | "watchdog_recovery"`), `outcome` (`"shared" | "downloaded" | "aborted" | "error"`), `source` (`"report_cards" | "analytics"`).
+- Trigger: `usePdfShareFlow` (`src/hooks/usePdfShareFlow.ts`) when invoked from report cards (`"report_cards"`), analytics (`"analytics"`), or landscape broadsheets (`"broadsheet"`).
+- Properties: `trigger_reason` (`"ios27_auto" | "watchdog_recovery"`), `outcome` (`"shared" | "downloaded" | "aborted" | "error"`), `source` (`"report_cards" | "analytics" | "broadsheet"`).
 
 ---
 
@@ -120,8 +120,8 @@ This repo uses PostHog via `posthog-js`, lazy-loaded from `src/main.tsx` alongsi
 - Properties: `outcome` (`"accepted" | "dismissed"`), `platform` (`"chromium" | "ios_instructions"`).
 
 #### 19) Class_Tool_Used
-- Trigger: unified event across class management & export utilities (`BulkAttendanceModal.tsx`, `BulkPromotionModal.tsx`, `Dashboard.tsx`, `SbaPage.tsx`, `QuickGradebook.tsx`, `Analytics.tsx`, `AnalyticsCompareTab.tsx`, `CombineClasses.tsx`).
-- Properties: `tool` (`"bulk_attendance" | "bulk_promotion" | "broadsheet_csv_export" | "detailed_broadsheet_csv_export" | "combined_broadsheet_csv_export" | "combined_detailed_broadsheet_csv_export" | "gradebook_csv_export" | "sba_sheet_csv_export" | "analytics_csv_export" | "analytics_pdf_export" | "term_comparison_csv_export" | "class_story_copied"`), `students_count`, `school_level`, and optional `streams_count` (numeric count on combined CSV exports).
+- Trigger: unified event across class management & export utilities (`BulkAttendanceModal.tsx`, `BulkPromotionModal.tsx`, `Dashboard.tsx`, `SbaPage.tsx`, `QuickGradebook.tsx`, `Analytics.tsx`, `AnalyticsCompareTab.tsx`, `CombineClasses.tsx`, `BroadsheetPrintPreview.tsx`).
+- Properties: `tool` (`"bulk_attendance" | "bulk_promotion" | "broadsheet_csv_export" | "detailed_broadsheet_csv_export" | "combined_broadsheet_csv_export" | "combined_detailed_broadsheet_csv_export" | "broadsheet_print" | "broadsheet_pdf_export" | "gradebook_csv_export" | "sba_sheet_csv_export" | "analytics_csv_export" | "analytics_pdf_export" | "term_comparison_csv_export" | "class_story_copied"`), `students_count`, `school_level`, and optional `streams_count` (on combined CSV/broadsheet exports) plus `broadsheet_scope` (`"class" | "combined"`), `print_mode` (`"color" | "bw"`), `rank_by` (`"average" | "aggregate"`), and `pages_count` (on broadsheet print/PDF exports).
 
 #### 20) Pin_Lock_Configured
 - Trigger: `PinSetup` (`src/components/PinSetup.tsx`) when `setupPin` succeeds.
