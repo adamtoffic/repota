@@ -199,3 +199,44 @@ export interface TemplateDefinition {
   description: string;
   component: React.FC<ReportTemplateProps>;
 }
+
+export interface ClassWorkspaceMeta {
+  /**
+   * `"default"` binds to legacy `ges_v1_students` / `ges_v1_settings`; any other ID binds to
+   * `ges_v2_class_students:<id>` / `ges_v2_class_settings:<id>` and must match `/^[a-zA-Z0-9_-]{1,80}$/`.
+   */
+  id: string;
+  name: string;
+  level: SchoolLevel;
+  academicYear: string;
+  term: AcademicPeriod;
+  examType?: ExamType;
+  studentCount?: number;
+  /** Marks demo-seeded classes for one-click `"Clear all demo data"` cleanup. */
+  isDemo?: boolean;
+  /** ISO-8601 creation timestamp. */
+  createdAt: string;
+  /** ISO-8601 last-modified timestamp. */
+  updatedAt: string;
+}
+
+export interface LevelGroup {
+  id: string;
+  name: string;
+  /** Every member in `classIds` must share this `SchoolLevel` (GES grading scales cannot mix across levels). */
+  level: SchoolLevel;
+  classIds: string[];
+  /** Optional manual raw-to-canonical subject-name mappings preserved for combined ranking/analytics. */
+  subjectOverrides?: Record<string, string>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkspaceIndex {
+  /** Additive index stored in `app-data` under `ges_v2_workspace_index`; never bumps IndexedDB schema version. */
+  version: 2;
+  activeClassId: string;
+  classes: ClassWorkspaceMeta[];
+  levelGroups: LevelGroup[];
+  updatedAt: string;
+}
