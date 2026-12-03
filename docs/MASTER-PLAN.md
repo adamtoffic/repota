@@ -177,11 +177,11 @@ Cross-term comparison supports two distinct analytical modes:
 **Goal:** Add multi-class storage primitives inside `repota-storage` (`app-data`) while preserving 100% compatibility with `ges_v1_*` keys and isolating student photos/signatures per class.
 - **Target Files:** `src/types/index.ts`, `src/schemas/workspaceSchema.ts` (new), `src/utils/idbStorage.ts`.
 - **Tasks:**
-  - [ ] Define `ClassWorkspaceMeta`, `LevelGroup`, and `WorkspaceIndex` types and strict Zod schemas.
-  - [ ] Update `idbStorage.ts` (`prepareEntryForIdb`, `hydrateValueFromMediaStore`) to support dynamic class-scoped storage keys (`ges_v2_class_students:<classId>`, `ges_v2_class_settings:<classId>`) and class-scoped blob prefixes (`student-photo:<classId>:`, `settings-media:<classId>:`), while keeping `default` class bound to `ges_v1_students` / `ges_v1_settings`.
-  - [ ] Add helper to load another class's students/settings **read-only without hydrating `media-blobs`** (critical for fast combined ranking and memory safety).
-  - [ ] Reuse `storageMonitor.ts` `70%/90%` quota alerts with **no artificial hard cap** on healthy IndexedDB, adding only soft warnings when creating a 2nd class in `localStorage`/Private Mode.
-  - [ ] Write thorough IndexedDB tests proving saving/clearing Class B never deletes Class A's `media-blobs` + verify `lint`, `tsc -b`, `test`.
+  - [x] Define `ClassWorkspaceMeta`, `LevelGroup`, and `WorkspaceIndex` types and strict Zod schemas.
+  - [x] Update `idbStorage.ts` (`prepareEntryForIdb`, `hydrateValueFromMediaStore`) to support dynamic class-scoped storage keys (`ges_v2_class_students:<classId>`, `ges_v2_class_settings:<classId>`) and class-scoped blob prefixes (`student-photo:<classId>:`, `settings-media:<classId>:`), while keeping `default` class bound to `ges_v1_students` / `ges_v1_settings`.
+  - [x] Add helper to load another class's students/settings **read-only without hydrating `media-blobs`** (critical for fast combined ranking and memory safety).
+  - [x] Reuse `storageMonitor.ts` `70%/90%` quota alerts with **no artificial hard cap** on healthy IndexedDB, adding only soft warnings when creating a 2nd class in `localStorage`/Private Mode.
+  - [x] Write thorough IndexedDB tests proving saving/clearing Class B never deletes Class A's `media-blobs` + verify `lint`, `tsc -b`, `test`.
 
 #### Batch 2B: Workspace State, Class Switcher & Safe Class Switching
 **Goal:** Enable creating, duplicating, switching, renaming, and deleting classes seamlessly from the AppShell without form-draft bleed or data loss.
