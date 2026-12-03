@@ -13,7 +13,6 @@ import { DashboardStats } from "../components/DashboardStats";
 import { DashboardToolbar } from "../components/DashboardToolbar";
 import { Link } from "@tanstack/react-router";
 import { EmptyState } from "../components/EmptyState";
-import { Footer } from "../components/Footer";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { useDebounce } from "../hooks/useDebounce";
 import { captureEvent } from "../utils/analytics";
@@ -680,8 +679,6 @@ export function Dashboard() {
           </>
         )}
       </main>
-
-      <Footer />
       </div>
 
       {(students.length === 0 || filteredStudents.length === 0 || entryViewMode === "GRADEBOOK") && (
