@@ -6,6 +6,9 @@
 
 import { openDB } from "idb";
 import type { DBSchema, IDBPDatabase } from "idb";
+import { DEFAULT_CLASS_ID, isValidWorkspaceClassId } from "../schemas/workspaceSchema";
+
+export { DEFAULT_CLASS_ID };
 
 // Database configuration
 const DB_NAME = "repota-storage";
@@ -23,14 +26,134 @@ const SETTINGS_MEDIA_FIELDS = [
 ] as const;
 const INLINE_BLOB_MIN_LENGTH = 512;
 
+export const IDB_KEY_PREFIXES = {
+  CLASS_STUDENTS: "ges_v2_class_students:",
+  CLASS_SETTINGS: "ges_v2_class_settings:",
+} as const;
+
 /**
- * Storage keys (same as localStorage for compatibility)
+ * Storage keys (same as localStorage for compatibility; v2 multi-class keys are additive in `app-data`).
  */
 export const IDB_KEYS = {
   STUDENTS: "ges_v1_students",
   SETTINGS: "ges_v1_settings",
-};
+  WORKSPACE_INDEX: "ges_v2_workspace_index",
+} as const;
 const IDB_MIGRATED_MARKER_KEY = "repota_idb_migrated";
+
+function assertValidClassId(classId: string): void {
+  if (!isValidWorkspaceClassId(classId)) {
+    throw new Error(
+      `Invalid workspace class ID "${classId}". IDs must match /^[a-zA-Z0-9_-]{1,80}$/.`,
+    );
+  }
+}
+
+/**
+ * Returns the `app-data` storage key for a class's students array (`ges_v1_students` for `"default"`).
+ *
+ * @throws {Error} When `classId` is empty or contains disallowed characters such as `:`.
+ */
+export function getClassStudentsKey(classId: string): string {
+  assertValidClassId(classId);
+  return classId === DEFAULT_CLASS_ID
+    ? IDB_KEYS.STUDENTS
+    : `${IDB_KEY_PREFIXES.CLASS_STUDENTS}${classId}`;
+}
+
+/**
+ * Returns the `app-data` storage key for a class's settings object (`ges_v1_settings` for `"default"`).
+ *
+ * @throws {Error} When `classId` is empty or contains disallowed characters such as `:`.
+ */
+export function getClassSettingsKey(classId: string): string {
+  assertValidClassId(classId);
+  return classId === DEFAULT_CLASS_ID
+    ? IDB_KEYS.SETTINGS
+    : `${IDB_KEY_PREFIXES.CLASS_SETTINGS}${classId}`;
+}
+
+/**
+ * Returns the `media-blobs` key prefix for a class's student photos.
+ *
+ * @throws {Error} When `classId` is empty or contains disallowed characters such as `:`.
+ */
+export function getStudentPhotoBlobPrefix(classId: string): string {
+  assertValidClassId(classId);
+  return classId === DEFAULT_CLASS_ID
+    ? STUDENT_PHOTO_PREFIX
+    : `${STUDENT_PHOTO_PREFIX}${classId}:`;
+}
+
+/**
+ * Returns the `media-blobs` key prefix for a class's school crest and signatures.
+ *
+ * @throws {Error} When `classId` is empty or contains disallowed characters such as `:`.
+ */
+export function getSettingsMediaBlobPrefix(classId: string): string {
+  assertValidClassId(classId);
+  return classId === DEFAULT_CLASS_ID
+    ? SETTINGS_MEDIA_PREFIX
+    : `${SETTINGS_MEDIA_PREFIX}${classId}:`;
+}
+
+interface MediaStorageTarget {
+  kind: "students" | "settings";
+  classId: string;
+  blobPrefix: string;
+  /** Matches only media keys owned by this exact class slot so GC never crosses into legacy or sibling classes. */
+  ownsMediaKey: (mediaKey: string) => boolean;
+}
+
+function isLegacyDefaultMediaKey(prefix: string, mediaKey: string): boolean {
+  return mediaKey.startsWith(prefix) && !mediaKey.slice(prefix.length).includes(":");
+}
+
+function resolveMediaStorageTarget(key: string): MediaStorageTarget | null {
+  if (key === IDB_KEYS.STUDENTS) {
+    return {
+      kind: "students",
+      classId: DEFAULT_CLASS_ID,
+      blobPrefix: STUDENT_PHOTO_PREFIX,
+      ownsMediaKey: (mediaKey) => isLegacyDefaultMediaKey(STUDENT_PHOTO_PREFIX, mediaKey),
+    };
+  }
+  if (key === IDB_KEYS.SETTINGS) {
+    return {
+      kind: "settings",
+      classId: DEFAULT_CLASS_ID,
+      blobPrefix: SETTINGS_MEDIA_PREFIX,
+      ownsMediaKey: (mediaKey) => isLegacyDefaultMediaKey(SETTINGS_MEDIA_PREFIX, mediaKey),
+    };
+  }
+  if (key.startsWith(IDB_KEY_PREFIXES.CLASS_STUDENTS)) {
+    const classId = key.slice(IDB_KEY_PREFIXES.CLASS_STUDENTS.length);
+    if (!isValidWorkspaceClassId(classId) || classId === DEFAULT_CLASS_ID) {
+      return null;
+    }
+    const blobPrefix = `${STUDENT_PHOTO_PREFIX}${classId}:`;
+    return {
+      kind: "students",
+      classId,
+      blobPrefix,
+      ownsMediaKey: (mediaKey) => mediaKey.startsWith(blobPrefix),
+    };
+  }
+  if (key.startsWith(IDB_KEY_PREFIXES.CLASS_SETTINGS)) {
+    const classId = key.slice(IDB_KEY_PREFIXES.CLASS_SETTINGS.length);
+    if (!isValidWorkspaceClassId(classId) || classId === DEFAULT_CLASS_ID) {
+      return null;
+    }
+    const blobPrefix = `${SETTINGS_MEDIA_PREFIX}${classId}:`;
+    return {
+      kind: "settings",
+      classId,
+      blobPrefix,
+      ownsMediaKey: (mediaKey) => mediaKey.startsWith(blobPrefix),
+    };
+  }
+  return null;
+}
 
 // Database schema
 interface RepotaDB extends DBSchema {
@@ -70,18 +193,16 @@ let syncChannelCtor: typeof BroadcastChannel | null = null;
 
 function clearBlobCacheForKeys(keys: string[]): void {
   for (const key of keys) {
-    const prefix =
-      key === IDB_KEYS.STUDENTS
-        ? STUDENT_PHOTO_PREFIX
-        : key === IDB_KEYS.SETTINGS
-          ? SETTINGS_MEDIA_PREFIX
-          : null;
-    if (!prefix) {
+    if (key === IDB_KEYS.WORKSPACE_INDEX) {
+      continue;
+    }
+    const target = resolveMediaStorageTarget(key);
+    if (!target) {
       blobMemoryCache.clear();
       return;
     }
     for (const cacheKey of Array.from(blobMemoryCache.keys())) {
-      if (cacheKey.startsWith(prefix)) {
+      if (target.ownsMediaKey(cacheKey)) {
         blobMemoryCache.delete(cacheKey);
       }
     }
@@ -319,22 +440,31 @@ interface PreparedEntry {
   key: string;
   strippedValue: unknown;
   blobsToPut: Array<{ key: string; value: string }>;
-  cleanupScope?: { prefix: string; keepKeys: Set<string> };
+  cleanupScope?: { ownsMediaKey: (key: string) => boolean; keepKeys: Set<string> };
 }
 
 function prepareEntryForIdb(key: string, value: unknown): PreparedEntry {
-  if (key === IDB_KEYS.STUDENTS && Array.isArray(value)) {
+  const target = resolveMediaStorageTarget(key);
+  if (!target) {
+    return { key, strippedValue: value, blobsToPut: [] };
+  }
+
+  if (target.kind === "students" && Array.isArray(value)) {
     const keepKeys = new Set<string>();
     const blobsToPut: Array<{ key: string; value: string }> = [];
     const strippedStudents = value.map((item) => {
       if (!item || typeof item !== "object") return item;
       const student = item as { id?: unknown; pictureUrl?: unknown };
       if (typeof student.id !== "string") return item;
-      const blobKey = `${STUDENT_PHOTO_PREFIX}${student.id}`;
+      const blobKey = `${target.blobPrefix}${student.id}`;
 
       if (typeof student.pictureUrl === "string" && student.pictureUrl.startsWith(BLOB_REF_PREFIX)) {
-        keepKeys.add(blobKey);
-        return item;
+        const existingRefKey = student.pictureUrl.slice(BLOB_REF_PREFIX.length);
+        if (target.ownsMediaKey(existingRefKey)) {
+          keepKeys.add(existingRefKey);
+          return item;
+        }
+        return { ...student, pictureUrl: undefined };
       }
 
       if (isExtractableMediaString(student.pictureUrl)) {
@@ -352,11 +482,11 @@ function prepareEntryForIdb(key: string, value: unknown): PreparedEntry {
       key,
       strippedValue: strippedStudents,
       blobsToPut,
-      cleanupScope: { prefix: STUDENT_PHOTO_PREFIX, keepKeys },
+      cleanupScope: { ownsMediaKey: target.ownsMediaKey, keepKeys },
     };
   }
 
-  if (key === IDB_KEYS.SETTINGS && value && typeof value === "object" && !Array.isArray(value)) {
+  if (target.kind === "settings" && value && typeof value === "object" && !Array.isArray(value)) {
     const keepKeys = new Set<string>();
     const blobsToPut: Array<{ key: string; value: string }> = [];
     let cloned: Record<string, unknown> | null = null;
@@ -364,10 +494,16 @@ function prepareEntryForIdb(key: string, value: unknown): PreparedEntry {
 
     for (const field of SETTINGS_MEDIA_FIELDS) {
       const fieldVal = settingsObj[field];
-      const blobKey = `${SETTINGS_MEDIA_PREFIX}${field}`;
+      const blobKey = `${target.blobPrefix}${field}`;
 
       if (typeof fieldVal === "string" && fieldVal.startsWith(BLOB_REF_PREFIX)) {
-        keepKeys.add(blobKey);
+        const existingRefKey = fieldVal.slice(BLOB_REF_PREFIX.length);
+        if (target.ownsMediaKey(existingRefKey)) {
+          keepKeys.add(existingRefKey);
+          continue;
+        }
+        if (!cloned) cloned = { ...settingsObj };
+        cloned[field] = "";
         continue;
       }
 
@@ -385,7 +521,7 @@ function prepareEntryForIdb(key: string, value: unknown): PreparedEntry {
       key,
       strippedValue: cloned ?? value,
       blobsToPut,
-      cleanupScope: { prefix: SETTINGS_MEDIA_PREFIX, keepKeys },
+      cleanupScope: { ownsMediaKey: target.ownsMediaKey, keepKeys },
     };
   }
 
@@ -427,7 +563,9 @@ async function writeEntriesToIdb(
   try {
     const scopes = prepared
       .map((p) => p.cleanupScope)
-      .filter((scope): scope is { prefix: string; keepKeys: Set<string> } => Boolean(scope));
+      .filter((scope): scope is { ownsMediaKey: (key: string) => boolean; keepKeys: Set<string> } =>
+        Boolean(scope),
+      );
     const existingMediaKeys = scopes.length > 0 ? await mediaStore.getAllKeys() : [];
 
     for (const entry of prepared) {
@@ -437,11 +575,11 @@ async function writeEntriesToIdb(
       }
 
       if (entry.cleanupScope) {
-        const { prefix, keepKeys } = entry.cleanupScope;
+        const { ownsMediaKey, keepKeys } = entry.cleanupScope;
         for (const existingKey of existingMediaKeys) {
           if (
             typeof existingKey === "string" &&
-            existingKey.startsWith(prefix) &&
+            ownsMediaKey(existingKey) &&
             !keepKeys.has(existingKey)
           ) {
             await mediaStore.delete(existingKey);
@@ -476,9 +614,12 @@ interface ReadonlyMediaStore {
   get: (key: string) => Promise<string | undefined>;
 }
 
-function evictUnreferencedBlobCacheKeys(prefix: string, referencedKeys: Set<string>): void {
+function evictUnreferencedBlobCacheKeys(
+  ownsMediaKey: (key: string) => boolean,
+  referencedKeys: Set<string>,
+): void {
   for (const cacheKey of Array.from(blobMemoryCache.keys())) {
-    if (cacheKey.startsWith(prefix) && !referencedKeys.has(cacheKey)) {
+    if (ownsMediaKey(cacheKey) && !referencedKeys.has(cacheKey)) {
       blobMemoryCache.delete(cacheKey);
     }
   }
@@ -493,7 +634,12 @@ async function hydrateValueFromMediaStore(
     return rawValue;
   }
 
-  if (key === IDB_KEYS.STUDENTS && Array.isArray(rawValue)) {
+  const target = resolveMediaStorageTarget(key);
+  if (!target) {
+    return rawValue;
+  }
+
+  if (target.kind === "students" && Array.isArray(rawValue)) {
     const refsNeeded: Array<{ index: number; blobKey: string }> = [];
     const referencedKeys = new Set<string>();
     for (let i = 0; i < rawValue.length; i++) {
@@ -504,7 +650,7 @@ async function hydrateValueFromMediaStore(
         refsNeeded.push({ index: i, blobKey });
       }
     }
-    evictUnreferencedBlobCacheKeys(STUDENT_PHOTO_PREFIX, referencedKeys);
+    evictUnreferencedBlobCacheKeys(target.ownsMediaKey, referencedKeys);
     if (refsNeeded.length === 0) return rawValue;
 
     const blobs = await Promise.all(refsNeeded.map((ref) => mediaStore.get(ref.blobKey)));
@@ -525,7 +671,7 @@ async function hydrateValueFromMediaStore(
     return hydrated;
   }
 
-  if (key === IDB_KEYS.SETTINGS && typeof rawValue === "object" && !Array.isArray(rawValue)) {
+  if (target.kind === "settings" && typeof rawValue === "object" && !Array.isArray(rawValue)) {
     const settingsObj = rawValue as Record<string, unknown>;
     const refsNeeded: Array<{ field: string; blobKey: string }> = [];
     const referencedKeys = new Set<string>();
@@ -537,7 +683,7 @@ async function hydrateValueFromMediaStore(
         refsNeeded.push({ field, blobKey });
       }
     }
-    evictUnreferencedBlobCacheKeys(SETTINGS_MEDIA_PREFIX, referencedKeys);
+    evictUnreferencedBlobCacheKeys(target.ownsMediaKey, referencedKeys);
     if (refsNeeded.length === 0) return rawValue;
 
     const blobs = await Promise.all(refsNeeded.map((ref) => mediaStore.get(ref.blobKey)));
@@ -555,6 +701,36 @@ async function hydrateValueFromMediaStore(
       }
     }
     return hydrated;
+  }
+
+  return rawValue;
+}
+
+function stripMediaFieldsForReadOnly(kind: "students" | "settings", rawValue: unknown): unknown {
+  if (kind === "students" && Array.isArray(rawValue)) {
+    return rawValue.map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      const student = item as Record<string, unknown>;
+      if (!("pictureUrl" in student) || student.pictureUrl === undefined) {
+        return item;
+      }
+      const copy = { ...student };
+      delete copy.pictureUrl;
+      return copy;
+    });
+  }
+
+  if (kind === "settings" && rawValue && typeof rawValue === "object" && !Array.isArray(rawValue)) {
+    const settingsObj = rawValue as Record<string, unknown>;
+    const hasMediaField = SETTINGS_MEDIA_FIELDS.some(
+      (field) => field in settingsObj && settingsObj[field] !== undefined,
+    );
+    if (!hasMediaField) return rawValue;
+    const copy = { ...settingsObj };
+    for (const field of SETTINGS_MEDIA_FIELDS) {
+      delete copy[field];
+    }
+    return copy;
   }
 
   return rawValue;
@@ -744,6 +920,155 @@ export const loadFromStorage = async <T>(key: string): Promise<T | null> => {
 };
 
 /**
+ * Loads a single `app-data` key without opening `media-blobs` or mutating `blobMemoryCache`.
+ * Strips `pictureUrl` / settings media fields so `idb-blob://` refs and inline images are omitted.
+ */
+export const loadFromStorageWithoutMediaResult = async <T>(
+  key: string,
+): Promise<StorageLoadResult<T>> => {
+  try {
+    const target = resolveMediaStorageTarget(key);
+    const activeDb = await ensureDbConnection();
+    if (activeDb) {
+      return await runWithIdbReconnect(async (database) => {
+        const tx = database.transaction([STORE_NAME], "readonly");
+        const rawValue = await tx.objectStore(STORE_NAME).get(key);
+        await tx.done;
+        if (rawValue == null) {
+          return { status: "empty" } as const;
+        }
+        const value = target ? stripMediaFieldsForReadOnly(target.kind, rawValue) : rawValue;
+        return { status: "found", value: value as T } as const;
+      });
+    }
+
+    const jsonString = localStorage.getItem(key);
+    if (jsonString === null) {
+      return { status: "empty" };
+    }
+    const parsed = JSON.parse(jsonString);
+    if (parsed == null) {
+      return { status: "empty" };
+    }
+    const value = target ? stripMediaFieldsForReadOnly(target.kind, parsed) : parsed;
+    return { status: "found", value: value as T };
+  } catch (error) {
+    console.error("Storage read-only load error:", error);
+    return { status: "error" };
+  }
+};
+
+export interface ClassReadOnlyLoadResult<
+  TStudents = unknown[],
+  TSettings = Record<string, unknown>,
+> {
+  classId: string;
+  students: StorageLoadResult<TStudents>;
+  settings: StorageLoadResult<TSettings>;
+}
+
+/**
+ * Loads multiple classes' students and settings in a single read-only `app-data` transaction
+ * without hydrating `media-blobs` or touching `blobMemoryCache` (for fast combined ranking).
+ *
+ * @throws {Error} When any ID in `classIds` fails `isValidWorkspaceClassId`.
+ */
+export async function loadClassesDataReadOnly<
+  TStudents = unknown[],
+  TSettings = Record<string, unknown>,
+>(classIds: string[]): Promise<Array<ClassReadOnlyLoadResult<TStudents, TSettings>>> {
+  const keyDescriptors = classIds.map((classId) => ({
+    classId,
+    studentsKey: getClassStudentsKey(classId),
+    settingsKey: getClassSettingsKey(classId),
+  }));
+  if (keyDescriptors.length === 0) {
+    return [];
+  }
+
+  try {
+    const activeDb = await ensureDbConnection();
+    if (activeDb) {
+      return await runWithIdbReconnect(async (database) => {
+        const tx = database.transaction([STORE_NAME], "readonly");
+        const appStore = tx.objectStore(STORE_NAME);
+        const rawPairs = await Promise.all(
+          keyDescriptors.map(async (descriptor) => ({
+            classId: descriptor.classId,
+            rawStudents: await appStore.get(descriptor.studentsKey),
+            rawSettings: await appStore.get(descriptor.settingsKey),
+          })),
+        );
+        await tx.done;
+
+        return rawPairs.map(({ classId, rawStudents, rawSettings }) => ({
+          classId,
+          students:
+            rawStudents == null
+              ? ({ status: "empty" } as const)
+              : ({
+                  status: "found",
+                  value: stripMediaFieldsForReadOnly("students", rawStudents) as TStudents,
+                } as const),
+          settings:
+            rawSettings == null
+              ? ({ status: "empty" } as const)
+              : ({
+                  status: "found",
+                  value: stripMediaFieldsForReadOnly("settings", rawSettings) as TSettings,
+                } as const),
+        }));
+      });
+    }
+
+    const parseLocalKey = <T>(
+      storageKey: string,
+      kind: "students" | "settings",
+    ): StorageLoadResult<T> => {
+      try {
+        const jsonString = localStorage.getItem(storageKey);
+        if (jsonString === null) return { status: "empty" };
+        const parsed = JSON.parse(jsonString);
+        if (parsed == null) return { status: "empty" };
+        return {
+          status: "found",
+          value: stripMediaFieldsForReadOnly(kind, parsed) as T,
+        };
+      } catch (error) {
+        console.error("Storage read-only localStorage load error:", error);
+        return { status: "error" };
+      }
+    };
+
+    return keyDescriptors.map((descriptor) => ({
+      classId: descriptor.classId,
+      students: parseLocalKey<TStudents>(descriptor.studentsKey, "students"),
+      settings: parseLocalKey<TSettings>(descriptor.settingsKey, "settings"),
+    }));
+  } catch (error) {
+    console.error("Storage batch read-only load error:", error);
+    return keyDescriptors.map(({ classId }) => ({
+      classId,
+      students: { status: "error" } as const,
+      settings: { status: "error" } as const,
+    }));
+  }
+}
+
+/**
+ * Loads one class's students and settings read-only without hydrating `media-blobs`.
+ *
+ * @throws {Error} When `classId` fails `isValidWorkspaceClassId`.
+ */
+export async function loadClassDataReadOnly<
+  TStudents = unknown[],
+  TSettings = Record<string, unknown>,
+>(classId: string): Promise<ClassReadOnlyLoadResult<TStudents, TSettings>> {
+  const [result] = await loadClassesDataReadOnly<TStudents, TSettings>([classId]);
+  return result;
+}
+
+/**
  * Delete specific key from storage
  */
 export const deleteFromStorage = (key: string): Promise<boolean> =>
@@ -752,25 +1077,24 @@ export const deleteFromStorage = (key: string): Promise<boolean> =>
       const activeDb = await ensureDbConnection();
       if (activeDb) {
         await runWithIdbReconnect(async (database) => {
-          const cleanupPrefix =
-            key === IDB_KEYS.STUDENTS
-              ? STUDENT_PHOTO_PREFIX
-              : key === IDB_KEYS.SETTINGS
-                ? SETTINGS_MEDIA_PREFIX
-                : null;
+          const target = resolveMediaStorageTarget(key);
 
-          if (cleanupPrefix && database.objectStoreNames.contains(MEDIA_STORE_NAME)) {
+          if (target && database.objectStoreNames.contains(MEDIA_STORE_NAME)) {
             const tx = database.transaction([STORE_NAME, MEDIA_STORE_NAME], "readwrite");
             const mediaStore = tx.objectStore(MEDIA_STORE_NAME);
             const mediaKeys = await mediaStore.getAllKeys();
+            const deletedMediaKeys: string[] = [];
             for (const mediaKey of mediaKeys) {
-              if (typeof mediaKey === "string" && mediaKey.startsWith(cleanupPrefix)) {
+              if (typeof mediaKey === "string" && target.ownsMediaKey(mediaKey)) {
                 await mediaStore.delete(mediaKey);
-                blobMemoryCache.delete(mediaKey);
+                deletedMediaKeys.push(mediaKey);
               }
             }
             await tx.objectStore(STORE_NAME).delete(key);
             await tx.done;
+            for (const mediaKey of deletedMediaKeys) {
+              blobMemoryCache.delete(mediaKey);
+            }
           } else {
             await database.delete(STORE_NAME, key);
           }
@@ -787,15 +1111,89 @@ export const deleteFromStorage = (key: string): Promise<boolean> =>
   });
 
 /**
+ * Atomically deletes a single class's students, settings, and scoped `media-blobs` entries
+ * without touching sibling classes or the `default` class's media.
+ *
+ * @throws {Error} When `classId` fails `isValidWorkspaceClassId`.
+ */
+export const deleteClassStorage = async (classId: string): Promise<boolean> => {
+  const studentsKey = getClassStudentsKey(classId);
+  const settingsKey = getClassSettingsKey(classId);
+  const studentsTarget = resolveMediaStorageTarget(studentsKey);
+  const settingsTarget = resolveMediaStorageTarget(settingsKey);
+  const ownsClassMediaKey = (mediaKey: string) =>
+    Boolean(studentsTarget?.ownsMediaKey(mediaKey) || settingsTarget?.ownsMediaKey(mediaKey));
+
+  return enqueueWrite(async () => {
+    try {
+      const activeDb = await ensureDbConnection();
+      if (activeDb) {
+        await runWithIdbReconnect(async (database) => {
+          const hasMediaStore = database.objectStoreNames.contains(MEDIA_STORE_NAME);
+          const storeNames = hasMediaStore ? [STORE_NAME, MEDIA_STORE_NAME] : [STORE_NAME];
+          const tx = database.transaction(storeNames as ("app-data" | "media-blobs")[], "readwrite");
+          const deletedMediaKeys: string[] = [];
+
+          if (hasMediaStore) {
+            const mediaStore = tx.objectStore(MEDIA_STORE_NAME);
+            const mediaKeys = await mediaStore.getAllKeys();
+            for (const mediaKey of mediaKeys) {
+              if (typeof mediaKey === "string" && ownsClassMediaKey(mediaKey)) {
+                await mediaStore.delete(mediaKey);
+                deletedMediaKeys.push(mediaKey);
+              }
+            }
+          }
+
+          const appStore = tx.objectStore(STORE_NAME);
+          await appStore.delete(studentsKey);
+          await appStore.delete(settingsKey);
+          await tx.done;
+
+          for (const mediaKey of deletedMediaKeys) {
+            blobMemoryCache.delete(mediaKey);
+          }
+        });
+      } else {
+        localStorage.removeItem(studentsKey);
+        localStorage.removeItem(settingsKey);
+      }
+
+      notifyStorageUpdated([studentsKey, settingsKey]);
+      return true;
+    } catch (error) {
+      console.error("Class storage delete error:", error);
+      return false;
+    }
+  });
+};
+
+/**
  * Clear all data from storage (use with caution!)
  */
 export const clearAllStorage = (): Promise<boolean> =>
   enqueueWrite(async () => {
     try {
       blobMemoryCache.clear();
+      let notifiedKeys: string[] = [
+        IDB_KEYS.STUDENTS,
+        IDB_KEYS.SETTINGS,
+        IDB_KEYS.WORKSPACE_INDEX,
+      ];
       const activeDb = await ensureDbConnection();
       if (activeDb) {
         await runWithIdbReconnect(async (database) => {
+          try {
+            const keyTx = database.transaction(STORE_NAME, "readonly");
+            const existingKeys = await keyTx.objectStore(STORE_NAME).getAllKeys();
+            await keyTx.done;
+            const stringKeys = existingKeys.filter(
+              (key): key is string => typeof key === "string",
+            );
+            notifiedKeys = Array.from(new Set([...notifiedKeys, ...stringKeys]));
+          } catch {
+            // Fall back to static keys if a minimal DB handle lacks getAllKeys
+          }
           await database.clear(STORE_NAME);
           if (database.objectStoreNames.contains(MEDIA_STORE_NAME)) {
             await database.clear(MEDIA_STORE_NAME);
@@ -804,7 +1202,7 @@ export const clearAllStorage = (): Promise<boolean> =>
       } else {
         localStorage.clear();
       }
-      notifyStorageUpdated([IDB_KEYS.STUDENTS, IDB_KEYS.SETTINGS]);
+      notifyStorageUpdated(notifiedKeys);
       return true;
     } catch (error) {
       console.error("Storage clear error:", error);

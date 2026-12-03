@@ -5,6 +5,10 @@
 
 import { getStorageType, IDB_KEYS as STORAGE_KEYS } from "./idbStorage";
 
+const CLASS_STUDENTS_PREFIX = "ges_v2_class_students:";
+const CLASS_SETTINGS_PREFIX = "ges_v2_class_settings:";
+const WORKSPACE_INDEX_KEY = STORAGE_KEYS.WORKSPACE_INDEX ?? "ges_v2_workspace_index";
+
 export interface StorageStats {
   usedBytes: number;
   usedMB: number;
@@ -21,6 +25,20 @@ export interface StorageStats {
   averagePhotoSize: number;
 }
 
+export type MultiClassCreationWarningKind =
+  | "localstorage_fallback"
+  | "quota_warning"
+  | "quota_critical";
+
+export interface MultiClassStorageAdvisory {
+  /** Always `false` on healthy IndexedDB (Locked Decision D8: no artificial hard class cap). */
+  blocked: false;
+  level: "safe" | "warning" | "critical";
+  storageType: "indexeddb" | "localstorage";
+  warningKind: MultiClassCreationWarningKind | null;
+  message: string | null;
+}
+
 /**
  * Calculate the size of a string in bytes (including UTF-8 encoding)
  */
@@ -28,45 +46,86 @@ const getStringSize = (str: string): number => {
   return new Blob([str]).size;
 };
 
+function safeParseJson<T>(raw: string, fallback: T): T {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed == null ? fallback : (parsed as T);
+  } catch {
+    return fallback;
+  }
+}
+
 /**
- * Get comprehensive storage statistics
+ * Get comprehensive storage statistics across single-class (`ges_v1_*`) and
+ * multi-class (`ges_v2_*`) `localStorage` entries.
  */
 export const getStorageStats = (): StorageStats => {
-  const students = localStorage.getItem(STORAGE_KEYS.STUDENTS) || "[]";
-  const settings = localStorage.getItem(STORAGE_KEYS.SETTINGS) || "{}";
+  const legacyStudents = localStorage.getItem(STORAGE_KEYS.STUDENTS) || "[]";
+  const legacySettings = localStorage.getItem(STORAGE_KEYS.SETTINGS) || "{}";
 
-  const studentData = JSON.parse(students) as Array<{ pictureUrl?: string }>;
-  const settingsData = JSON.parse(settings) as {
-    logoUrl?: string;
-    headTeacherSignature?: string;
-    teacherSignature?: string;
-  };
+  const studentPayloads = [legacyStudents];
+  const settingsPayloads = [legacySettings];
 
-  // Calculate sizes
-  const studentsSize = getStringSize(students);
-  const settingsSize = getStringSize(settings);
-
-  // Extract photo data sizes
-  let studentPhotosSize = 0;
-  let studentsWithPhotos = 0;
-  studentData.forEach((student) => {
-    if (student.pictureUrl && student.pictureUrl.startsWith("data:image")) {
-      const photoSize = getStringSize(student.pictureUrl);
-      studentPhotosSize += photoSize;
-      studentsWithPhotos++;
+  if (typeof localStorage !== "undefined") {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      if (key.startsWith(CLASS_STUDENTS_PREFIX)) {
+        const val = localStorage.getItem(key);
+        if (val) studentPayloads.push(val);
+      } else if (key.startsWith(CLASS_SETTINGS_PREFIX) || key === WORKSPACE_INDEX_KEY) {
+        const val = localStorage.getItem(key);
+        if (val) settingsPayloads.push(val);
+      }
     }
-  });
+  }
 
-  // Extract logo and signature sizes
+  let studentsSize = 0;
+  let studentPhotosSize = 0;
+  let studentCount = 0;
+  let studentsWithPhotos = 0;
+
+  for (const raw of studentPayloads) {
+    studentsSize += getStringSize(raw);
+    const parsed = safeParseJson<unknown>(raw, []);
+    if (!Array.isArray(parsed)) continue;
+    studentCount += parsed.length;
+    for (const item of parsed) {
+      const student = item as { pictureUrl?: unknown } | null | undefined;
+      if (
+        student &&
+        typeof student.pictureUrl === "string" &&
+        student.pictureUrl.startsWith("data:image")
+      ) {
+        studentPhotosSize += getStringSize(student.pictureUrl);
+        studentsWithPhotos++;
+      }
+    }
+  }
+
+  let settingsSize = 0;
   let logoAndSigsSize = 0;
-  if (settingsData.logoUrl?.startsWith("data:image")) {
-    logoAndSigsSize += getStringSize(settingsData.logoUrl);
-  }
-  if (settingsData.headTeacherSignature?.startsWith("data:image")) {
-    logoAndSigsSize += getStringSize(settingsData.headTeacherSignature);
-  }
-  if (settingsData.teacherSignature?.startsWith("data:image")) {
-    logoAndSigsSize += getStringSize(settingsData.teacherSignature);
+
+  for (const raw of settingsPayloads) {
+    settingsSize += getStringSize(raw);
+    const parsed = safeParseJson<unknown>(raw, {});
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const settingsData = parsed as {
+      logoUrl?: unknown;
+      schoolLogo?: unknown;
+      headTeacherSignature?: unknown;
+      teacherSignature?: unknown;
+    };
+    for (const val of [
+      settingsData.logoUrl,
+      settingsData.schoolLogo,
+      settingsData.headTeacherSignature,
+      settingsData.teacherSignature,
+    ]) {
+      if (typeof val === "string" && val.startsWith("data:image")) {
+        logoAndSigsSize += getStringSize(val);
+      }
+    }
   }
 
   const totalUsed = studentsSize + settingsSize;
@@ -87,7 +146,7 @@ export const getStorageStats = (): StorageStats => {
       studentPhotos: studentPhotosSize,
       logoAndSignatures: logoAndSigsSize,
     },
-    studentCount: studentData.length,
+    studentCount,
     studentsWithPhotos,
     averagePhotoSize:
       studentsWithPhotos > 0 ? Math.round(studentPhotosSize / studentsWithPhotos / 1024) : 0,
@@ -133,4 +192,67 @@ export const getAsyncStorageWarningLevel = async (): Promise<
   }
 
   return "safe";
+};
+
+/**
+ * Returns `true` when creating an additional class while running on `localStorage` fallback
+ * (e.g., Safari Private Mode) where ~5 MB capacity warrants a soft warning.
+ */
+export const isMultiClassLocalStorageWarning = (existingClassCount: number): boolean => {
+  return getStorageType() === "localstorage" && existingClassCount >= 1;
+};
+
+/**
+ * Evaluates Locked Decision D8 storage advisories before adding a class:
+ * never imposes a hard cap on healthy IndexedDB, while reusing `70%` / `90%` quota checks
+ * and issuing a soft warning when adding a 2nd+ class in `localStorage` / Private Mode.
+ */
+export const getMultiClassCreationAdvisory = async (
+  existingClassCount: number,
+): Promise<MultiClassStorageAdvisory> => {
+  const storageType = getStorageType();
+  const quotaLevel = await getAsyncStorageWarningLevel();
+
+  if (quotaLevel === "critical") {
+    return {
+      blocked: false,
+      level: "critical",
+      storageType,
+      warningKind: "quota_critical",
+      message:
+        "Device storage is above 90% capacity. Download a .repota backup and clear unused photos before adding another class.",
+    };
+  }
+
+  if (storageType === "localstorage" && existingClassCount >= 1) {
+    return {
+      blocked: false,
+      level: "warning",
+      storageType,
+      warningKind: "localstorage_fallback",
+      message:
+        quotaLevel === "warning"
+          ? "Limited browser storage (Private Mode, >70% full): adding multiple classes shares a ~5 MB limit. Keep .repota backups handy."
+          : "Limited browser storage (Private Mode / localStorage fallback): adding multiple classes shares a ~5 MB limit. Keep .repota backups handy.",
+    };
+  }
+
+  if (quotaLevel === "warning") {
+    return {
+      blocked: false,
+      level: "warning",
+      storageType,
+      warningKind: "quota_warning",
+      message:
+        "Device storage is above 70% capacity. Consider downloading a .repota backup or trimming large student photos.",
+    };
+  }
+
+  return {
+    blocked: false,
+    level: "safe",
+    storageType,
+    warningKind: null,
+    message: null,
+  };
 };
