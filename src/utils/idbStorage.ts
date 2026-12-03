@@ -992,32 +992,36 @@ export async function loadClassesDataReadOnly<
       return await runWithIdbReconnect(async (database) => {
         const tx = database.transaction([STORE_NAME], "readonly");
         const appStore = tx.objectStore(STORE_NAME);
-        const rawPairs = await Promise.all(
-          keyDescriptors.map(async (descriptor) => ({
-            classId: descriptor.classId,
-            rawStudents: await appStore.get(descriptor.studentsKey),
-            rawSettings: await appStore.get(descriptor.settingsKey),
-          })),
-        );
+        // Issue every IDB get synchronously before awaiting so Safari/WebKit never auto-commits mid-loop
+        const studentGets = keyDescriptors.map((descriptor) => appStore.get(descriptor.studentsKey));
+        const settingsGets = keyDescriptors.map((descriptor) => appStore.get(descriptor.settingsKey));
+        const [rawStudentsList, rawSettingsList] = await Promise.all([
+          Promise.all(studentGets),
+          Promise.all(settingsGets),
+        ]);
         await tx.done;
 
-        return rawPairs.map(({ classId, rawStudents, rawSettings }) => ({
-          classId,
-          students:
-            rawStudents == null
-              ? ({ status: "empty" } as const)
-              : ({
-                  status: "found",
-                  value: stripMediaFieldsForReadOnly("students", rawStudents) as TStudents,
-                } as const),
-          settings:
-            rawSettings == null
-              ? ({ status: "empty" } as const)
-              : ({
-                  status: "found",
-                  value: stripMediaFieldsForReadOnly("settings", rawSettings) as TSettings,
-                } as const),
-        }));
+        return keyDescriptors.map(({ classId }, index) => {
+          const rawStudents = rawStudentsList[index];
+          const rawSettings = rawSettingsList[index];
+          return {
+            classId,
+            students:
+              rawStudents == null
+                ? ({ status: "empty" } as const)
+                : ({
+                    status: "found",
+                    value: stripMediaFieldsForReadOnly("students", rawStudents) as TStudents,
+                  } as const),
+            settings:
+              rawSettings == null
+                ? ({ status: "empty" } as const)
+                : ({
+                    status: "found",
+                    value: stripMediaFieldsForReadOnly("settings", rawSettings) as TSettings,
+                  } as const),
+          };
+        });
       });
     }
 
@@ -1238,14 +1242,20 @@ export const migrateFromLocalStorage = (): Promise<{
         };
       }
 
-      // Check if already migrated (check both students & settings so settings-only state isn't orphaned)
-      const [existingStudents, existingSettings] = await runWithIdbReconnect((database) =>
-        Promise.all([
-          database.get(STORE_NAME, IDB_KEYS.STUDENTS),
-          database.get(STORE_NAME, IDB_KEYS.SETTINGS),
-        ]),
+      // Check if already migrated (include workspace index so deleting the default class cannot resurrect stale localStorage data)
+      const [existingStudents, existingSettings, existingWorkspaceIndex] = await runWithIdbReconnect(
+        (database) =>
+          Promise.all([
+            database.get(STORE_NAME, IDB_KEYS.STUDENTS),
+            database.get(STORE_NAME, IDB_KEYS.SETTINGS),
+            database.get(STORE_NAME, IDB_KEYS.WORKSPACE_INDEX),
+          ]),
       );
-      if (existingStudents !== undefined || existingSettings !== undefined) {
+      if (
+        existingStudents !== undefined ||
+        existingSettings !== undefined ||
+        existingWorkspaceIndex !== undefined
+      ) {
         try {
           localStorage.removeItem(IDB_KEYS.STUDENTS);
           localStorage.removeItem(IDB_KEYS.SETTINGS);

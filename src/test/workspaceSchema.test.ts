@@ -6,6 +6,7 @@ import {
   isValidWorkspaceClassId,
   levelGroupSchema,
   parseWorkspaceIndex,
+  workspaceIdSchema,
   workspaceIndexSchema,
 } from "../schemas/workspaceSchema";
 
@@ -142,6 +143,8 @@ describe("workspaceSchema", () => {
 
     expect(isValidWorkspaceClassId("default")).toBe(true);
     expect(isValidWorkspaceClassId("cls_1-A")).toBe(true);
+    expect(workspaceIdSchema.safeParse(" cls-1 ").success).toBe(false);
+    expect(workspaceIdSchema.safeParse("cls:1").success).toBe(false);
 
     expect(
       classWorkspaceMetaSchema.safeParse({
@@ -277,6 +280,70 @@ describe("workspaceSchema", () => {
         updatedAt: ISO_NOW,
       }).success,
     ).toBe(false);
+
+    // Same class assigned to multiple LevelGroups is rejected, while disjoint groups pass
+    const baseClassB = {
+      id: "cls-5b",
+      name: "Basic 5B",
+      level: "PRIMARY" as const,
+      academicYear: "2025/2026",
+      term: "First Term" as const,
+      createdAt: ISO_NOW,
+      updatedAt: ISO_NOW,
+    };
+    expect(
+      parseWorkspaceIndex({
+        version: 2,
+        activeClassId: DEFAULT_CLASS_ID,
+        classes: [baseClass, baseClassB],
+        levelGroups: [
+          {
+            id: "grp-1",
+            name: "Primary 5",
+            level: "PRIMARY",
+            classIds: [DEFAULT_CLASS_ID],
+            createdAt: ISO_NOW,
+            updatedAt: ISO_NOW,
+          },
+          {
+            id: "grp-2",
+            name: "Primary 5 Alt",
+            level: "PRIMARY",
+            classIds: [DEFAULT_CLASS_ID, "cls-5b"],
+            createdAt: ISO_NOW,
+            updatedAt: ISO_NOW,
+          },
+        ],
+        updatedAt: ISO_NOW,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      parseWorkspaceIndex({
+        version: 2,
+        activeClassId: DEFAULT_CLASS_ID,
+        classes: [baseClass, baseClassB, jhsClass],
+        levelGroups: [
+          {
+            id: "grp-p5",
+            name: "Primary 5",
+            level: "PRIMARY",
+            classIds: [DEFAULT_CLASS_ID, "cls-5b"],
+            createdAt: ISO_NOW,
+            updatedAt: ISO_NOW,
+          },
+          {
+            id: "grp-jhs1",
+            name: "JHS 1",
+            level: "JHS",
+            classIds: ["cls-jhs1"],
+            createdAt: ISO_NOW,
+            updatedAt: ISO_NOW,
+          },
+        ],
+        updatedAt: ISO_NOW,
+      }).success,
+    ).toBe(true);
   });
 
   it("createDefaultWorkspaceIndex builds valid default and settings-seeded indexes", () => {

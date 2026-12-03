@@ -10,7 +10,6 @@ export const WORKSPACE_ID_REGEX = /^[a-zA-Z0-9_-]{1,80}$/;
 
 export const workspaceIdSchema = z
   .string()
-  .trim()
   .min(1, "Workspace ID required")
   .max(80, "Workspace ID too long")
   .regex(WORKSPACE_ID_REGEX, "Workspace ID may only contain letters, numbers, hyphens, and underscores");
@@ -88,6 +87,7 @@ export const workspaceIndexSchema = z
     }
 
     const groupIds = new Set<string>();
+    const classToGroupId = new Map<string, string>();
     data.levelGroups.forEach((group, groupIndex) => {
       if (groupIds.has(group.id)) {
         ctx.addIssue({
@@ -115,7 +115,18 @@ export const workspaceIndexSchema = z
             path: ["levelGroups", groupIndex, "classIds", classIndex],
             message: `Class "${classId}" (${member.level}) cannot join ${group.level} level group`,
           });
+          return;
         }
+        const existingGroupId = classToGroupId.get(classId);
+        if (existingGroupId !== undefined) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["levelGroups", groupIndex, "classIds", classIndex],
+            message: `Class "${classId}" already belongs to level group "${existingGroupId}"`,
+          });
+          return;
+        }
+        classToGroupId.set(classId, group.id);
       });
     });
   });

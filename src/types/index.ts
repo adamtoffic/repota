@@ -237,6 +237,7 @@ export interface WorkspaceIndex {
   version: 2;
   activeClassId: string;
   classes: ClassWorkspaceMeta[];
+  /** Each class may belong to at most one level group so report-card rank labels stay unambiguous. */
   levelGroups: LevelGroup[];
   updatedAt: string;
 }

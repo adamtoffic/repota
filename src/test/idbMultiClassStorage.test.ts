@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const harness = vi.hoisted(() => ({
   appData: new Map<string, unknown>(),
   mediaBlobs: new Map<string, string>(),
+  appGetCalls: [] as string[],
+  holdAppGets: null as Promise<void> | null,
   mediaPutCalls: [] as Array<{ key: string; value: string }>,
   mediaGetCalls: [] as string[],
   mediaDeleteCalls: [] as string[],
@@ -60,7 +62,10 @@ vi.mock("idb", () => {
       return key;
     },
     get: async (store: string, key: string) => {
-      if (store === "app-data") return harness.appData.get(key);
+      if (store === "app-data") {
+        harness.appGetCalls.push(key);
+        return harness.appData.get(key);
+      }
       if (store === "media-blobs") {
         harness.mediaGetCalls.push(key);
         return harness.mediaBlobs.get(key);
@@ -92,7 +97,13 @@ vi.mock("idb", () => {
           return key;
         },
         get: async (key: string) => {
-          if (name === "app-data") return harness.appData.get(key);
+          if (name === "app-data") {
+            harness.appGetCalls.push(key);
+            if (harness.holdAppGets) {
+              await harness.holdAppGets;
+            }
+            return harness.appData.get(key);
+          }
           if (name === "media-blobs") {
             harness.mediaGetCalls.push(key);
             return harness.mediaBlobs.get(key);
@@ -148,11 +159,13 @@ import {
   loadClassesDataReadOnly,
   loadFromStorageResult,
   loadFromStorageWithoutMediaResult,
+  migrateFromLocalStorage,
   saveToStorage,
   subscribeToStorageSync,
 } from "../utils/idbStorage";
 
 function resetTelemetry() {
+  harness.appGetCalls.length = 0;
   harness.mediaPutCalls.length = 0;
   harness.mediaGetCalls.length = 0;
   harness.mediaDeleteCalls.length = 0;
@@ -164,6 +177,7 @@ describe("idbStorage multi-class namespacing, scoped media-blobs GC, and read-on
     localStorage.clear();
     harness.appData.clear();
     harness.mediaBlobs.clear();
+    harness.holdAppGets = null;
     harness.failNextOpen = false;
     harness.channels.clear();
     resetTelemetry();
@@ -538,5 +552,79 @@ describe("idbStorage multi-class namespacing, scoped media-blobs GC, and read-on
     expect(await deleteClassStorage("cls-ls")).toBe(true);
     expect(localStorage.getItem(getClassStudentsKey("cls-ls"))).toBeNull();
     expect(localStorage.getItem(getClassSettingsKey("cls-ls"))).toBeNull();
+  });
+
+  it("issues all app-data gets synchronously in one readonly transaction during batch read-only loads", async () => {
+    await saveToStorage(getClassStudentsKey("cls-1"), [{ id: "s1", name: "Ama", className: "JHS 1A", subjects: [] }]);
+    await saveToStorage(getClassSettingsKey("cls-1"), { schoolName: "Accra JHS", className: "JHS 1A" });
+    await saveToStorage(getClassStudentsKey("cls-2"), [{ id: "s2", name: "Kofi", className: "JHS 1B", subjects: [] }]);
+    await saveToStorage(getClassSettingsKey("cls-2"), { schoolName: "Accra JHS", className: "JHS 1B" });
+
+    resetTelemetry();
+    let releaseGets!: () => void;
+    harness.holdAppGets = new Promise<void>((resolve) => {
+      releaseGets = resolve;
+    });
+    const loadPromise = loadClassesDataReadOnly([DEFAULT_CLASS_ID, "cls-1", "cls-2"]);
+
+    // Yield microtasks so ensureDbConnection + runWithIdbReconnect enter the transaction,
+    // while every appStore.get() is still blocked on holdAppGets
+    for (let i = 0; i < 6; i++) {
+      await Promise.resolve();
+    }
+    expect(harness.transactionCalls).toEqual([{ storeNames: ["app-data"], mode: "readonly" }]);
+    expect(harness.appGetCalls).toEqual([
+      IDB_KEYS.STUDENTS,
+      getClassStudentsKey("cls-1"),
+      getClassStudentsKey("cls-2"),
+      IDB_KEYS.SETTINGS,
+      getClassSettingsKey("cls-1"),
+      getClassSettingsKey("cls-2"),
+    ]);
+
+    harness.holdAppGets = null;
+    releaseGets();
+    const results = await loadPromise;
+    expect(results).toHaveLength(3);
+    expect(results[0].students.status).toBe("empty");
+    expect(results[1].students.status).toBe("found");
+    expect(results[2].settings.status).toBe("found");
+    expect(harness.mediaGetCalls).toHaveLength(0);
+  });
+
+  it("does not resurrect stale localStorage default-class data when ges_v2_workspace_index already exists in IDB", async () => {
+    await saveToStorage(IDB_KEYS.WORKSPACE_INDEX, {
+      version: 2,
+      activeClassId: "cls-b",
+      classes: [
+        {
+          id: "cls-b",
+          name: "JHS 1B",
+          level: "JHS",
+          academicYear: "2025/2026",
+          term: "First Term",
+          createdAt: "2026-12-03T18:00:00.000Z",
+          updatedAt: "2026-12-03T18:00:00.000Z",
+        },
+      ],
+      levelGroups: [],
+      updatedAt: "2026-12-03T18:00:00.000Z",
+    });
+
+    // Simulate leftover legacy keys in localStorage while legacy "default" class is absent from IDB
+    localStorage.setItem(
+      IDB_KEYS.STUDENTS,
+      JSON.stringify([{ id: "stale-1", name: "Stale Student", className: "Old", subjects: [] }]),
+    );
+    localStorage.setItem(IDB_KEYS.SETTINGS, JSON.stringify({ schoolName: "Stale School" }));
+
+    const result = await migrateFromLocalStorage();
+    expect(result.success).toBe(true);
+    expect(result.error).toBe("Data already in IndexedDB");
+    expect(harness.appData.has(IDB_KEYS.STUDENTS)).toBe(false);
+    expect(harness.appData.has(IDB_KEYS.SETTINGS)).toBe(false);
+    expect(localStorage.getItem(IDB_KEYS.STUDENTS)).toBeNull();
+    expect(localStorage.getItem(IDB_KEYS.SETTINGS)).toBeNull();
+    expect(localStorage.getItem("repota_idb_migrated")).toBe("v2");
   });
 });
