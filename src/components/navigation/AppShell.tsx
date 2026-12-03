@@ -23,6 +23,7 @@ import { useEditableInputFocused } from "../../hooks/useEditableInputFocused";
 import { useTheme } from "../../hooks/useTheme";
 import { triggerHaptic } from "../../utils/iosInteraction";
 import { AutoSaveIndicator } from "../AutoSaveIndicator";
+import { Footer } from "../Footer";
 import { PageLoader } from "../PageLoader";
 import { RepotaLogo } from "../ui/RepotaLogo";
 
@@ -283,6 +284,7 @@ export function AppShell({ children }: AppShellProps) {
       {/* Main Content Viewport */}
       <div className="pb-safe-nav flex min-h-dvh flex-col md:pl-64 print:pb-0 print:pl-0">
         <Suspense fallback={<PageLoader />}>{children}</Suspense>
+        <Footer />
       </div>
 
       {/* Mobile Floating Liquid Glass Bottom Navigation Bar */}

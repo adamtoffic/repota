@@ -1,4 +1,4 @@
-import { X, Shield, Code, Heart } from "lucide-react";
+import { X, Shield, Code, Heart, Mail, MessageCircle } from "lucide-react";
 import { Modal } from "./ui/Modal";
 
 interface AboutModalProps {
@@ -81,15 +81,17 @@ export function AboutModal({ isOpen, onClose }: AboutModalProps) {
                   href="https://wa.me/233248140806?text=Hi!%20About%20Repota..."
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-success inline-flex items-center gap-1.5 text-sm font-bold hover:underline"
+                  className="text-success inline-flex items-center gap-1.5 rounded text-sm font-bold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
                 >
-                  💬 WhatsApp
+                  <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>WhatsApp</span>
                 </a>
                 <a
                   href="mailto:repota.team@proton.me"
-                  className="text-primary-text inline-flex items-center gap-1.5 text-sm font-bold hover:underline"
+                  className="text-primary-text inline-flex items-center gap-1.5 rounded text-sm font-bold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
                 >
-                  📧 Email
+                  <Mail className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Email</span>
                 </a>
               </div>
             </div>
@@ -110,7 +112,7 @@ export function AboutModal({ isOpen, onClose }: AboutModalProps) {
                 href="https://github.com/adamtoffic/repota"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-primary-text mt-2 inline-block text-sm font-bold hover:underline"
+                className="text-primary-text mt-2 inline-block rounded text-sm font-bold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text"
               >
                 View on GitHub →
               </a>
