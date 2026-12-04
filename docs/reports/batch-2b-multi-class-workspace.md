@@ -18,6 +18,10 @@
   - Added additive `sourceClassId` to `.repota` payloads and two-tier matching (`sourceClassId` -> normalized `className + level + academicYear + term`, guarding against cross-device `"default"` collisions) to default to **"Update existing class: `<Name>` (keeps LevelGroup links)"** on match, **"Import as a new class"** when populated, or **"Replace current class"** on an empty single-class workspace (D7, D16).
 - **Upgraded Demo Data (`src/utils/demoData.ts`, `src/pages/Dashboard.tsx`):**
   - Replaced hardcoded `demo-1..10` IDs with unique `demo-<uuid>` IDs, added 3 distinct Ghanaian stream pools (Streams A/B/C), realistic score bands (including borderline/failing), `dateOfBirth`, `admissionNumber`, conduct/interest, private fee fields, `isDemo` class flag, and a Dashboard **"Clear all demo data"** banner (D15).
+- **PR-Hardening Fixes & Structural Refactors:**
+  - Extracted workspace CRUD & serialization (`switchClass`, `createClass`, `renameClass`, `deleteClass`, `applySettingsToClasses`, `importClassBackup`, `clearAllDemoData`) into `src/context/school/useSchoolWorkspaceActions.ts`, guarded by `isSwitchingClassRef` across all 7 mutations.
+  - Surfaced `workspaceIndex` load/parse failures via `LoadStatus.workspaceIndex` into `DataGate` recovery without silently falling back or overwriting `ges_v2_workspace_index`; pruned incompatible `LevelGroup` memberships when `settings.level` changes in `syncActiveClassMetaInMemory`; aborted `clearAllDemoData` cleanly (`{ ok: false }`) on inactive-class read/parse errors; scoped `DataGate` `recoveryOnly` restores in `DataBackup` + `importBackupAtomically` to the active class when the workspace index is healthy, or clears `ges_v2_workspace_index` when corrupted; added `deleteAllWorkspaceEntries()` in `src/utils/idbStorage.ts` for full orphan cleanup on `startFresh` / `resetAllAppData`.
+  - Fixed `"View Active Class"` on `/print`'s "Pinned Class Not Found" view, added a `print:hidden` pinned-class banner with `"Switch to this class"` while hiding the active-class `Style` shortcut when previewing a sibling class, moved mobile `<ClassSwitcher variant="mobile-header" />` into a dedicated strip below `PageHeader`'s top bar, split `ManageClassesModal.tsx` into `CreateClassFormView.tsx` and `DeleteClassConfirmView.tsx` (flushing drafts before delete-backup), and reset Dashboard search/filter/modal selection on class switches.
 
 ## Why
 
@@ -27,7 +31,7 @@ To let Ghanaian form masters and exam officers create, duplicate, switch, rename
 
 - `npm run lint`: passed (`eslint .`, 0 errors, 0 warnings).
 - `npx tsc -b`: passed (0 errors).
-- `npm test -- --run --maxWorkers=1`: all 82 test files and 724 tests passed (including 12 tests in `src/test/MultiClassWorkspace.test.tsx` and 4 tests in `src/test/analytics.test.ts`).
+- `npm test -- --run --maxWorkers=1`: all 82 test files and 731 tests passed (including 19 tests in `src/test/MultiClassWorkspace.test.tsx` and 4 tests in `src/test/analytics.test.ts`).
 
 ## What Could NOT Be Verified
 
@@ -35,4 +39,4 @@ To let Ghanaian form masters and exam officers create, duplicate, switch, rename
 
 ## Summary for Reviewer
 
-Batch 2B implements multi-class workspace state, safe class switching, `ClassSwitcher` + `ManageClassesModal`, explicit school/branding sync pickers, `/print?classId=` tab pinning, smart `.repota` re-import detection, and upgraded `demo-<uuid>` stream datasets. `SettingsFormProvider` is re-keyed on `activeClassId` with pre-switch draft flushing and unmount class-ID guards to eliminate cross-class draft bleed. Legacy `ges_v1_*` keys, cold-boot zero-write behavior, and `data-record="true"` zero-PII rules remain intact. `npm run lint`, `npx tsc -b`, and all 82 Vitest files (724 tests) pass on `feat/batch-2b-multi-class-workspace`.
+Batch 2B implements multi-class workspace state, safe class switching, `ClassSwitcher` + `ManageClassesModal`, explicit school/branding sync pickers, `/print?classId=` tab pinning, smart `.repota` re-import detection, and upgraded `demo-<uuid>` stream datasets. `useSchoolWorkspaceActions` serializes all 7 workspace mutations behind `isSwitchingClassRef`, while `SettingsFormProvider` (`key={activeClassId}`, pre-switch draft flush, unmount guard) prevents cross-class draft bleed. PR-hardening resolves corrupted-index recovery, `LevelGroup` level-change pruning, `clearAllDemoData` read-error safety, `DataGate` non-default restore, `/print` recovery/banner UX, mobile header crowding, and modal decomposition. Legacy `ges_v1_*` keys and zero-PII telemetry rules remain intact. `npm run lint`, `npx tsc -b`, and all 82 Vitest files (731 tests) pass on `feat/batch-2b-multi-class-workspace`.

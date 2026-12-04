@@ -25,6 +25,7 @@ const storage = vi.hoisted(() => ({
   saveEntriesToStorage: vi.fn(),
   deleteFromStorage: vi.fn(),
   deleteClassStorage: vi.fn(),
+  deleteAllWorkspaceEntries: vi.fn(),
   migrateFromLocalStorage: vi.fn(),
   createBackupHeartbeat: vi.fn(),
   syncListeners: new Set<(keys: string[]) => void>(),
@@ -82,6 +83,8 @@ vi.mock("../utils/fileEncryption", () => ({
 import { DataBackup } from "../components/DataBackup";
 import { DataGate } from "../components/DataGate";
 import { SchoolIdentitySection } from "../components/settings/SchoolIdentitySection";
+import { ApplyToOtherClassesCard } from "../components/workspace/ApplyToOtherClassesModal";
+import { ClassSwitcher } from "../components/workspace/ClassSwitcher";
 import { ManageClassesModal } from "../components/workspace/ManageClassesModal";
 import { SchoolProvider } from "../context/SchoolContext";
 import { SettingsFormProvider } from "../context/SettingsFormContext";
@@ -208,6 +211,18 @@ describe("Batch 2B — Multi-Class Workspace, Draft Isolation, Pinned Print & Sm
       } else {
         delete memoryDb[`ges_v2_class_students:${classId}`];
         delete memoryDb[`ges_v2_class_settings:${classId}`];
+      }
+      return true;
+    });
+    storage.deleteAllWorkspaceEntries.mockImplementation(async () => {
+      for (const key of Object.keys(memoryDb)) {
+        if (
+          key === "ges_v2_workspace_index" ||
+          key.startsWith("ges_v2_class_students:") ||
+          key.startsWith("ges_v2_class_settings:")
+        ) {
+          delete memoryDb[key];
+        }
       }
       return true;
     });
@@ -747,6 +762,317 @@ describe("Batch 2B — Multi-Class Workspace, Draft Isolation, Pinned Print & Sm
       await waitFor(() => {
         const idx = memoryDb.ges_v2_workspace_index as WorkspaceIndex | undefined;
         expect(idx?.classes.length).toBe(2);
+      });
+    });
+  });
+
+  describe("PR-hardening P0 regressions & workspace UI controls", () => {
+    it("triggers DataGate recovery on corrupted or unreadable workspace index without overwriting it", async () => {
+      memoryDb.ges_v2_workspace_index = { invalid: true };
+
+      render(
+        <SchoolProvider>
+          <DataGate>
+            <div>Workspace Content</div>
+          </DataGate>
+        </SchoolProvider>,
+      );
+
+      expect(await screen.findByText("Saved data could not be loaded")).toBeInTheDocument();
+      expect(screen.queryByText("Workspace Content")).not.toBeInTheDocument();
+      expect(memoryDb.ges_v2_workspace_index).toEqual({ invalid: true });
+    });
+
+    it("prunes incompatible LevelGroup membership when settings level changes", async () => {
+      memoryDb.ges_v2_workspace_index = {
+        version: 2,
+        activeClassId: DEFAULT_CLASS_ID,
+        classes: [
+          makeMeta(DEFAULT_CLASS_ID, "JHS 1A", "JHS", { studentCount: 1 }),
+          makeMeta("cls-b", "JHS 1B", "JHS", { studentCount: 1 }),
+        ],
+        levelGroups: [
+          {
+            id: "grp-jhs1",
+            name: "JHS 1",
+            level: "JHS",
+            classIds: [DEFAULT_CLASS_ID, "cls-b"],
+            createdAt: "2026-01-15T10:00:00.000Z",
+            updatedAt: "2026-01-15T10:00:00.000Z",
+          },
+        ],
+        updatedAt: "2026-01-15T10:00:00.000Z",
+      } satisfies WorkspaceIndex;
+      memoryDb["ges_v2_class_students:cls-b"] = [makeStudent("stu-b1", "Kojo Antwi", "JHS 1B")];
+      memoryDb["ges_v2_class_settings:cls-b"] = structuredClone(classBSettings);
+
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <SchoolProvider>
+          <DataGate>{children}</DataGate>
+        </SchoolProvider>
+      );
+
+      const { result } = renderHook(
+        () => ({
+          workspace: useSchoolWorkspace(),
+          actions: useSchoolActions(),
+          settings: useSchoolSettings(),
+        }),
+        { wrapper },
+      );
+
+      await waitFor(() => expect(result.current.workspace.workspaceIndex.classes.length).toBe(2));
+
+      act(() => {
+        result.current.actions.setSettings((prev) => ({ ...prev, level: "PRIMARY" }));
+      });
+
+      expect(result.current.workspace.workspaceIndex.levelGroups[0].classIds).toEqual(["cls-b"]);
+
+      let switched = false;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+        switched = Boolean(await result.current.actions.switchClass?.("cls-b"));
+      });
+      expect(switched).toBe(true);
+    });
+
+    it("aborts clearAllDemoData without wiping real students when an inactive class fails to load", async () => {
+      const demoClsStudents = createDemoStudents(classBSettings, { streamIndex: 1 });
+      memoryDb.ges_v2_workspace_index = {
+        version: 2,
+        activeClassId: DEFAULT_CLASS_ID,
+        classes: [
+          makeMeta(DEFAULT_CLASS_ID, "JHS 1A", "JHS", { isDemo: true, studentCount: 1 }),
+          makeMeta("cls-b", "JHS 1B", "JHS", { isDemo: false, studentCount: 10 }),
+        ],
+        levelGroups: [],
+        updatedAt: "2026-01-15T10:00:00.000Z",
+      } satisfies WorkspaceIndex;
+      memoryDb.ges_v1_students = [
+        { ...demoClsStudents[0], id: `${DEMO_STUDENT_PREFIX}a1` },
+      ];
+      memoryDb["ges_v2_class_students:cls-b"] = [makeStudent("real-b1", "Real Student", "JHS 1B")];
+      memoryDb["ges_v2_class_settings:cls-b"] = structuredClone(classBSettings);
+
+      const baseImpl = storage.loadFromStorageResult.getMockImplementation()!;
+      storage.loadFromStorageResult.mockImplementation(async (key: string) => {
+        if (key === "ges_v2_class_students:cls-b") {
+          return { status: "error" };
+        }
+        return baseImpl(key);
+      });
+
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <SchoolProvider>
+          <DataGate>{children}</DataGate>
+        </SchoolProvider>
+      );
+
+      const { result } = renderHook(() => useSchoolActions(), { wrapper });
+      await waitFor(() => expect(result.current.clearAllDemoData).toBeDefined());
+
+      let res: { ok: boolean; removedStudentsCount: number; removedClassesCount: number } | undefined;
+      await act(async () => {
+        res = await result.current.clearAllDemoData?.();
+      });
+
+      expect(res).toEqual({ ok: false, removedStudentsCount: 0, removedClassesCount: 0 });
+      expect((memoryDb["ges_v2_class_students:cls-b"] as StudentRecord[]).length).toBe(1);
+    });
+
+    it("restores non-default active class during DataGate recoveryOnly without clobbering default class", async () => {
+      memoryDb.ges_v2_workspace_index = {
+        version: 2,
+        activeClassId: "cls-b",
+        classes: [
+          makeMeta(DEFAULT_CLASS_ID, "JHS 1A", "JHS", { studentCount: 1 }),
+          makeMeta("cls-b", "JHS 1B", "JHS", { studentCount: 1 }),
+        ],
+        levelGroups: [],
+        updatedAt: "2026-01-15T10:00:00.000Z",
+      } satisfies WorkspaceIndex;
+      memoryDb["ges_v2_class_students:cls-b"] = "corrupted-not-an-array";
+      memoryDb["ges_v2_class_settings:cls-b"] = structuredClone(classBSettings);
+
+      const view = render(
+        <SchoolProvider>
+          <DataGate>
+            <div>Loaded</div>
+          </DataGate>
+        </SchoolProvider>,
+      );
+
+      expect(await screen.findByText("Saved data could not be loaded")).toBeInTheDocument();
+
+      const payload = createBackupPayload(
+        [makeStudent("stu-b-restored", "Recovered Pupil", "JHS 1B")],
+        classBSettings,
+        "cls-b",
+      );
+      const file = new File([JSON.stringify(payload)], "recover_cls_b.repota", {
+        type: "application/json",
+      });
+
+      const fileInput = await waitFor(() => {
+        const el = view.container.querySelector('input[type="file"]');
+        expect(el).not.toBeNull();
+        return el!;
+      });
+
+      fireEvent.change(fileInput, { target: { files: [file] } });
+      fireEvent.click(await screen.findByRole("button", { name: "Yes, Load File" }));
+
+      await waitFor(() =>
+        expect((memoryDb["ges_v2_class_students:cls-b"] as StudentRecord[])[0]?.name).toBe(
+          "Recovered Pupil",
+        ),
+      );
+      expect((memoryDb.ges_v1_students as StudentRecord[])[0]?.name).toBe("Ama Asante");
+    });
+
+    it("recovers from 'Pinned Class Not Found' via 'View Active Class' and shows pinned banner + hides Style on sibling /print", async () => {
+      vi.useRealTimers();
+      memoryDb.ges_v2_workspace_index = {
+        version: 2,
+        activeClassId: DEFAULT_CLASS_ID,
+        classes: [
+          makeMeta(DEFAULT_CLASS_ID, "JHS 1A", "JHS", { studentCount: 1 }),
+          makeMeta("cls-b", "JHS 1B", "JHS", { studentCount: 1 }),
+        ],
+        levelGroups: [],
+        updatedAt: "2026-01-15T10:00:00.000Z",
+      } satisfies WorkspaceIndex;
+      memoryDb["ges_v2_class_students:cls-b"] = [makeStudent("stu-b1", "Kojo Antwi", "JHS 1B")];
+      memoryDb["ges_v2_class_settings:cls-b"] = structuredClone(classBSettings);
+
+      const missingHistory = createMemoryHistory({
+        initialEntries: ["/print?classId=cls-deleted"],
+      });
+      const missingRouter = createAppRouter(missingHistory);
+
+      const missingView = render(
+        <SchoolProvider>
+          <RouterProvider router={missingRouter} />
+        </SchoolProvider>,
+      );
+
+      expect(await screen.findByText("Pinned Class Not Found")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("link", { name: "View Active Class" }));
+      expect(await screen.findByText("Ama Asante")).toBeInTheDocument();
+      missingView.unmount();
+
+      const siblingHistory = createMemoryHistory({
+        initialEntries: ["/print?classId=cls-b"],
+      });
+      const siblingRouter = createAppRouter(siblingHistory);
+      render(
+        <SchoolProvider>
+          <RouterProvider router={siblingRouter} />
+        </SchoolProvider>,
+      );
+
+      expect(await screen.findByText("Kojo Antwi")).toBeInTheDocument();
+      expect(screen.getByText(/Previewing pinned class/i)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Switch to this class" })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Customize report style" })).not.toBeInTheDocument();
+    });
+
+    it("rejects concurrent workspace mutations while a switchClass operation is in flight", async () => {
+      memoryDb.ges_v2_workspace_index = {
+        version: 2,
+        activeClassId: DEFAULT_CLASS_ID,
+        classes: [
+          makeMeta(DEFAULT_CLASS_ID, "JHS 1A", "JHS", { studentCount: 1 }),
+          makeMeta("cls-b", "JHS 1B", "JHS", { studentCount: 1 }),
+        ],
+        levelGroups: [],
+        updatedAt: "2026-01-15T10:00:00.000Z",
+      } satisfies WorkspaceIndex;
+      memoryDb["ges_v2_class_students:cls-b"] = [makeStudent("stu-b1", "Kojo Antwi", "JHS 1B")];
+      memoryDb["ges_v2_class_settings:cls-b"] = structuredClone(classBSettings);
+
+      let resolveDeferredLoad!: (val: { status: "found"; value: unknown }) => void;
+      const baseImpl = storage.loadFromStorageResult.getMockImplementation()!;
+      storage.loadFromStorageResult.mockImplementation((key: string) => {
+        if (key === "ges_v2_class_students:cls-b") {
+          return new Promise((resolve) => {
+            resolveDeferredLoad = resolve;
+          });
+        }
+        return baseImpl(key);
+      });
+
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <SchoolProvider>
+          <DataGate>{children}</DataGate>
+        </SchoolProvider>
+      );
+
+      const { result } = renderHook(() => useSchoolActions(), { wrapper });
+      await waitFor(() => expect(result.current.switchClass).toBeDefined());
+
+      let switchPromise!: Promise<boolean> | undefined;
+      act(() => {
+        switchPromise = result.current.switchClass?.("cls-b");
+      });
+
+      let renameOk = true;
+      await act(async () => {
+        renameOk = Boolean(await result.current.renameClass?.(DEFAULT_CLASS_ID, "Blocked Rename"));
+      });
+      expect(renameOk).toBe(false);
+
+      await act(async () => {
+        resolveDeferredLoad({ status: "found", value: memoryDb["ges_v2_class_students:cls-b"] });
+        await switchPromise;
+      });
+    });
+
+    it("renders ClassSwitcher dropdown and ApplyToOtherClassesCard modal interactions", async () => {
+      memoryDb.ges_v2_workspace_index = {
+        version: 2,
+        activeClassId: DEFAULT_CLASS_ID,
+        classes: [
+          makeMeta(DEFAULT_CLASS_ID, "JHS 1A", "JHS", { studentCount: 1 }),
+          makeMeta("cls-b", "JHS 1B", "JHS", { studentCount: 1 }),
+        ],
+        levelGroups: [],
+        updatedAt: "2026-01-15T10:00:00.000Z",
+      } satisfies WorkspaceIndex;
+      memoryDb["ges_v2_class_students:cls-b"] = [makeStudent("stu-b1", "Kojo Antwi", "JHS 1B")];
+      memoryDb["ges_v2_class_settings:cls-b"] = structuredClone(classBSettings);
+
+      render(
+        <SchoolProvider>
+          <DataGate>
+            <SettingsFormProvider>
+              <ClassSwitcher variant="sidebar" />
+              <ApplyToOtherClassesCard scope="school_details" />
+            </SettingsFormProvider>
+          </DataGate>
+        </SchoolProvider>,
+      );
+
+      const trigger = await screen.findByRole("button", {
+        name: /Switch class, current class JHS 1A/i,
+      });
+      fireEvent.click(trigger);
+      expect(screen.getByRole("listbox", { name: "Workspace classes" })).toBeInTheDocument();
+
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("listbox", { name: "Workspace classes" })).not.toBeInTheDocument();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: /Apply school details to other classes/i }),
+      );
+      expect(await screen.findByText("Apply School Details to Classes")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Apply to 1 class" }));
+
+      await waitFor(() => {
+        const nextB = memoryDb["ges_v2_class_settings:cls-b"] as SchoolSettings;
+        expect(nextB.schoolName).toBe("Accra Ridge School");
+        expect(nextB.teacherSignature).toBe("data:image/png;base64,SIG_B");
       });
     });
   });
