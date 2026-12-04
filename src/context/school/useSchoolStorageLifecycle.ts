@@ -6,7 +6,6 @@ import {
   DEFAULT_CLASS_ID,
   createDefaultWorkspaceIndex,
   parseWorkspaceIndex,
-  workspaceIndexSchema,
 } from "../../schemas/workspaceSchema";
 import type {
   ClassWorkspaceMeta,
@@ -35,29 +34,19 @@ import {
   hasUnsavedChanges as hasGlobalUnsavedChanges,
   setUnsavedChanges,
 } from "../../utils/preloadErrorHandler";
-import { isDemoStudent } from "../../utils/reportAnalytics";
 import { areSettingsEqual } from "../../utils/settingsEquality";
 import { stripDerivedStudentFields } from "../../utils/studentSanitizer";
-import type {
-  ApplySettingsScope,
-  CreateClassOptions,
-  ImportClassBackupOptions,
-  RecoveryAction,
-} from "../SchoolContextDefinition";
+import type { RecoveryAction } from "../SchoolContextDefinition";
 import {
   LOAD_TIMEOUT_MS,
   MIGRATION_WAIT_TIMEOUT_MS,
   type LoadKeyStatus,
   type LoadStatus,
-  buildBlankClassSettings,
-  buildDuplicatedClassSettings,
   clearResetDevicePreferences,
   getWorkspaceIndexStorageKey,
   hasClassMetaContentChanged,
-  mergeSharedSettingsForTarget,
   parseHydratedSettingsValue,
   parseHydratedStudentsValue,
-  pruneDeletedClassFromLevelGroups,
   pruneIncompatibleClassFromLevelGroups,
   readIncompleteRollbackFlag,
   resolveClassSettingsStorageKey,
@@ -66,37 +55,16 @@ import {
   writeIncompleteRollbackFlag,
 } from "./schoolStorageHelpers";
 import { detectStudentComponentMismatches } from "./schoolStudentMutations";
+import {
+  deleteClassStorageEntries,
+  useSchoolWorkspaceActions,
+} from "./useSchoolWorkspaceActions";
 
 type ShowToastFn = (
   message: string,
   type?: ToastType,
   action?: { label: string; onClick: () => void },
 ) => void;
-
-function generateWorkspaceClassId(): string {
-  const raw =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID().replace(/-/g, "").slice(0, 16)
-      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-  return `cls-${raw}`;
-}
-
-async function deleteClassStorageEntries(classId: string): Promise<void> {
-  if (
-    Object.prototype.hasOwnProperty.call(idbStorageApi, "deleteClassStorage") &&
-    typeof idbStorageApi.deleteClassStorage === "function"
-  ) {
-    await idbStorageApi.deleteClassStorage(classId);
-    return;
-  }
-  if (
-    Object.prototype.hasOwnProperty.call(idbStorageApi, "deleteFromStorage") &&
-    typeof idbStorageApi.deleteFromStorage === "function"
-  ) {
-    await idbStorageApi.deleteFromStorage(resolveClassStudentsStorageKey(classId));
-    await idbStorageApi.deleteFromStorage(resolveClassSettingsStorageKey(classId));
-  }
-}
 
 export function useSchoolStorageLifecycle({
   isLocked,
@@ -142,7 +110,11 @@ export function useSchoolStorageLifecycle({
 
   const [isDataLoaded, setIsDataLoaded] = useState(false);
   const [isStorageReady, setIsStorageReady] = useState(false);
-  const [loadStatus, setLoadStatus] = useState<LoadStatus>({ students: "ok", settings: "ok" });
+  const [loadStatus, setLoadStatus] = useState<LoadStatus>({
+    students: "ok",
+    settings: "ok",
+    workspaceIndex: "ok",
+  });
   const [showFreshConfirm, setShowFreshConfirm] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const loadAttemptRef = useRef(0);
@@ -219,6 +191,7 @@ export function useSchoolStorageLifecycle({
       const targetId = activeClassIdRef.current;
       const nowIso = new Date().toISOString();
       let changed = false;
+      let nextLevelGroups = currentIndex.levelGroups;
 
       const nextClasses = currentIndex.classes.map((cls) => {
         if (cls.id !== targetId) return cls;
@@ -231,6 +204,16 @@ export function useSchoolStorageLifecycle({
         );
         if (hasClassMetaContentChanged(cls, synced)) {
           changed = true;
+          if (cls.level !== synced.level) {
+            const pruned = pruneIncompatibleClassFromLevelGroups(
+              nextLevelGroups,
+              targetId,
+              synced.level,
+            );
+            if (pruned !== nextLevelGroups) {
+              nextLevelGroups = pruned;
+            }
+          }
           return synced;
         }
         return cls;
@@ -241,6 +224,7 @@ export function useSchoolStorageLifecycle({
       const nextIndex: WorkspaceIndex = {
         ...currentIndex,
         classes: nextClasses,
+        levelGroups: nextLevelGroups,
         updatedAt: nowIso,
       };
       workspaceIndexRef.current = nextIndex;
@@ -355,7 +339,7 @@ export function useSchoolStorageLifecycle({
       if (loadAttemptRef.current !== attempt) return;
       timedOut = true;
       setActiveRecoveryAction(null);
-      setLoadStatus({ students: "error", settings: "error" });
+      setLoadStatus({ students: "error", settings: "error", workspaceIndex: "ok" });
       setIsDataLoaded(true);
     }, LOAD_TIMEOUT_MS);
 
@@ -376,7 +360,7 @@ export function useSchoolStorageLifecycle({
         const migration = await migrationPromise;
         if (loadAttemptRef.current !== attempt || timedOut) return;
         if (getStorageType() === "indexeddb" && !migration.success) {
-          setLoadStatus({ students: "error", settings: "error" });
+          setLoadStatus({ students: "error", settings: "error", workspaceIndex: "ok" });
           setIsDataLoaded(true);
           return;
         }
@@ -392,14 +376,21 @@ export function useSchoolStorageLifecycle({
 
         let resolvedIndex: WorkspaceIndex;
         let persistedIndexExists = false;
+        let workspaceIndexLoadStatus: LoadKeyStatus = "ok";
         if (indexResult.status === "found") {
           const parsedIndex = parseWorkspaceIndex(indexResult.value);
           if (parsedIndex.success) {
             resolvedIndex = parsedIndex.data;
             persistedIndexExists = true;
           } else {
+            console.error("Corrupted workspace index in storage:", parsedIndex.error);
+            workspaceIndexLoadStatus = "error";
             resolvedIndex = createDefaultWorkspaceIndex(undefined, 0);
           }
+        } else if (indexResult.status === "error") {
+          console.error("Failed to read workspace index from storage.");
+          workspaceIndexLoadStatus = "error";
+          resolvedIndex = createDefaultWorkspaceIndex(undefined, 0);
         } else {
           resolvedIndex = createDefaultWorkspaceIndex(undefined, 0);
         }
@@ -464,7 +455,10 @@ export function useSchoolStorageLifecycle({
           settingsLoadStatus = "error";
         }
 
-        const hasNoErrors = studentsLoadStatus === "ok" && settingsLoadStatus === "ok";
+        const hasNoErrors =
+          workspaceIndexLoadStatus === "ok" &&
+          studentsLoadStatus === "ok" &&
+          settingsLoadStatus === "ok";
         if (hasNoErrors) {
           const nowIso = new Date().toISOString();
           const reconciledClasses = resolvedIndex.classes.map((cls) =>
@@ -483,7 +477,11 @@ export function useSchoolStorageLifecycle({
           setWorkspaceIndex(reconciledIndex);
         }
 
-        setLoadStatus({ students: studentsLoadStatus, settings: settingsLoadStatus });
+        setLoadStatus({
+          students: studentsLoadStatus,
+          settings: settingsLoadStatus,
+          workspaceIndex: workspaceIndexLoadStatus,
+        });
 
         if (hasNoErrors) {
           const dataLossChecked = sessionStorage.getItem("data_loss_checked");
@@ -515,7 +513,7 @@ export function useSchoolStorageLifecycle({
         if (loadAttemptRef.current === attempt && !timedOut) {
           storageReadyRef.current = false;
           setIsStorageReady(false);
-          setLoadStatus({ students: "error", settings: "error" });
+          setLoadStatus({ students: "error", settings: "error", workspaceIndex: "ok" });
           setIsDataLoaded(true);
         }
       } finally {
@@ -663,14 +661,18 @@ export function useSchoolStorageLifecycle({
     };
   }, [isDataLoaded]);
 
-  const hasLoadError = loadStatus.students === "error" || loadStatus.settings === "error";
+  const hasLoadError =
+    loadStatus.students === "error" ||
+    loadStatus.settings === "error" ||
+    loadStatus.workspaceIndex === "error";
 
   useEffect(() => {
     if (
       !isDataLoaded ||
       persistenceSuspendedRef.current ||
       isSwitchingClassRef.current ||
-      loadStatus.students === "error"
+      loadStatus.students === "error" ||
+      loadStatus.workspaceIndex === "error"
     ) {
       return;
     }
@@ -716,14 +718,23 @@ export function useSchoolStorageLifecycle({
           setStudentsSaveError("Changes couldn't be saved. Check device storage.");
         }
       });
-  }, [debouncedStudents, hasLoadError, isDataLoaded, loadStatus.students, resumeGeneration, students]);
+  }, [
+    debouncedStudents,
+    hasLoadError,
+    isDataLoaded,
+    loadStatus.students,
+    loadStatus.workspaceIndex,
+    resumeGeneration,
+    students,
+  ]);
 
   useEffect(() => {
     if (
       !isDataLoaded ||
       persistenceSuspendedRef.current ||
       isSwitchingClassRef.current ||
-      loadStatus.settings === "error"
+      loadStatus.settings === "error" ||
+      loadStatus.workspaceIndex === "error"
     ) {
       return;
     }
@@ -769,7 +780,15 @@ export function useSchoolStorageLifecycle({
           setSettingsSaveError("Changes couldn't be saved. Check device storage.");
         }
       });
-  }, [debouncedSettings, hasLoadError, isDataLoaded, loadStatus.settings, resumeGeneration, settings]);
+  }, [
+    debouncedSettings,
+    hasLoadError,
+    isDataLoaded,
+    loadStatus.settings,
+    loadStatus.workspaceIndex,
+    resumeGeneration,
+    settings,
+  ]);
 
   const markIncompleteRollback = useCallback(() => {
     writeIncompleteRollbackFlag(true);
@@ -793,13 +812,19 @@ export function useSchoolStorageLifecycle({
     const targetClassId = activeClassIdRef.current;
     const studentsSnapshot = studentsRef.current;
     const settingsSnapshot = settingsRef.current;
+    const workspaceHealthy = loadStatus.workspaceIndex !== "error";
     const flushStudents =
+      workspaceHealthy &&
       loadStatus.students !== "error" &&
       !Object.is(studentsSnapshot, lastPersistedStudentsRef.current);
     const flushSettings =
+      workspaceHealthy &&
       loadStatus.settings !== "error" &&
       !Object.is(settingsSnapshot, lastPersistedSettingsRef.current);
-    const indexSnapshot = hasPersistedWorkspaceIndexRef.current ? workspaceIndexRef.current : null;
+    const indexSnapshot =
+      workspaceHealthy && hasPersistedWorkspaceIndexRef.current
+        ? workspaceIndexRef.current
+        : null;
     const flushIndex =
       indexSnapshot !== null && !Object.is(indexSnapshot, lastPersistedWorkspaceIndexRef.current);
 
@@ -867,7 +892,14 @@ export function useSchoolStorageLifecycle({
       }
       return false;
     }
-  }, [hasLoadError, isDataLoaded, loadStatus.settings, loadStatus.students, markIncompleteRollback]);
+  }, [
+    hasLoadError,
+    isDataLoaded,
+    loadStatus.settings,
+    loadStatus.students,
+    loadStatus.workspaceIndex,
+    markIncompleteRollback,
+  ]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -905,920 +937,45 @@ export function useSchoolStorageLifecycle({
     };
   }, [flushPendingWrites]);
 
-  const applyActiveClassState = useCallback(
-    (
-      nextClassId: string,
-      nextStudents: StudentRecord[],
-      nextSettings: SchoolSettings,
-      nextIndex: WorkspaceIndex,
-      options?: { persistedIndex?: boolean },
-    ) => {
-      ++studentsWriteSeqRef.current;
-      ++settingsWriteSeqRef.current;
-      activeClassIdRef.current = nextClassId;
-      studentsRef.current = nextStudents;
-      settingsRef.current = nextSettings;
-      lastPersistedStudentsRef.current = nextStudents;
-      lastPersistedSettingsRef.current = nextSettings;
-      workspaceIndexRef.current = nextIndex;
-      if (options?.persistedIndex !== undefined) {
-        hasPersistedWorkspaceIndexRef.current = options.persistedIndex;
-        lastPersistedWorkspaceIndexRef.current = options.persistedIndex ? nextIndex : null;
-      } else {
-        hasPersistedWorkspaceIndexRef.current = true;
-        lastPersistedWorkspaceIndexRef.current = nextIndex;
-      }
-      isSavingRef.current = false;
-      setStudentsSaveError(null);
-      setSettingsSaveError(null);
-      setLoadStatus({ students: "ok", settings: "ok" });
-      setUnsavedChanges("school-context-debounce", false);
-      setUnsavedChanges("school-context-students-write", false);
-      setUnsavedChanges("school-context-settings-write", false);
-      setStudents(nextStudents);
-      setSettings(nextSettings);
-      setWorkspaceIndex(nextIndex);
-    },
-    [],
-  );
-
-  const switchClass = useCallback(
-    async (targetClassId: string): Promise<boolean> => {
-      if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
-        return false;
-      }
-      if (isSwitchingClassRef.current) {
-        return false;
-      }
-      if (targetClassId === activeClassIdRef.current) {
-        return true;
-      }
-      const targetMeta = workspaceIndexRef.current.classes.find((cls) => cls.id === targetClassId);
-      if (!targetMeta) {
-        showToastRef.current("Selected class could not be found.", "error");
-        return false;
-      }
-
-      isSwitchingClassRef.current = true;
-      setIsSwitchingClass(true);
-
-      try {
-        // Flush any uncommitted SettingsFormProvider draft synchronously before reading refs
-        runBeforeClassSwitchFlushers();
-        const flushed = await flushPendingWrites();
-        if (!flushed) {
-          showToastRef.current("Could not save current class changes before switching.", "error");
-          return false;
-        }
-
-        const [studentsRes, settingsRes] = await Promise.all([
-          loadFromStorageResult<StudentRecord[]>(resolveClassStudentsStorageKey(targetClassId)),
-          loadFromStorageResult<SchoolSettings>(resolveClassSettingsStorageKey(targetClassId)),
-        ]);
-
-        if (studentsRes.status === "error" || settingsRes.status === "error") {
-          showToastRef.current("Could not load the selected class from storage.", "error");
-          return false;
-        }
-
-        const nextStudents =
-          studentsRes.status === "found"
-            ? parseHydratedStudentsValue(studentsRes.value, true)
-            : [];
-        const nextSettings =
-          settingsRes.status === "found"
-            ? parseHydratedSettingsValue(settingsRes.value, "class switch")
-            : DEFAULT_FACTORY_SETTINGS;
-
-        if (!nextStudents || !nextSettings) {
-          showToastRef.current("Selected class data is invalid and could not be loaded.", "error");
-          return false;
-        }
-
-        const nowIso = new Date().toISOString();
-        const nextIndex = workspaceIndexSchema.parse({
-          ...workspaceIndexRef.current,
-          activeClassId: targetClassId,
-          classes: workspaceIndexRef.current.classes.map((cls) =>
-            cls.id === targetClassId
-              ? syncClassMetaFromData(cls, nextSettings, nextStudents.length, nowIso)
-              : cls,
-          ),
-          updatedAt: nowIso,
-        });
-
-        const indexSaved = await saveToStorage(getWorkspaceIndexStorageKey(), nextIndex);
-        if (!indexSaved) {
-          showToastRef.current("Could not switch active class. Check device storage.", "error");
-          return false;
-        }
-
-        applyActiveClassState(targetClassId, nextStudents, nextSettings, nextIndex);
-        notifySbaMismatchIfNeeded(nextStudents, nextSettings);
-        return true;
-      } catch (err) {
-        console.error("switchClass failed:", err);
-        showToastRef.current("Could not switch classes. Please try again.", "error");
-        return false;
-      } finally {
-        isSwitchingClassRef.current = false;
-        setIsSwitchingClass(false);
-      }
-    },
-    [
-      applyActiveClassState,
-      flushPendingWrites,
-      isDataLoaded,
-      notifySbaMismatchIfNeeded,
-      runBeforeClassSwitchFlushers,
-    ],
-  );
-
-  const createClass = useCallback(
-    async (options: CreateClassOptions): Promise<ClassWorkspaceMeta | null> => {
-      if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
-        return null;
-      }
-      const trimmedName = options.name.trim();
-      if (!trimmedName) {
-        showToastRef.current("Class name is required.", "error");
-        return null;
-      }
-
-      isSwitchingClassRef.current = true;
-      setIsSwitchingClass(true);
-
-      try {
-        runBeforeClassSwitchFlushers();
-        const flushed = await flushPendingWrites();
-        if (!flushed) {
-          showToastRef.current("Could not save current class changes.", "error");
-          return null;
-        }
-
-        let nextSettings: SchoolSettings;
-        if (options.initialSettings) {
-          const parsed = parseHydratedSettingsValue(
-            { ...options.initialSettings, className: trimmedName },
-            "create class",
-          );
-          nextSettings = parsed ?? { ...options.initialSettings, className: trimmedName };
-        } else if (options.duplicateFromClassId) {
-          let sourceSettings: SchoolSettings | null = null;
-          if (options.duplicateFromClassId === activeClassIdRef.current) {
-            sourceSettings = settingsRef.current;
-          } else {
-            const sourceRes = await loadFromStorageResult<SchoolSettings>(
-              resolveClassSettingsStorageKey(options.duplicateFromClassId),
-            );
-            if (sourceRes.status === "found") {
-              sourceSettings = parseHydratedSettingsValue(sourceRes.value, "duplicate class");
-            } else if (sourceRes.status === "empty") {
-              sourceSettings = DEFAULT_FACTORY_SETTINGS;
-            }
-          }
-          if (!sourceSettings) {
-            showToastRef.current("Could not read source class settings to duplicate.", "error");
-            return null;
-          }
-          nextSettings = buildDuplicatedClassSettings(sourceSettings, trimmedName, {
-            academicYear: options.academicYear,
-            term: options.term,
-            examType: options.examType,
-          });
-        } else {
-          nextSettings = buildBlankClassSettings(settingsRef.current, {
-            name: trimmedName,
-            level: options.level,
-            academicYear: options.academicYear,
-            term: options.term,
-            examType: options.examType,
-          });
-        }
-
-        const nextStudents = (options.initialStudents ?? []).map(stripDerivedStudentFields);
-        const newClassId = generateWorkspaceClassId();
-        const nowIso = new Date().toISOString();
-
-        const newMeta: ClassWorkspaceMeta = {
-          id: newClassId,
-          name: nextSettings.className?.trim() || trimmedName,
-          level: nextSettings.level,
-          academicYear: nextSettings.academicYear,
-          term: nextSettings.term,
-          examType: nextSettings.examType ?? "TERMLY",
-          studentCount: nextStudents.length,
-          ...(options.isDemo ? { isDemo: true } : {}),
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-
-        const shouldSwitch = options.switchToNew !== false;
-        const syncedClasses = workspaceIndexRef.current.classes.map((cls) =>
-          cls.id === activeClassIdRef.current
-            ? syncClassMetaFromData(cls, settingsRef.current, studentsRef.current.length, nowIso)
-            : cls,
-        );
-
-        const nextIndex = workspaceIndexSchema.parse({
-          ...workspaceIndexRef.current,
-          activeClassId: shouldSwitch ? newClassId : workspaceIndexRef.current.activeClassId,
-          classes: [...syncedClasses, newMeta],
-          updatedAt: nowIso,
-        });
-
-        const entries: Array<{ key: string; value: unknown }> = [
-          { key: resolveClassStudentsStorageKey(newClassId), value: nextStudents },
-          { key: resolveClassSettingsStorageKey(newClassId), value: nextSettings },
-          { key: getWorkspaceIndexStorageKey(), value: nextIndex },
-        ];
-
-        // Ensure default class settings/students are also persisted if this is the first time leaving single-class mode
-        if (!hasPersistedWorkspaceIndexRef.current && activeClassIdRef.current === DEFAULT_CLASS_ID) {
-          entries.push(
-            {
-              key: resolveClassStudentsStorageKey(DEFAULT_CLASS_ID),
-              value: studentsRef.current,
-            },
-            {
-              key: resolveClassSettingsStorageKey(DEFAULT_CLASS_ID),
-              value: settingsRef.current,
-            },
-          );
-        }
-
-        const saved = await saveEntriesToStorage(entries);
-        if (!saved) {
-          showToastRef.current("Could not create class. Check device storage.", "error");
-          return null;
-        }
-
-        if (shouldSwitch) {
-          applyActiveClassState(newClassId, nextStudents, nextSettings, nextIndex);
-        } else {
-          hasPersistedWorkspaceIndexRef.current = true;
-          lastPersistedWorkspaceIndexRef.current = nextIndex;
-          workspaceIndexRef.current = nextIndex;
-          setWorkspaceIndex(nextIndex);
-        }
-
-        return newMeta;
-      } catch (err) {
-        if (err instanceof Error && err.name === "StorageBatchRollbackError") {
-          markIncompleteRollback();
-        }
-        console.error("createClass failed:", err);
-        showToastRef.current("Could not create class. Please try again.", "error");
-        return null;
-      } finally {
-        isSwitchingClassRef.current = false;
-        setIsSwitchingClass(false);
-      }
-    },
-    [
-      applyActiveClassState,
-      flushPendingWrites,
-      isDataLoaded,
-      markIncompleteRollback,
-      runBeforeClassSwitchFlushers,
-    ],
-  );
-
-  const renameClass = useCallback(
-    async (
-      classId: string,
-      nextName: string,
-      options?: { updateStudentClassNames?: boolean },
-    ): Promise<boolean> => {
-      if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
-        return false;
-      }
-      const trimmed = nextName.trim();
-      if (!trimmed) {
-        showToastRef.current("Class name cannot be empty.", "error");
-        return false;
-      }
-      const targetMeta = workspaceIndexRef.current.classes.find((cls) => cls.id === classId);
-      if (!targetMeta) return false;
-
-      const isTargetActive = classId === activeClassIdRef.current;
-      if (isTargetActive) {
-        runBeforeClassSwitchFlushers();
-      }
-      const flushed = await flushPendingWrites();
-      if (!flushed) {
-        showToastRef.current("Could not save pending changes before renaming.", "error");
-        return false;
-      }
-
-      let targetStudents: StudentRecord[] | null = null;
-      let targetSettings: SchoolSettings | null = null;
-
-      if (isTargetActive) {
-        targetStudents = studentsRef.current;
-        targetSettings = settingsRef.current;
-      } else {
-        const [stuRes, cfgRes] = await Promise.all([
-          loadFromStorageResult<StudentRecord[]>(resolveClassStudentsStorageKey(classId)),
-          loadFromStorageResult<SchoolSettings>(resolveClassSettingsStorageKey(classId)),
-        ]);
-        if (stuRes.status === "error" || cfgRes.status === "error") {
-          showToastRef.current("Could not load class data to rename.", "error");
-          return false;
-        }
-        targetStudents =
-          stuRes.status === "found" ? parseHydratedStudentsValue(stuRes.value, true) : [];
-        targetSettings =
-          cfgRes.status === "found"
-            ? parseHydratedSettingsValue(cfgRes.value, "rename class")
-            : DEFAULT_FACTORY_SETTINGS;
-      }
-
-      if (!targetStudents || !targetSettings) {
-        showToastRef.current("Class data is invalid and cannot be renamed.", "error");
-        return false;
-      }
-
-      const updatedSettings: SchoolSettings = { ...targetSettings, className: trimmed };
-      const shouldUpdateStudentNames = options?.updateStudentClassNames !== false;
-      const updatedStudents = shouldUpdateStudentNames
-        ? targetStudents.map((s) => ({ ...s, className: trimmed }))
-        : targetStudents;
-
-      const nowIso = new Date().toISOString();
-      const nextIndex = workspaceIndexSchema.parse({
-        ...workspaceIndexRef.current,
-        classes: workspaceIndexRef.current.classes.map((cls) =>
-          cls.id === classId
-            ? syncClassMetaFromData(cls, updatedSettings, updatedStudents.length, nowIso)
-            : cls,
-        ),
-        updatedAt: nowIso,
-      });
-
-      try {
-        const saved = await saveEntriesToStorage([
-          { key: resolveClassStudentsStorageKey(classId), value: updatedStudents },
-          { key: resolveClassSettingsStorageKey(classId), value: updatedSettings },
-          { key: getWorkspaceIndexStorageKey(), value: nextIndex },
-        ]);
-        if (!saved) {
-          showToastRef.current("Could not rename class. Check device storage.", "error");
-          return false;
-        }
-
-        if (isTargetActive) {
-          applyActiveClassState(classId, updatedStudents, updatedSettings, nextIndex);
-        } else {
-          hasPersistedWorkspaceIndexRef.current = true;
-          lastPersistedWorkspaceIndexRef.current = nextIndex;
-          workspaceIndexRef.current = nextIndex;
-          setWorkspaceIndex(nextIndex);
-        }
-        return true;
-      } catch (err) {
-        if (err instanceof Error && err.name === "StorageBatchRollbackError") {
-          markIncompleteRollback();
-        }
-        showToastRef.current("Could not rename class. Please try again.", "error");
-        return false;
-      }
-    },
-    [
-      applyActiveClassState,
-      flushPendingWrites,
-      isDataLoaded,
-      markIncompleteRollback,
-      runBeforeClassSwitchFlushers,
-    ],
-  );
-
-  const deleteClass = useCallback(
-    async (classId: string): Promise<boolean> => {
-      if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
-        return false;
-      }
-      const currentClasses = workspaceIndexRef.current.classes;
-      if (currentClasses.length <= 1) {
-        showToastRef.current("You must keep at least one class in the workspace.", "error");
-        return false;
-      }
-      const remaining = currentClasses.filter((cls) => cls.id !== classId);
-      if (remaining.length === currentClasses.length) {
-        return false;
-      }
-
-      isSwitchingClassRef.current = true;
-      setIsSwitchingClass(true);
-
-      try {
-        runBeforeClassSwitchFlushers();
-        const isDeletingActive = classId === activeClassIdRef.current;
-        if (!isDeletingActive) {
-          const flushed = await flushPendingWrites();
-          if (!flushed) {
-            showToastRef.current("Could not save active class changes before deleting.", "error");
-            return false;
-          }
-        }
-
-        const nextActiveId = isDeletingActive ? remaining[0].id : activeClassIdRef.current;
-        let nextActiveStudents: StudentRecord[] = studentsRef.current;
-        let nextActiveSettings: SchoolSettings = settingsRef.current;
-
-        if (isDeletingActive) {
-          const [stuRes, cfgRes] = await Promise.all([
-            loadFromStorageResult<StudentRecord[]>(resolveClassStudentsStorageKey(nextActiveId)),
-            loadFromStorageResult<SchoolSettings>(resolveClassSettingsStorageKey(nextActiveId)),
-          ]);
-          if (stuRes.status === "error" || cfgRes.status === "error") {
-            showToastRef.current("Could not load fallback class before deleting.", "error");
-            return false;
-          }
-          const parsedStu =
-            stuRes.status === "found" ? parseHydratedStudentsValue(stuRes.value, true) : [];
-          const parsedCfg =
-            cfgRes.status === "found"
-              ? parseHydratedSettingsValue(cfgRes.value, "delete fallback")
-              : DEFAULT_FACTORY_SETTINGS;
-          if (!parsedStu || !parsedCfg) {
-            showToastRef.current("Fallback class data is invalid.", "error");
-            return false;
-          }
-          nextActiveStudents = parsedStu;
-          nextActiveSettings = parsedCfg;
-        }
-
-        const nowIso = new Date().toISOString();
-        const nextLevelGroups = pruneDeletedClassFromLevelGroups(
-          workspaceIndexRef.current.levelGroups,
-          classId,
-        );
-        const nextIndex = workspaceIndexSchema.parse({
-          ...workspaceIndexRef.current,
-          activeClassId: nextActiveId,
-          classes: remaining,
-          levelGroups: nextLevelGroups,
-          updatedAt: nowIso,
-        });
-
-        const indexSaved = await saveToStorage(getWorkspaceIndexStorageKey(), nextIndex);
-        if (!indexSaved) {
-          showToastRef.current("Could not update workspace index.", "error");
-          return false;
-        }
-
-        await deleteClassStorageEntries(classId);
-
-        if (isDeletingActive) {
-          applyActiveClassState(nextActiveId, nextActiveStudents, nextActiveSettings, nextIndex);
-        } else {
-          hasPersistedWorkspaceIndexRef.current = true;
-          lastPersistedWorkspaceIndexRef.current = nextIndex;
-          workspaceIndexRef.current = nextIndex;
-          setWorkspaceIndex(nextIndex);
-        }
-        return true;
-      } catch (err) {
-        console.error("deleteClass failed:", err);
-        showToastRef.current("Could not delete class. Please try again.", "error");
-        return false;
-      } finally {
-        isSwitchingClassRef.current = false;
-        setIsSwitchingClass(false);
-      }
-    },
-    [applyActiveClassState, flushPendingWrites, isDataLoaded, runBeforeClassSwitchFlushers],
-  );
-
-  const applySettingsToClasses = useCallback(
-    async (
-      targetClassIds: string[],
-      scope: ApplySettingsScope,
-    ): Promise<{ updatedCount: number; failedCount: number }> => {
-      if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
-        return { updatedCount: 0, failedCount: targetClassIds.length };
-      }
-
-      runBeforeClassSwitchFlushers();
-      const flushed = await flushPendingWrites();
-      if (!flushed) {
-        showToastRef.current("Could not save current class settings first.", "error");
-        return { updatedCount: 0, failedCount: targetClassIds.length };
-      }
-
-      const sourceSettings = settingsRef.current;
-      const validTargets = Array.from(new Set(targetClassIds)).filter(
-        (id) =>
-          id !== activeClassIdRef.current &&
-          workspaceIndexRef.current.classes.some((cls) => cls.id === id),
-      );
-
-      let updatedCount = 0;
-      let failedCount = 0;
-
-      for (const targetId of validTargets) {
-        const key = resolveClassSettingsStorageKey(targetId);
-        // Must load full hydrated settings (never read-only) so target's teacherSignature is preserved
-        const res = await loadFromStorageResult<SchoolSettings>(key);
-        if (res.status === "error") {
-          failedCount += 1;
-          continue;
-        }
-        const existingTarget =
-          res.status === "found"
-            ? parseHydratedSettingsValue(res.value, "apply shared settings")
-            : DEFAULT_FACTORY_SETTINGS;
-        if (!existingTarget) {
-          failedCount += 1;
-          continue;
-        }
-        const merged = mergeSharedSettingsForTarget(existingTarget, sourceSettings, scope);
-        const saved = await saveToStorage(key, merged);
-        if (saved) {
-          updatedCount += 1;
-        } else {
-          failedCount += 1;
-        }
-      }
-
-      return { updatedCount, failedCount };
-    },
-    [flushPendingWrites, isDataLoaded, runBeforeClassSwitchFlushers],
-  );
-
-  const importClassBackup = useCallback(
-    async ({
-      students: rawStudents,
-      settings: rawSettings,
-      mode,
-      targetClassId,
-      newClassName,
-    }: ImportClassBackupOptions): Promise<{
-      ok: boolean;
-      classId?: string;
-      hasSbaMismatch?: boolean;
-    }> => {
-      if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
-        return { ok: false };
-      }
-
-      isSwitchingClassRef.current = true;
-      setIsSwitchingClass(true);
-
-      try {
-        runBeforeClassSwitchFlushers();
-
-        const cleanStudents = parseHydratedStudentsValue(rawStudents, true);
-        const cleanSettings = parseHydratedSettingsValue(rawSettings, "backup import");
-        if (!cleanStudents || !cleanSettings) {
-          showToastRef.current("Imported backup contains invalid student or settings data.", "error");
-          return { ok: false };
-        }
-
-        const nowIso = new Date().toISOString();
-        let resolvedClassId: string;
-        let nextIndex: WorkspaceIndex;
-        let finalSettings = cleanSettings;
-
-        if (mode === "update_existing" && targetClassId) {
-          const existingMeta = workspaceIndexRef.current.classes.find(
-            (cls) => cls.id === targetClassId,
-          );
-          if (!existingMeta) {
-            showToastRef.current("Target class to update was not found.", "error");
-            return { ok: false };
-          }
-          if (targetClassId !== activeClassIdRef.current) {
-            const flushed = await flushPendingWrites();
-            if (!flushed) {
-              showToastRef.current("Could not save current class changes first.", "error");
-              return { ok: false };
-            }
-          }
-
-          resolvedClassId = targetClassId;
-          finalSettings = {
-            ...cleanSettings,
-            className: cleanSettings.className?.trim() || existingMeta.name,
-          };
-          const isAllDemo =
-            cleanStudents.length > 0 && cleanStudents.every((student) => isDemoStudent(student));
-          const updatedMeta = syncClassMetaFromData(
-            existingMeta,
-            finalSettings,
-            cleanStudents.length,
-            nowIso,
-            { isDemo: isAllDemo },
-          );
-          const nextLevelGroups =
-            existingMeta.level !== updatedMeta.level
-              ? pruneIncompatibleClassFromLevelGroups(
-                  workspaceIndexRef.current.levelGroups,
-                  targetClassId,
-                  updatedMeta.level,
-                )
-              : workspaceIndexRef.current.levelGroups;
-
-          nextIndex = workspaceIndexSchema.parse({
-            ...workspaceIndexRef.current,
-            activeClassId: targetClassId,
-            classes: workspaceIndexRef.current.classes.map((cls) =>
-              cls.id === targetClassId ? updatedMeta : cls,
-            ),
-            levelGroups: nextLevelGroups,
-            updatedAt: nowIso,
-          });
-        } else if (mode === "new_class") {
-          const flushed = await flushPendingWrites();
-          if (!flushed) {
-            showToastRef.current("Could not save current class changes first.", "error");
-            return { ok: false };
-          }
-
-          resolvedClassId = generateWorkspaceClassId();
-          const resolvedName =
-            newClassName?.trim() || cleanSettings.className?.trim() || "Imported Class";
-          finalSettings = { ...cleanSettings, className: resolvedName };
-          const isAllDemo =
-            cleanStudents.length > 0 && cleanStudents.every((student) => isDemoStudent(student));
-
-          const newMeta: ClassWorkspaceMeta = {
-            id: resolvedClassId,
-            name: resolvedName,
-            level: finalSettings.level,
-            academicYear: finalSettings.academicYear,
-            term: finalSettings.term,
-            examType: finalSettings.examType ?? "TERMLY",
-            studentCount: cleanStudents.length,
-            ...(isAllDemo ? { isDemo: true } : {}),
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-
-          const syncedClasses = workspaceIndexRef.current.classes.map((cls) =>
-            cls.id === activeClassIdRef.current
-              ? syncClassMetaFromData(cls, settingsRef.current, studentsRef.current.length, nowIso)
-              : cls,
-          );
-
-          nextIndex = workspaceIndexSchema.parse({
-            ...workspaceIndexRef.current,
-            activeClassId: resolvedClassId,
-            classes: [...syncedClasses, newMeta],
-            updatedAt: nowIso,
-          });
-        } else {
-          // replace_current
-          resolvedClassId = activeClassIdRef.current;
-          const existingMeta =
-            workspaceIndexRef.current.classes.find((cls) => cls.id === resolvedClassId) ??
-            workspaceIndexRef.current.classes[0];
-          finalSettings = {
-            ...cleanSettings,
-            className: cleanSettings.className?.trim() || existingMeta.name,
-          };
-          const isAllDemo =
-            cleanStudents.length > 0 && cleanStudents.every((student) => isDemoStudent(student));
-          const updatedMeta = syncClassMetaFromData(
-            existingMeta,
-            finalSettings,
-            cleanStudents.length,
-            nowIso,
-            { isDemo: isAllDemo },
-          );
-          const nextLevelGroups =
-            existingMeta.level !== updatedMeta.level
-              ? pruneIncompatibleClassFromLevelGroups(
-                  workspaceIndexRef.current.levelGroups,
-                  resolvedClassId,
-                  updatedMeta.level,
-                )
-              : workspaceIndexRef.current.levelGroups;
-
-          nextIndex = workspaceIndexSchema.parse({
-            ...workspaceIndexRef.current,
-            activeClassId: resolvedClassId,
-            classes: workspaceIndexRef.current.classes.map((cls) =>
-              cls.id === resolvedClassId ? updatedMeta : cls,
-            ),
-            levelGroups: nextLevelGroups,
-            updatedAt: nowIso,
-          });
-        }
-
-        const entries: Array<{ key: string; value: unknown }> = [
-          { key: resolveClassStudentsStorageKey(resolvedClassId), value: cleanStudents },
-          { key: resolveClassSettingsStorageKey(resolvedClassId), value: finalSettings },
-          { key: getWorkspaceIndexStorageKey(), value: nextIndex },
-        ];
-
-        if (
-          mode === "new_class" &&
-          !hasPersistedWorkspaceIndexRef.current &&
-          activeClassIdRef.current === DEFAULT_CLASS_ID
-        ) {
-          entries.push(
-            {
-              key: resolveClassStudentsStorageKey(DEFAULT_CLASS_ID),
-              value: studentsRef.current,
-            },
-            {
-              key: resolveClassSettingsStorageKey(DEFAULT_CLASS_ID),
-              value: settingsRef.current,
-            },
-          );
-        }
-
-        const saved = await saveEntriesToStorage(entries);
-        if (!saved) {
-          showToastRef.current("Could not save imported class. Check device storage.", "error");
-          return { ok: false };
-        }
-
-        applyActiveClassState(resolvedClassId, cleanStudents, finalSettings, nextIndex);
-        createBackupHeartbeat();
-        setLastSaved(new Date());
-        const hasSbaMismatch = notifySbaMismatchIfNeeded(cleanStudents, finalSettings);
-        return { ok: true, classId: resolvedClassId, hasSbaMismatch };
-      } catch (err) {
-        if (err instanceof Error && err.name === "StorageBatchRollbackError") {
-          markIncompleteRollback();
-        }
-        console.error("importClassBackup failed:", err);
-        showToastRef.current("Could not import class backup. Please try again.", "error");
-        return { ok: false };
-      } finally {
-        isSwitchingClassRef.current = false;
-        setIsSwitchingClass(false);
-      }
-    },
-    [
-      applyActiveClassState,
-      flushPendingWrites,
-      isDataLoaded,
-      markIncompleteRollback,
-      notifySbaMismatchIfNeeded,
-      runBeforeClassSwitchFlushers,
-    ],
-  );
-
-  const clearAllDemoData = useCallback(async (): Promise<{
-    removedStudentsCount: number;
-    removedClassesCount: number;
-  }> => {
-    if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
-      return { removedStudentsCount: 0, removedClassesCount: 0 };
-    }
-
-    isSwitchingClassRef.current = true;
-    setIsSwitchingClass(true);
-
-    try {
-      runBeforeClassSwitchFlushers();
-      const flushed = await flushPendingWrites();
-      if (!flushed) {
-        showToastRef.current("Could not save pending changes before clearing demo data.", "error");
-        return { removedStudentsCount: 0, removedClassesCount: 0 };
-      }
-
-      const currentIndex = workspaceIndexRef.current;
-      const nowIso = new Date().toISOString();
-      let removedStudentsCount = 0;
-      const classStudentUpdates: Array<{
-        classId: string;
-        realStudents: StudentRecord[];
-        deleteWholeClass: boolean;
-      }> = [];
-
-      for (const cls of currentIndex.classes) {
-        let clsStudents: StudentRecord[];
-        if (cls.id === activeClassIdRef.current) {
-          clsStudents = studentsRef.current;
-        } else {
-          const res = await loadFromStorageResult<StudentRecord[]>(
-            resolveClassStudentsStorageKey(cls.id),
-          );
-          clsStudents =
-            res.status === "found" ? (parseHydratedStudentsValue(res.value, true) ?? []) : [];
-        }
-
-        const realStudents = clsStudents.filter((student) => !isDemoStudent(student));
-        const demoCount = clsStudents.length - realStudents.length;
-        removedStudentsCount += demoCount;
-
-        const deleteWholeClass = Boolean(cls.isDemo && realStudents.length === 0);
-        classStudentUpdates.push({ classId: cls.id, realStudents, deleteWholeClass });
-      }
-
-      // Never delete every class in the workspace; keep at least one fallback class
-      const keptUpdates = classStudentUpdates.filter((item) => !item.deleteWholeClass);
-      if (keptUpdates.length === 0 && classStudentUpdates.length > 0) {
-        const fallback =
-          classStudentUpdates.find((item) => item.classId === activeClassIdRef.current) ??
-          classStudentUpdates[0];
-        fallback.deleteWholeClass = false;
-      }
-
-      const deletedClassIds = new Set(
-        classStudentUpdates.filter((item) => item.deleteWholeClass).map((item) => item.classId),
-      );
-      const updatesById = new Map(classStudentUpdates.map((u) => [u.classId, u]));
-
-      let nextLevelGroups = currentIndex.levelGroups;
-      for (const deletedId of deletedClassIds) {
-        nextLevelGroups = pruneDeletedClassFromLevelGroups(nextLevelGroups, deletedId);
-      }
-
-      const nextClasses = currentIndex.classes
-        .filter((cls) => !deletedClassIds.has(cls.id))
-        .map((cls) => {
-          const update = updatesById.get(cls.id)!;
-          return {
-            ...cls,
-            isDemo: false,
-            studentCount: update.realStudents.length,
-            updatedAt: nowIso,
-          };
-        });
-
-      const nextActiveId = deletedClassIds.has(activeClassIdRef.current)
-        ? nextClasses[0].id
-        : activeClassIdRef.current;
-
-      const nextIndex = workspaceIndexSchema.parse({
-        ...currentIndex,
-        activeClassId: nextActiveId,
-        classes: nextClasses,
-        levelGroups: nextLevelGroups,
-        updatedAt: nowIso,
-      });
-
-      const entriesToSave: Array<{ key: string; value: unknown }> = [];
-      for (const cls of nextClasses) {
-        const update = updatesById.get(cls.id);
-        if (!update) continue;
-        entriesToSave.push({
-          key: resolveClassStudentsStorageKey(cls.id),
-          value: update.realStudents,
-        });
-      }
-      if (hasPersistedWorkspaceIndexRef.current || deletedClassIds.size > 0 || nextClasses.length > 1) {
-        entriesToSave.push({ key: getWorkspaceIndexStorageKey(), value: nextIndex });
-      }
-
-      if (entriesToSave.length > 0) {
-        const saved = await saveEntriesToStorage(entriesToSave);
-        if (!saved) {
-          showToastRef.current("Could not clear demo data. Check device storage.", "error");
-          return { removedStudentsCount: 0, removedClassesCount: 0 };
-        }
-      }
-
-      for (const deletedId of deletedClassIds) {
-        await deleteClassStorageEntries(deletedId);
-      }
-
-      const activeUpdate = updatesById.get(nextActiveId);
-      const nextActiveStudents = activeUpdate ? activeUpdate.realStudents : [];
-      let nextActiveSettings = settingsRef.current;
-      if (nextActiveId !== activeClassIdRef.current) {
-        const cfgRes = await loadFromStorageResult<SchoolSettings>(
-          resolveClassSettingsStorageKey(nextActiveId),
-        );
-        if (cfgRes.status === "found") {
-          nextActiveSettings =
-            parseHydratedSettingsValue(cfgRes.value, "clear demo fallback") ??
-            DEFAULT_FACTORY_SETTINGS;
-        }
-      }
-
-      applyActiveClassState(nextActiveId, nextActiveStudents, nextActiveSettings, nextIndex, {
-        persistedIndex: hasPersistedWorkspaceIndexRef.current || nextClasses.length > 1,
-      });
-
-      return {
-        removedStudentsCount,
-        removedClassesCount: deletedClassIds.size,
-      };
-    } catch (err) {
-      if (err instanceof Error && err.name === "StorageBatchRollbackError") {
-        markIncompleteRollback();
-      }
-      console.error("clearAllDemoData failed:", err);
-      showToastRef.current("Could not clear demo data. Please try again.", "error");
-      return { removedStudentsCount: 0, removedClassesCount: 0 };
-    } finally {
-      isSwitchingClassRef.current = false;
-      setIsSwitchingClass(false);
-    }
-  }, [
+  const {
     applyActiveClassState,
-    flushPendingWrites,
+    switchClass,
+    createClass,
+    renameClass,
+    deleteClass,
+    applySettingsToClasses,
+    importClassBackup,
+    clearAllDemoData,
+  } = useSchoolWorkspaceActions({
     isDataLoaded,
-    markIncompleteRollback,
+    isLockedRef,
+    persistenceSuspendedRef,
+    isSwitchingClassRef,
+    setIsSwitchingClass,
+    studentsRef,
+    settingsRef,
+    workspaceIndexRef,
+    activeClassIdRef,
+    hasPersistedWorkspaceIndexRef,
+    lastPersistedWorkspaceIndexRef,
+    lastPersistedStudentsRef,
+    lastPersistedSettingsRef,
+    studentsWriteSeqRef,
+    settingsWriteSeqRef,
+    isSavingRef,
+    showToastRef,
+    setStudents,
+    setSettings,
+    setWorkspaceIndex,
+    setStudentsSaveError,
+    setSettingsSaveError,
+    setLoadStatus,
+    setLastSaved,
+    flushPendingWrites,
     runBeforeClassSwitchFlushers,
-  ]);
+    markIncompleteRollback,
+    notifySbaMismatchIfNeeded,
+  });
 
   const retryLoad = useCallback(() => {
     if (freshWritesStartedRef.current) return;
@@ -1827,7 +984,7 @@ export function useSchoolStorageLifecycle({
     setIsDataLoaded(false);
     setIsStorageReady(false);
     storageReadyRef.current = false;
-    setLoadStatus({ students: "ok", settings: "ok" });
+    setLoadStatus({ students: "ok", settings: "ok", workspaceIndex: "ok" });
     setLoadAttempt((current) => current + 1);
   }, []);
 
@@ -1869,6 +1026,14 @@ export function useSchoolStorageLifecycle({
   }, []);
 
   const clearNonDefaultWorkspaceEntries = useCallback(async () => {
+    if (
+      Object.prototype.hasOwnProperty.call(idbStorageApi, "deleteAllWorkspaceEntries") &&
+      typeof idbStorageApi.deleteAllWorkspaceEntries === "function"
+    ) {
+      await idbStorageApi.deleteAllWorkspaceEntries();
+      return;
+    }
+
     const nonDefaultIds = workspaceIndexRef.current.classes
       .map((cls) => cls.id)
       .filter((id) => id !== DEFAULT_CLASS_ID);
@@ -1937,7 +1102,7 @@ export function useSchoolStorageLifecycle({
       setStudentsSaveError(null);
       setSettingsSaveError(null);
       writeIncompleteRollbackFlag(false);
-      setLoadStatus({ students: "ok", settings: "ok" });
+      setLoadStatus({ students: "ok", settings: "ok", workspaceIndex: "ok" });
       setIsDataLoaded(true);
       setShowFreshConfirm(false);
       suspendedUntilHydratedRef.current = false;

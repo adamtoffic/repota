@@ -33,7 +33,11 @@ export const LOAD_TIMEOUT_MS = 10_000;
 /** Maximum wait before `waitForMigration` rejects during backup import or fresh recovery. */
 export const MIGRATION_WAIT_TIMEOUT_MS = 10_000;
 export type LoadKeyStatus = "ok" | "error";
-export type LoadStatus = { students: LoadKeyStatus; settings: LoadKeyStatus };
+export type LoadStatus = {
+  students: LoadKeyStatus;
+  settings: LoadKeyStatus;
+  workspaceIndex?: LoadKeyStatus;
+};
 
 const CLASS_STUDENTS_KEY_PREFIX = "ges_v2_class_students:";
 const CLASS_SETTINGS_KEY_PREFIX = "ges_v2_class_settings:";

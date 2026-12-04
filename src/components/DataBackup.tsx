@@ -11,9 +11,15 @@ import {
 } from "../hooks/useSchoolData";
 import { useToast } from "../hooks/useToast";
 import {
+  getWorkspaceIndexStorageKey,
+  parseHydratedSettingsValue,
+  pruneIncompatibleClassFromLevelGroups,
   resolveClassSettingsStorageKey,
   resolveClassStudentsStorageKey,
+  syncClassMetaFromData,
 } from "../context/school/schoolStorageHelpers";
+import { DEFAULT_CLASS_ID, workspaceIndexSchema } from "../schemas/workspaceSchema";
+import { isDemoStudent } from "../utils/reportAnalytics";
 import { captureEvent } from "../utils/analytics";
 import { IncompleteRollbackError, importBackupAtomically } from "../utils/backupValidation";
 import * as idbStorageApi from "../utils/idbStorage";
@@ -61,6 +67,7 @@ export function DataBackup({
   const workspace = useOptionalSchoolWorkspace();
   const {
     loadError,
+    loadStatus,
     isStorageReady,
     isRollbackIncomplete,
     activeRecoveryAction: contextRecoveryAction,
@@ -557,6 +564,76 @@ export function DataBackup({
       if (Object.prototype.hasOwnProperty.call(idbStorageApi, "flushStorageWriteQueue")) {
         await idbStorageApi.flushStorageWriteQueue?.();
       }
+      const isWorkspaceIndexCorrupt = loadStatus?.workspaceIndex === "error";
+      const recoveryTargetClassId =
+        recoveryOnly && workspace && !isWorkspaceIndexCorrupt
+          ? workspace.activeClassId
+          : DEFAULT_CLASS_ID;
+      let recoveryOptions:
+        | {
+            studentsKey?: string;
+            settingsKey?: string;
+            extraEntries?: Array<{ key: string; value: unknown }>;
+          }
+        | undefined;
+
+      if (recoveryOnly && workspace && !isWorkspaceIndexCorrupt) {
+        const studentsKey = resolveClassStudentsStorageKey(recoveryTargetClassId);
+        const settingsKey = resolveClassSettingsStorageKey(recoveryTargetClassId);
+        const extraEntries: Array<{ key: string; value: unknown }> = [];
+
+        if (
+          recoveryTargetClassId !== DEFAULT_CLASS_ID ||
+          workspace.workspaceIndex.classes.length > 1
+        ) {
+          const backupObj = backup as { students?: unknown[]; settings?: Record<string, unknown> };
+          const parsedCfg = backupObj.settings
+            ? parseHydratedSettingsValue(backupObj.settings, "recovery restore")
+            : null;
+          const existingMeta = workspace.workspaceIndex.classes.find(
+            (cls) => cls.id === recoveryTargetClassId,
+          );
+          if (parsedCfg && existingMeta) {
+            const nowIso = new Date().toISOString();
+            const rawStudentsList = Array.isArray(backupObj.students) ? backupObj.students : [];
+            const isAllDemo =
+              rawStudentsList.length > 0 &&
+              rawStudentsList.every(
+                (s) =>
+                  typeof (s as { id?: unknown })?.id === "string" &&
+                  isDemoStudent(s as { id: string }),
+              );
+            const updatedMeta = syncClassMetaFromData(
+              existingMeta,
+              parsedCfg,
+              rawStudentsList.length,
+              nowIso,
+              { isDemo: isAllDemo },
+            );
+            const nextLevelGroups =
+              existingMeta.level !== updatedMeta.level
+                ? pruneIncompatibleClassFromLevelGroups(
+                    workspace.workspaceIndex.levelGroups,
+                    recoveryTargetClassId,
+                    updatedMeta.level,
+                  )
+                : workspace.workspaceIndex.levelGroups;
+            const nextIndex = workspaceIndexSchema.parse({
+              ...workspace.workspaceIndex,
+              activeClassId: recoveryTargetClassId,
+              classes: workspace.workspaceIndex.classes.map((cls) =>
+                cls.id === recoveryTargetClassId ? updatedMeta : cls,
+              ),
+              levelGroups: nextLevelGroups,
+              updatedAt: nowIso,
+            });
+            extraEntries.push({ key: getWorkspaceIndexStorageKey(), value: nextIndex });
+          }
+        }
+
+        recoveryOptions = { studentsKey, settingsKey, extraEntries };
+      }
+
       try {
         await importBackupAtomically(
           backup,
@@ -565,7 +642,16 @@ export function DataBackup({
           recoveryOnly,
           deleteFromStorage,
           saveEntriesToStorage,
+          recoveryOptions,
         );
+        if (recoveryOnly && isWorkspaceIndexCorrupt) {
+          if (
+            Object.prototype.hasOwnProperty.call(idbStorageApi, "deleteFromStorage") &&
+            typeof idbStorageApi.deleteFromStorage === "function"
+          ) {
+            await idbStorageApi.deleteFromStorage(getWorkspaceIndexStorageKey());
+          }
+        }
       } catch (error) {
         if (error instanceof IncompleteRollbackError) {
           if (typeof markIncompleteRollback === "function") {

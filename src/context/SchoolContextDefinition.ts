@@ -12,7 +12,11 @@ import type {
 import type { SingleClassImportMode } from "../utils/workspaceImportMatcher";
 
 export type LoadKeyStatus = "ok" | "error";
-export type LoadStatus = { students: LoadKeyStatus; settings: LoadKeyStatus };
+export type LoadStatus = {
+  students: LoadKeyStatus;
+  settings: LoadKeyStatus;
+  workspaceIndex?: LoadKeyStatus;
+};
 export type RecoveryAction = "retry" | "fresh" | "import" | null;
 
 export interface CreateClassOptions {
@@ -143,7 +147,11 @@ export interface SchoolActionsType {
     options: ImportClassBackupOptions,
   ) => Promise<{ ok: boolean; classId?: string; hasSbaMismatch?: boolean }>;
   /** Removes all `demo-` students and `isDemo` classes across the workspace while keeping at least one real class. */
-  clearAllDemoData?: () => Promise<{ removedStudentsCount: number; removedClassesCount: number }>;
+  clearAllDemoData?: () => Promise<{
+    ok: boolean;
+    removedStudentsCount: number;
+    removedClassesCount: number;
+  }>;
   /** Registers a synchronous form-draft flusher (e.g., `SettingsFormProvider`) invoked immediately before class switching. */
   registerBeforeClassSwitchFlush?: (flusher: () => void) => () => void;
   /** Returns the current active class ID synchronously (for unmount guards without stale closures). */

@@ -244,10 +244,19 @@ export async function importBackupAtomically(
   allowUnreadableCurrent = false,
   remove: (key: string) => Promise<boolean> = async () => false,
   saveBatch?: (entries: Array<{ key: string; value: unknown }>) => Promise<boolean>,
+  options?: {
+    studentsKey?: string;
+    settingsKey?: string;
+    extraEntries?: Array<{ key: string; value: unknown }>;
+  },
 ) {
   const validated = validateBackup(backup);
-  const previousStudents = await load<unknown[]>(IDB_KEYS.STUDENTS);
-  const previousSettings = await load<Record<string, unknown>>(IDB_KEYS.SETTINGS);
+  const studentsKey = options?.studentsKey ?? IDB_KEYS.STUDENTS;
+  const settingsKey = options?.settingsKey ?? IDB_KEYS.SETTINGS;
+  const extraEntries = options?.extraEntries ?? [];
+
+  const previousStudents = await load<unknown[]>(studentsKey);
+  const previousSettings = await load<Record<string, unknown>>(settingsKey);
   if (
     !allowUnreadableCurrent &&
     (previousStudents.status === "error" || previousSettings.status === "error")
@@ -258,8 +267,9 @@ export async function importBackupAtomically(
     let saved = false;
     try {
       saved = await saveBatch([
-        { key: IDB_KEYS.STUDENTS, value: validated.students },
-        { key: IDB_KEYS.SETTINGS, value: validated.settings },
+        { key: studentsKey, value: validated.students },
+        { key: settingsKey, value: validated.settings },
+        ...extraEntries,
       ]);
     } catch (error) {
       throw new IncompleteRollbackError({ cause: error });
@@ -267,16 +277,30 @@ export async function importBackupAtomically(
     if (saved) return;
     throw new Error("Import failed; nothing was changed.");
   }
-  if (!(await save(IDB_KEYS.STUDENTS, validated.students))) {
+  if (!(await save(studentsKey, validated.students))) {
     throw new Error("Students could not be saved; nothing was changed.");
   }
   let settingsSaved = false;
   try {
-    settingsSaved = await save(IDB_KEYS.SETTINGS, validated.settings);
+    settingsSaved = await save(settingsKey, validated.settings);
   } catch {
     settingsSaved = false;
   }
-  if (settingsSaved) return;
+  if (settingsSaved) {
+    let allExtraSaved = true;
+    for (const extra of extraEntries) {
+      try {
+        if (!(await save(extra.key, extra.value))) {
+          allExtraSaved = false;
+          break;
+        }
+      } catch {
+        allExtraSaved = false;
+        break;
+      }
+    }
+    if (allExtraSaved) return;
+  }
 
   if (previousStudents.status === "error" || previousSettings.status === "error") {
     throw new IncompleteRollbackError();
@@ -285,8 +309,8 @@ export async function importBackupAtomically(
   try {
     restoredStudents =
       previousStudents.status === "found"
-        ? await save(IDB_KEYS.STUDENTS, previousStudents.value)
-        : await remove(IDB_KEYS.STUDENTS);
+        ? await save(studentsKey, previousStudents.value)
+        : await remove(studentsKey);
   } catch {
     restoredStudents = false;
   }
@@ -294,12 +318,12 @@ export async function importBackupAtomically(
   try {
     restoredSettings =
       previousSettings.status === "found"
-        ? await save(IDB_KEYS.SETTINGS, previousSettings.value)
-        : await remove(IDB_KEYS.SETTINGS);
+        ? await save(settingsKey, previousSettings.value)
+        : await remove(settingsKey);
   } catch {
     restoredSettings = false;
   }
-  if (restoredStudents && restoredSettings) {
+  if (restoredStudents && restoredSettings && (!settingsSaved || extraEntries.length === 0)) {
     throw new Error("Import failed; nothing was changed.");
   }
   throw new IncompleteRollbackError();
