@@ -2,7 +2,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DataBackup } from "../components/DataBackup";
 import { DEFAULT_SETTINGS } from "../constants/defaultSettings";
+import { SettingsFormContext, type SettingsFormContextType } from "../context/SettingsFormContextDefinition";
 import { SchoolContext, type SchoolContextType } from "../context/SchoolContextDefinition";
+import { parseIncomingAnyBackupContent } from "../components/backup/backupOperations";
 import { DEFAULT_CLASS_ID } from "../schemas/workspaceSchema";
 import type { ProcessedStudent, SchoolSettings, WorkspaceIndex } from "../types";
 import { WORKSPACE_BACKUP_FORMAT, createWorkspaceBackupPayload } from "../utils/backupValidation";
@@ -74,8 +76,18 @@ function makeStudent(id: string, name: string, className: string, pictureUrl?: s
     gender: "Female",
     ...(pictureUrl ? { pictureUrl } : {}),
     subjects: [
-      { id: "s1", name: "English Language", classScore: 40, examScore: 42 },
-      { id: "s2", name: "Mathematics", classScore: 38, examScore: 40 },
+      {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        name: "English Language",
+        classScore: 40,
+        examScore: 42,
+      },
+      {
+        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        name: "Mathematics",
+        classScore: 38,
+        examScore: 40,
+      },
     ],
     processedSubjects: [],
     totalScore: 160,
@@ -263,11 +275,13 @@ describe("DataBackup full-workspace export, low-RAM photo guard, and atomic rest
 
     fireEvent.click(screen.getByRole("radio", { name: /Entire Workspace/i }));
 
+    // Checkbox label shows studentPhotosBytes (18.0 MB) while RAM alert shows totalMediaBytes (18.2 MB)
     const photoCheckbox = await screen.findByRole("checkbox", {
-      name: /Include student photos \(est\. 18\.2 MB\)/i,
+      name: /Include student photos \(est\. 18\.0 MB\)/i,
     });
     expect(photoCheckbox).not.toBeChecked();
-    expect(screen.getByRole("alert")).toHaveTextContent(/15 MB/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/18\.2 MB/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/automatically unchecked/i);
     expect(screen.getByRole("alert")).toHaveTextContent(/Current Class \(\.repota\)/i);
 
     fireEvent.click(screen.getByRole("button", { name: "Save Workspace File" }));
@@ -287,9 +301,11 @@ describe("DataBackup full-workspace export, low-RAM photo guard, and atomic rest
     const anchor = clickSpy.mock.instances[0] as HTMLAnchorElement | undefined;
     expect(anchor?.download).toMatch(/Workspace_2Classes_.*\.repota$/);
 
-    // User can still manually re-check student photos if desired
+    // User can manually re-check student photos; alert copy adapts accordingly
     fireEvent.click(photoCheckbox);
     expect(photoCheckbox).toBeChecked();
+    expect(screen.getByRole("alert")).toHaveTextContent(/can crash low-RAM mobile browsers/i);
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/automatically unchecked/i);
   });
 
   it("exports a password-protected v2 workspace backup and restores it atomically via DataBackup", async () => {
@@ -375,12 +391,78 @@ describe("DataBackup full-workspace export, low-RAM photo guard, and atomic rest
     expect(captureEvent).toHaveBeenCalledWith("Backup_Restored", {
       students_count: 2,
       from_recovery_mode: false,
-      had_warnings: expect.any(Boolean),
+      had_warnings: false,
       backup_scope: "workspace",
       classes_count: 2,
       included_student_photos: true,
     });
     reloadSpy.mockRestore();
+  });
+
+  it("syncs freshly flushed or live SettingsForm edits into exported workspaceIndex metadata", async () => {
+    const capturedBlobs: Blob[] = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation((obj: Blob | MediaSource) => {
+      if (obj instanceof Blob) capturedBlobs.push(obj);
+      return "blob:workspace-synced";
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+
+    const updatedActiveSettings = makeSettings("JHS 1 Gold");
+    storageMocks.loadFromStorageResult.mockImplementation(async (key: string) => {
+      if (key === "ges_v1_students") {
+        return {
+          status: "found",
+          value: [makeStudent("11111111-1111-4111-8111-111111111111", "Ama Mensah", "JHS 1 Gold")],
+        };
+      }
+      if (key === "ges_v1_settings") {
+        return { status: "found", value: updatedActiveSettings };
+      }
+      if (key === "ges_v2_class_students:cls-1b") {
+        return {
+          status: "found",
+          value: [makeStudent("22222222-2222-4222-8222-222222222222", "Kofi Boateng", "JHS 1B")],
+        };
+      }
+      if (key === "ges_v2_class_settings:cls-1b") {
+        return { status: "found", value: makeSettings("JHS 1B") };
+      }
+      return { status: "empty" };
+    });
+
+    const flushPendingSave = vi.fn();
+    const settingsFormValue = {
+      formData: updatedActiveSettings,
+      flushPendingSave,
+    } as unknown as SettingsFormContextType;
+
+    // React context still carries stale "JHS 1A" name in workspaceIndex; flush updates IDB settings
+    render(
+      <SchoolContext.Provider value={makeContext()}>
+        <SettingsFormContext.Provider value={settingsFormValue}>
+          <DataBackup />
+        </SettingsFormContext.Provider>
+      </SchoolContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole("radio", { name: /Entire Workspace/i }));
+    await screen.findByRole("checkbox", { name: /Include student photos \(est\. 2\.5 MB\)/i });
+    fireEvent.click(screen.getByRole("button", { name: "Save Workspace File" }));
+
+    await waitFor(() => expect(capturedBlobs).toHaveLength(1));
+    expect(flushPendingSave).toHaveBeenCalledTimes(1);
+
+    const exportedText = await capturedBlobs[0].text();
+    const parsed = await parseIncomingAnyBackupContent(exportedText);
+    expect(parsed.requiresPassword).toBe(false);
+    if (parsed.requiresPassword || parsed.kind !== "workspace") {
+      throw new Error("Expected unlocked workspace backup");
+    }
+    const defaultMeta = parsed.validated.workspaceIndex.classes.find(
+      (cls) => cls.id === DEFAULT_CLASS_ID,
+    );
+    expect(defaultMeta?.name).toBe("JHS 1 Gold");
+    expect(parsed.validated.classes[DEFAULT_CLASS_ID].settings.className).toBe("JHS 1 Gold");
   });
 
   it("handles clean rollback vs IncompleteRollbackError during workspace restore, and supports recoveryOnly mode", async () => {

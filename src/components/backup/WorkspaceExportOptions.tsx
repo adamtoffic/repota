@@ -14,7 +14,8 @@ interface WorkspaceExportOptionsProps {
   includeStudentPhotos: boolean;
   onToggleIncludePhotos: (include: boolean) => void;
   isEstimatingMedia: boolean;
-  estimatedMediaBytes: number | null;
+  estimatedStudentPhotosBytes: number | null;
+  estimatedTotalMediaBytes: number | null;
   isOverRamThreshold: boolean;
   disabled?: boolean;
 }
@@ -35,15 +36,18 @@ export function WorkspaceExportOptions({
   includeStudentPhotos,
   onToggleIncludePhotos,
   isEstimatingMedia,
-  estimatedMediaBytes,
+  estimatedStudentPhotosBytes,
+  estimatedTotalMediaBytes,
   isOverRamThreshold,
   disabled = false,
 }: WorkspaceExportOptionsProps) {
   const mediaLabel = isEstimatingMedia
     ? "Include student photos (calculating...)"
-    : estimatedMediaBytes !== null
-      ? `Include student photos (est. ${formatMegabytes(estimatedMediaBytes)} MB)`
+    : estimatedStudentPhotosBytes !== null
+      ? `Include student photos (est. ${formatMegabytes(estimatedStudentPhotosBytes)} MB)`
       : "Include student photos";
+  const totalMediaLabel =
+    estimatedTotalMediaBytes !== null ? `${formatMegabytes(estimatedTotalMediaBytes)} MB` : "15+ MB";
 
   return (
     <div className="mb-4 space-y-3">
@@ -144,11 +148,21 @@ export function WorkspaceExportOptions({
             >
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <div data-record="true">
-                <p className="font-bold">Large photo archive detected (&ge; 15 MB)</p>
+                <p className="font-bold">Large photo archive detected ({totalMediaLabel})</p>
                 <p className="mt-0.5 text-[11px]">
-                  Student photos were automatically unchecked to prevent low-RAM browser crashes
-                  during export. School crests and signatures stay included. Use{" "}
-                  <strong>Current Class (.repota)</strong> for full per-class photo archives.
+                  {includeStudentPhotos ? (
+                    <>
+                      Including all photos in a full-workspace archive of this size can crash
+                      low-RAM mobile browsers during export. Consider using{" "}
+                      <strong>Current Class (.repota)</strong> for per-class photo archives.
+                    </>
+                  ) : (
+                    <>
+                      Student photos were automatically unchecked to prevent low-RAM browser crashes
+                      during export. School crests and signatures stay included. Use{" "}
+                      <strong>Current Class (.repota)</strong> for full per-class photo archives.
+                    </>
+                  )}
                 </p>
               </div>
             </div>

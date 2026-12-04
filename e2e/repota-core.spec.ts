@@ -224,4 +224,76 @@ test.describe("Repota Real-Browser Core Flows", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("7. full-workspace .repota v2 export -> delete class -> atomic workspace restore restores all classes", async ({
+    page,
+  }, testInfo) => {
+    const errors = attachErrorCollector(page);
+    await page.goto("/");
+
+    // Seed Default Class
+    await addStudentOnDashboard(page, "Ama StreamA");
+    await expect(page.getByText(/Saved just now/i)).toBeVisible({ timeout: 5000 });
+
+    // Create a second class ("JHS 1B") via ClassSwitcher -> New Class
+    await page.getByRole("button", { name: /Switch class, current class/i }).click();
+    await page.getByRole("button", { name: "New Class" }).click();
+    await page.getByLabel("Class Name").fill("JHS 1B");
+    await page.getByRole("button", { name: "Create Class" }).click();
+    await expect(
+      page.getByRole("button", { name: /Switch class, current class JHS 1B/i }),
+    ).toBeVisible({ timeout: 10000 });
+
+    await addStudentOnDashboard(page, "Kofi StreamB");
+    await expect(page.getByText(/Saved just now/i)).toBeVisible({ timeout: 5000 });
+
+    // Export Entire Workspace (.repota)
+    await page.getByLabel("Sidebar navigation").getByRole("link", { name: /Settings/i }).click();
+    await page.getByRole("link", { name: /Security & Backup/i }).first().click();
+    await page.getByRole("radio", { name: /Entire Workspace/i }).click();
+    await expect(
+      page.getByRole("checkbox", { name: /Include student photos \(est\./i }),
+    ).toBeVisible({ timeout: 5000 });
+
+    const saveWorkspaceBtn = page.getByRole("button", { name: "Save Workspace File" });
+    await expect(saveWorkspaceBtn).toBeEnabled({ timeout: 5000 });
+    const downloadPromise = page.waitForEvent("download");
+    await saveWorkspaceBtn.click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/Workspace_2Classes_.*\.repota$/i);
+
+    const wsBackupPath = testInfo.outputPath(download.suggestedFilename());
+    await download.saveAs(wsBackupPath);
+
+    // Delete JHS 1B so only 1 class remains
+    await page.getByRole("button", { name: /Switch class, current class JHS 1B/i }).click();
+    await page.getByRole("button", { name: "Manage Classes" }).click();
+    await page.getByRole("button", { name: "Delete JHS 1B" }).click();
+    await page.getByRole("button", { name: "Delete Class" }).click();
+    await expect(page.getByText(/1 class in this workspace/i)).toBeVisible({ timeout: 10000 });
+    await page.getByRole("button", { name: "Done" }).click();
+
+    // Restore Entire Workspace from the downloaded .repota v2 file
+    const fileInput = page.locator('input[type="file"][accept*=".repota"]');
+    await fileInput.setInputFiles(wsBackupPath);
+    await expect(page.getByRole("heading", { name: "Restore Entire Workspace?" })).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(page.getByText(/2 classes · 2 students/i)).toBeVisible();
+    await page.getByRole("button", { name: "Replace Entire Workspace" }).click();
+
+    // Post-restore reload brings back JHS 1B (active) and Default Class
+    await expect(
+      page.getByRole("button", { name: /Switch class, current class JHS 1B/i }),
+    ).toBeVisible({ timeout: 15000 });
+
+    await page.getByLabel("Sidebar navigation").getByRole("link", { name: /^Home$/i }).click();
+    await expect(visibleStudentLocator(page, "Kofi StreamB")).toBeVisible({ timeout: 10000 });
+
+    await page.getByRole("button", { name: /Switch class, current class JHS 1B/i }).click();
+    await page.getByRole("option", { name: /Default Class/i }).click();
+    await expect(visibleStudentLocator(page, "Ama StreamA")).toBeVisible({ timeout: 10000 });
+
+    expect(errors).toEqual([]);
+  });
 });

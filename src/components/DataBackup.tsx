@@ -25,7 +25,6 @@ import {
   IncompleteRollbackError,
   importBackupAtomically,
   importWorkspaceBackupAtomically,
-  mergeSettings,
 } from "../utils/backupValidation";
 import * as idbStorageApi from "../utils/idbStorage";
 import {
@@ -54,8 +53,10 @@ import {
   type BackupExportScope,
 } from "./backup/WorkspaceExportOptions";
 import {
+  assembleWorkspaceExportData,
   buildEncryptedBackupArtifact,
   buildEncryptedWorkspaceBackupArtifact,
+  clearIncompleteRollbackStorageFlag,
   deliverEncryptedBackupBlob,
   parseIncomingAnyBackupContent,
   type ValidatedBackupData,
@@ -169,11 +170,13 @@ export function DataBackup({
 
   // Full-workspace export & Low-RAM photo guard state (Batch 2C)
   const [exportScope, setExportScope] = useState<BackupExportScope>("class");
+  const [workspaceScopeTick, setWorkspaceScopeTick] = useState(0);
   const [hasSnapshots, setHasSnapshots] = useState(false);
   const [includeStudentPhotos, setIncludeStudentPhotos] = useState(true);
   const [mediaEstimate, setMediaEstimate] = useState<{
-    classIdsKey: string;
-    bytes: number | null;
+    cacheKey: string;
+    studentPhotosBytes: number | null;
+    totalMediaBytes: number | null;
     overThreshold: boolean;
   } | null>(null);
   const [isExporting, setIsExporting] = useState(false);
@@ -186,18 +189,27 @@ export function DataBackup({
   const workspaceClassIdsKey = workspace
     ? workspace.workspaceIndex.classes.map((cls) => cls.id).join("|")
     : "";
+  const activePhotoCount = students.filter((student) => Boolean(student.pictureUrl)).length;
+  const mediaCacheKey = workspace
+    ? `${workspaceClassIdsKey}::${workspace.workspaceIndex.updatedAt}::${students.length}::${activePhotoCount}::${workspaceScopeTick}`
+    : "";
 
   const hasEstimateMediaFn =
     Object.prototype.hasOwnProperty.call(idbStorageApi, "estimateWorkspaceMediaBytes") &&
     typeof idbStorageApi.estimateWorkspaceMediaBytes === "function";
   const hasCurrentMediaEstimate =
-    mediaEstimate !== null && mediaEstimate.classIdsKey === workspaceClassIdsKey;
+    mediaEstimate !== null && mediaEstimate.cacheKey === mediaCacheKey;
   const isEstimatingMedia =
     showWorkspaceExportOption &&
     effectiveExportScope === "workspace" &&
     hasEstimateMediaFn &&
     !hasCurrentMediaEstimate;
-  const estimatedMediaBytes = hasCurrentMediaEstimate ? mediaEstimate.bytes : null;
+  const estimatedStudentPhotosBytes = hasCurrentMediaEstimate
+    ? mediaEstimate.studentPhotosBytes
+    : null;
+  const estimatedTotalMediaBytes = hasCurrentMediaEstimate
+    ? mediaEstimate.totalMediaBytes
+    : null;
   const isOverRamThreshold = hasCurrentMediaEstimate ? mediaEstimate.overThreshold : false;
 
   useEffect(() => {
@@ -240,8 +252,9 @@ export function DataBackup({
         if (cancelled) return;
         const overThreshold = estimate.totalMediaBytes >= WORKSPACE_MEDIA_RAM_WARNING_BYTES;
         setMediaEstimate({
-          classIdsKey: workspaceClassIdsKey,
-          bytes: estimate.totalMediaBytes,
+          cacheKey: mediaCacheKey,
+          studentPhotosBytes: estimate.studentPhotosBytes,
+          totalMediaBytes: estimate.totalMediaBytes,
           overThreshold,
         });
         if (!userToggledIncludePhotosRef.current) {
@@ -251,8 +264,9 @@ export function DataBackup({
       .catch(() => {
         if (cancelled) return;
         setMediaEstimate({
-          classIdsKey: workspaceClassIdsKey,
-          bytes: null,
+          cacheKey: mediaCacheKey,
+          studentPhotosBytes: null,
+          totalMediaBytes: null,
           overThreshold: false,
         });
       });
@@ -260,7 +274,7 @@ export function DataBackup({
     return () => {
       cancelled = true;
     };
-  }, [showWorkspaceExportOption, effectiveExportScope, workspace, workspaceClassIdsKey, hasEstimateMediaFn]);
+  }, [showWorkspaceExportOption, effectiveExportScope, workspace, mediaCacheKey, hasEstimateMediaFn]);
 
   // Password protection state
   const [usePassword, setUsePassword] = useState(false);
@@ -321,6 +335,22 @@ export function DataBackup({
     }
   };
 
+  const finalizeSuccessfulExport = (toastText: string, statusText: string) => {
+    setStatus("success");
+    showToast(toastText, "success");
+    setMessage(statusText);
+    resetExportPasswordState();
+    setShowEmptyExportConfirm(false);
+
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+    }
+    statusTimerRef.current = window.setTimeout(() => {
+      statusTimerRef.current = null;
+      if (!isUnmountedRef.current) setStatus("idle");
+    }, 5000);
+  };
+
   const handleExport = async (skipEmptyCheck = false) => {
     if (isExporting) return;
     setIsExporting(true);
@@ -347,82 +377,25 @@ export function DataBackup({
       const activeClassId = workspace?.activeClassId;
 
       if (effectiveExportScope === "workspace" && workspace) {
-        const classesPayload: Record<
-          string,
-          { students: unknown[]; settings: Record<string, unknown> }
-        > = {};
-        let totalStudents = 0;
-
         const hasLoadWithoutMedia =
           Object.prototype.hasOwnProperty.call(idbStorageApi, "loadFromStorageWithoutMediaResult") &&
           typeof idbStorageApi.loadFromStorageWithoutMediaResult === "function";
 
-        for (const cls of workspace.workspaceIndex.classes) {
-          let classStudents: unknown[];
-          let classSettings: Record<string, unknown>;
-
-          if (cls.id === activeClassId && !flushed) {
-            classStudents = students.map(stripDerivedStudentFields);
-            classSettings = (settingsFormCtx?.formData ??
-              settings ??
-              {}) as unknown as Record<string, unknown>;
-          } else {
-            const studentsKey = resolveClassStudentsStorageKey(cls.id);
-            const settingsKey = resolveClassSettingsStorageKey(cls.id);
-            const studentsLoader =
-              !includeStudentPhotos && hasLoadWithoutMedia
-                ? idbStorageApi.loadFromStorageWithoutMediaResult
-                : loadFromStorageResult;
-            const [studentsResult, settingsResult] = await Promise.all([
-              studentsLoader<unknown[]>(studentsKey),
-              loadFromStorageResult<Record<string, unknown>>(settingsKey),
-            ]);
-            if (studentsResult.status === "error" || settingsResult.status === "error") {
-              throw new Error("Data could not be read. Please use Try again before exporting.");
-            }
-            classStudents =
-              studentsResult.status === "found"
-                ? studentsResult.value.map((item) =>
-                    item && typeof item === "object"
-                      ? stripDerivedStudentFields(item as Parameters<typeof stripDerivedStudentFields>[0])
-                      : item,
-                  )
-                : [];
-            if (settingsResult.status === "found") {
-              classSettings = settingsResult.value;
-            } else if (cls.id === activeClassId) {
-              classSettings = (settingsFormCtx?.formData ??
-                settings ??
-                {}) as unknown as Record<string, unknown>;
-            } else {
-              classSettings = mergeSettings({
-                schoolName: settings?.schoolName ?? "",
-                className: cls.name,
-                level: cls.level,
-                academicYear: cls.academicYear,
-                term: cls.term,
-                examType: cls.examType ?? "TERMLY",
-              });
-            }
-          }
-
-          if (!includeStudentPhotos) {
-            classStudents = classStudents.map((item) => {
-              if (!item || typeof item !== "object" || Array.isArray(item)) return item;
-              const record = item as Record<string, unknown>;
-              if (!("pictureUrl" in record) || record.pictureUrl === undefined) return item;
-              const rest = { ...record };
-              delete rest.pictureUrl;
-              return rest;
-            });
-          }
-
-          totalStudents += classStudents.length;
-          classesPayload[cls.id] = {
-            students: classStudents,
-            settings: classSettings,
-          };
-        }
+        const assembled = await assembleWorkspaceExportData({
+          workspaceIndex: workspace.workspaceIndex,
+          activeClassId: workspace.activeClassId,
+          flushed,
+          liveStudents: students.map(stripDerivedStudentFields),
+          liveSettings: (settingsFormCtx?.formData ??
+            settings ??
+            {}) as unknown as Record<string, unknown>,
+          fallbackSchoolName: settings?.schoolName ?? "",
+          includeStudentPhotos,
+          loadFromStorageResult,
+          loadFromStorageWithoutMediaResult: hasLoadWithoutMedia
+            ? idbStorageApi.loadFromStorageWithoutMediaResult
+            : undefined,
+        });
 
         if (!flushed) {
           showToast(
@@ -431,7 +404,7 @@ export function DataBackup({
           );
         }
 
-        if (totalStudents === 0 && !skipEmptyCheck) {
+        if (assembled.totalStudents === 0 && !skipEmptyCheck) {
           setShowExportPasswordModal(false);
           setShowEmptyExportConfirm(true);
           return;
@@ -444,8 +417,8 @@ export function DataBackup({
             : undefined;
 
         const artifact = await buildEncryptedWorkspaceBackupArtifact({
-          workspaceIndex: workspace.workspaceIndex,
-          classes: classesPayload,
+          workspaceIndex: assembled.workspaceIndex,
+          classes: assembled.classes,
           includeStudentPhotos,
           snapshots,
           usePassword,
@@ -471,31 +444,16 @@ export function DataBackup({
           included_student_photos: includeStudentPhotos,
         });
 
-        setStatus("success");
-        showToast(
+        finalizeSuccessfulExport(
           sharedViaOs
             ? "Encrypted workspace backup shared! 🔒"
             : usePassword
               ? "Password-locked workspace .repota saved! 🔒"
               : "Encrypted workspace .repota saved! 🔒",
-          "success",
-        );
-        setMessage(
           sharedViaOs
             ? "Encrypted workspace .repota backup sent via share sheet."
             : "Encrypted workspace .repota file downloaded. Check your 'Downloads' folder.",
         );
-
-        resetExportPasswordState();
-        setShowEmptyExportConfirm(false);
-
-        if (statusTimerRef.current !== null) {
-          window.clearTimeout(statusTimerRef.current);
-        }
-        statusTimerRef.current = window.setTimeout(() => {
-          statusTimerRef.current = null;
-          if (!isUnmountedRef.current) setStatus("idle");
-        }, 5000);
         return;
       }
 
@@ -556,31 +514,16 @@ export function DataBackup({
         is_demo: artifact.demoCount > 0 && artifact.realCount === 0,
       });
 
-      setStatus("success");
-      showToast(
+      finalizeSuccessfulExport(
         sharedViaOs
           ? "Encrypted backup shared! 🔒"
           : usePassword
             ? "Password-locked .repota file saved! Share via WhatsApp 🔒"
             : "Encrypted .repota file saved! Share via WhatsApp 🔒",
-        "success",
-      );
-      setMessage(
         sharedViaOs
           ? "Encrypted .repota backup sent via share sheet."
           : "Encrypted .repota file downloaded. Check your 'Downloads' folder.",
       );
-
-      resetExportPasswordState();
-      setShowEmptyExportConfirm(false);
-
-      if (statusTimerRef.current !== null) {
-        window.clearTimeout(statusTimerRef.current);
-      }
-      statusTimerRef.current = window.setTimeout(() => {
-        statusTimerRef.current = null;
-        if (!isUnmountedRef.current) setStatus("idle");
-      }, 5000);
     } catch (error) {
       setStatus("error");
       const errorMessage =
@@ -850,21 +793,11 @@ export function DataBackup({
           throw error;
         }
 
-        if (isRollbackIncomplete && !loadError) {
-          try {
-            localStorage.removeItem("repota_incomplete_rollback");
-          } catch {
-            // ignore
-          }
-        } else if (typeof clearIncompleteRollback === "function") {
-          clearIncompleteRollback();
-        } else {
-          try {
-            localStorage.removeItem("repota_incomplete_rollback");
-          } catch {
-            // ignore
-          }
-        }
+        clearIncompleteRollbackStorageFlag({
+          isRollbackIncomplete,
+          loadError,
+          clearIncompleteRollback,
+        });
 
         setStatus("success");
         showToast(
@@ -1054,21 +987,11 @@ export function DataBackup({
         throw error;
       }
 
-      if (isRollbackIncomplete && !loadError) {
-        try {
-          localStorage.removeItem("repota_incomplete_rollback");
-        } catch {
-          // ignore
-        }
-      } else if (typeof clearIncompleteRollback === "function") {
-        clearIncompleteRollback();
-      } else {
-        try {
-          localStorage.removeItem("repota_incomplete_rollback");
-        } catch {
-          // ignore
-        }
-      }
+      clearIncompleteRollbackStorageFlag({
+        isRollbackIncomplete,
+        loadError,
+        clearIncompleteRollback,
+      });
       setStatus("success");
       showToast("Class data loaded successfully!", "success");
 
@@ -1269,6 +1192,7 @@ export function DataBackup({
             setExportScope(nextScope);
             if (nextScope === "workspace") {
               userToggledIncludePhotosRef.current = false;
+              setWorkspaceScopeTick((tick) => tick + 1);
             }
           }}
           activeClassName={activeClassDisplayName}
@@ -1283,7 +1207,8 @@ export function DataBackup({
             setIncludeStudentPhotos(next);
           }}
           isEstimatingMedia={isEstimatingMedia}
-          estimatedMediaBytes={estimatedMediaBytes}
+          estimatedStudentPhotosBytes={estimatedStudentPhotosBytes}
+          estimatedTotalMediaBytes={estimatedTotalMediaBytes}
           isOverRamThreshold={isOverRamThreshold}
           disabled={isExporting || isImporting || isRecoveryBusy}
         />

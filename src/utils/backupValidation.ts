@@ -337,7 +337,9 @@ export function validateWorkspaceBackup(data: unknown): ValidatedWorkspaceBackup
   let warningCount = 0;
 
   for (const meta of envelope.workspaceIndex.classes) {
-    const classEntry = envelope.classes[meta.id];
+    const classEntry = Object.prototype.hasOwnProperty.call(envelope.classes, meta.id)
+      ? envelope.classes[meta.id]
+      : undefined;
     if (!classEntry) {
       throw new Error(
         `Workspace backup is missing data for class "${meta.name}" (${meta.id}).`,
@@ -404,7 +406,9 @@ export function createWorkspaceBackupPayload({
   const parsedIndex = workspaceIndexSchema.parse(workspaceIndex) as WorkspaceIndex;
   const normalizedClasses: Record<string, WorkspaceBackupClassData> = {};
   for (const meta of parsedIndex.classes) {
-    const entry = classes[meta.id];
+    const entry = Object.prototype.hasOwnProperty.call(classes, meta.id)
+      ? classes[meta.id]
+      : undefined;
     if (!entry) {
       throw new Error(
         `Cannot build workspace backup: missing data for class "${meta.name}" (${meta.id}).`,

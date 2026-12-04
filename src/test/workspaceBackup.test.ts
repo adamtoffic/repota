@@ -369,6 +369,20 @@ describe("Batch 2C: Full-Workspace .repota v2 Backup, Media Guard & Atomic Resto
     };
     expect(() => validateWorkspaceBackup(missingClass)).toThrow(/missing data for class/i);
 
+    // Object.prototype key (e.g. "constructor") in workspaceIndex without own property in classes throws
+    const protoKeyClass = {
+      ...validPayload,
+      workspaceIndex: {
+        ...index,
+        classes: [
+          index.classes[0],
+          { ...index.classes[1], id: "constructor", name: "Constructor Class" },
+        ],
+        levelGroups: [],
+      },
+    };
+    expect(() => validateWorkspaceBackup(protoKeyClass)).toThrow(/missing data for class/i);
+
     // Invalid student inside class B throws
     const badStudent = {
       ...validPayload,
