@@ -12,8 +12,9 @@ import { Edit2, Trash2, Printer, UserPlus, Upload, CameraOff } from "lucide-reac
 import type { ProcessedStudent, StudentRecord } from "../types";
 import { AddStudentModal } from "./AddStudentModal";
 import { ConfirmModal } from "./ConfirmModal";
-import { useSchoolSettings } from "../hooks/useSchoolData";
+import { useOptionalSchoolWorkspace, useSchoolSettings } from "../hooks/useSchoolData";
 import { triggerHaptic } from "../utils/iosInteraction";
+import { getPrintRouteSearch } from "../utils/printRouteSearch";
 import { getScoredSubjectCounts } from "../utils/studentValidation";
 import { Button } from "./ui";
 
@@ -50,6 +51,8 @@ function getPositionBadgeClass(position: string): string {
 interface MobileStudentCardProps {
   student: ProcessedStudent;
   isMockExam: boolean;
+  activeClassId?: string;
+  classCount: number;
   onEditStudent: (student: ProcessedStudent) => void;
   onDeleteRequest: (studentId: string) => void;
   virtualIndex?: number;
@@ -60,6 +63,8 @@ interface MobileStudentCardProps {
 function MobileStudentCard({
   student,
   isMockExam,
+  activeClassId,
+  classCount,
   onEditStudent,
   onDeleteRequest,
   virtualIndex,
@@ -131,7 +136,7 @@ function MobileStudentCard({
         {student.subjects.length > 0 && (
           <Link
             to="/print"
-            search={{ id: student.id }}
+            search={getPrintRouteSearch(activeClassId, classCount, student.id)}
             aria-label={`Print report for ${student.name}`}
             className="border-border bg-subtle text-secondary hover:bg-subtle/80 hover:text-main flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors"
             title="Print Report"
@@ -202,6 +207,9 @@ export function StudentList({
   const [internalAddOpen, setInternalAddOpen] = useState(false);
   const [studentToDelete, setStudentToDelete] = useState<string | null>(null);
   const settings = useSchoolSettings();
+  const workspace = useOptionalSchoolWorkspace();
+  const activeClassId = workspace?.activeClassId;
+  const classCount = workspace?.workspaceIndex.classes.length ?? 1;
   const isMockExam = settings.examType === "MOCK";
 
   const isAddOpen = isAddModalOpen ?? internalAddOpen;
@@ -286,6 +294,8 @@ export function StudentList({
               key={student.id}
               student={student}
               isMockExam={isMockExam}
+              activeClassId={activeClassId}
+              classCount={classCount}
               onEditStudent={onEditStudent}
               onDeleteRequest={setStudentToDelete}
             />
@@ -308,6 +318,8 @@ export function StudentList({
                   key={student.id}
                   student={student}
                   isMockExam={isMockExam}
+                  activeClassId={activeClassId}
+                  classCount={classCount}
                   onEditStudent={onEditStudent}
                   onDeleteRequest={setStudentToDelete}
                   virtualIndex={virtualCard.index}
@@ -443,7 +455,7 @@ export function StudentList({
                           {student.subjects.length > 0 && (
                             <Link
                               to="/print"
-                              search={{ id: student.id }}
+                              search={getPrintRouteSearch(activeClassId, classCount, student.id)}
                               onClick={(e) => e.stopPropagation()}
                               aria-label={`Print report for ${student.name}`}
                               className="text-secondary hover:bg-subtle hover:text-main rounded-lg p-2 transition-colors"

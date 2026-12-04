@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { DEFAULT_FACTORY_SETTINGS } from "../constants/defaultSettings";
 import { useToast } from "../hooks/useToast";
@@ -16,9 +16,11 @@ import {
   SchoolLifecycleContext,
   SchoolSettingsContext,
   SchoolStudentsContext,
+  SchoolWorkspaceContext,
   type SchoolActionsType,
   type SchoolContextType,
   type SchoolLifecycleType,
+  type SchoolWorkspaceType,
 } from "./SchoolContextDefinition";
 import {
   LOAD_TIMEOUT_MS,
@@ -40,8 +42,9 @@ import { useSchoolStorageLifecycle } from "./school/useSchoolStorageLifecycle";
 export { LOAD_TIMEOUT_MS, MIGRATION_WAIT_TIMEOUT_MS };
 
 /**
- * Root school state provider that coordinates storage hydration/sync lifecycle, student and
- * settings actions, and publishes both split slice contexts and the combined `SchoolContext`.
+ * Root school state provider that coordinates storage hydration/sync lifecycle, multi-class
+ * workspace state, student and settings actions, and publishes both split slice contexts
+ * and the combined `SchoolContext`.
  */
 export function SchoolProvider({
   children,
@@ -51,13 +54,20 @@ export function SchoolProvider({
   isLocked?: boolean;
 }) {
   const { showToast } = useToast();
+  const sbaSyncActionRef = useRef<(() => void) | null>(null);
+
   const {
     students,
     studentsRef,
     settings,
     settingsRef,
+    workspaceIndex,
+    workspaceIndexRef,
+    activeClassId,
+    isSwitchingClass,
     handleSetStudents,
     handleSetSettings,
+    markActiveClassDemoFlag,
     isDataLoaded,
     isStorageReady,
     loadStatus,
@@ -81,8 +91,21 @@ export function SchoolProvider({
     handleSetActiveRecoveryAction,
     waitForMigration,
     flushPendingWrites,
+    switchClass,
+    createClass,
+    renameClass,
+    deleteClass,
+    applySettingsToClasses,
+    importClassBackup,
+    clearAllDemoData,
+    registerBeforeClassSwitchFlush,
+    getActiveClassId,
     resetAllAppData,
-  } = useSchoolStorageLifecycle({ isLocked, showToast });
+  } = useSchoolStorageLifecycle({
+    isLocked,
+    showToast,
+    onRequestSbaSync: () => sbaSyncActionRef.current?.(),
+  });
 
   const restoreDefaults = useCallback(() => {
     handleSetSettings(DEFAULT_FACTORY_SETTINGS);
@@ -93,6 +116,9 @@ export function SchoolProvider({
     (student: StudentRecord, silent = false) => {
       const prevRealCount = studentsRef.current.filter((s) => !isDemoStudent(s)).length;
       handleSetStudents((prev) => [...prev, student]);
+      if (!isDemoStudent(student)) {
+        markActiveClassDemoFlag(false);
+      }
       if (!silent && student.name !== "New Student") {
         showToast(`Student "${student.name}" added successfully!`, "success");
         if (!isDemoStudent(student)) {
@@ -106,7 +132,7 @@ export function SchoolProvider({
         }
       }
     },
-    [handleSetStudents, settingsRef, showToast, studentsRef],
+    [handleSetStudents, markActiveClassDemoFlag, settingsRef, showToast, studentsRef],
   );
 
   const deleteStudent = useCallback(
@@ -178,11 +204,12 @@ export function SchoolProvider({
       return;
     }
     handleSetStudents([]);
+    markActiveClassDemoFlag(false);
     showToast(
       `Removed all ${count} student${count === 1 ? "" : "s"}. School settings were kept.`,
       "success",
     );
-  }, [handleSetStudents, showToast, studentsRef]);
+  }, [handleSetStudents, markActiveClassDemoFlag, showToast, studentsRef]);
 
   const updateClassNameForAll = useCallback(
     (newClassName: string) => {
@@ -225,6 +252,10 @@ export function SchoolProvider({
       showToast("All students already up to date", "info");
     }
   }, [handleSetStudents, settingsRef, showToast, studentsRef]);
+
+  useEffect(() => {
+    sbaSyncActionRef.current = syncSubjectComponentsFromSettings;
+  }, [syncSubjectComponentsFromSettings]);
 
   const batchUpdateStudents = useCallback(
     (updater: (prev: StudentRecord[]) => StudentRecord[], options?: { silent?: boolean }) => {
@@ -355,11 +386,19 @@ export function SchoolProvider({
 
   const loadDemoData = useCallback(async () => {
     const currentSettings = settingsRef.current;
+    const activeIdx = workspaceIndexRef.current.classes.findIndex(
+      (cls) => cls.id === workspaceIndexRef.current.activeClassId,
+    );
     const { createDemoStudents } = await import("../utils/demoData");
-    const demoStudents = createDemoStudents(currentSettings);
+    const demoStudents = createDemoStudents(currentSettings, {
+      streamIndex: activeIdx >= 0 ? activeIdx : 0,
+    });
     const existingCount = studentsRef.current.length;
     if (demoStudents.length > 0) {
       handleSetStudents((prev) => [...prev, ...demoStudents]);
+      if (existingCount === 0) {
+        markActiveClassDemoFlag(true);
+      }
       showToast(`${demoStudents.length} demo students loaded!`, "success");
       captureEvent("Loaded_Demo_Data", {
         school_level: currentSettings.level || "unknown",
@@ -369,7 +408,7 @@ export function SchoolProvider({
         is_empty_workspace: existingCount === 0,
       });
     }
-  }, [handleSetStudents, settingsRef, showToast, studentsRef]);
+  }, [handleSetStudents, markActiveClassDemoFlag, settingsRef, showToast, studentsRef, workspaceIndexRef]);
 
   const checkDuplicateName = useCallback(
     (name: string): boolean => {
@@ -449,32 +488,50 @@ export function SchoolProvider({
       setActiveRecoveryAction: handleSetActiveRecoveryAction,
       waitForMigration,
       flushPendingWrites,
+      switchClass,
+      createClass,
+      renameClass,
+      deleteClass,
+      applySettingsToClasses,
+      importClassBackup,
+      clearAllDemoData,
+      registerBeforeClassSwitchFlush,
+      getActiveClassId,
     }),
     [
       addStudent,
       applySbaConfig,
+      applySettingsToClasses,
       autoGenerateRemarks,
       batchUpdateStudents,
       checkDuplicateName,
+      clearAllDemoData,
       clearAllScores,
       clearAllStudents,
       clearIncompleteRollback,
       clearStudentScores,
+      createClass,
+      deleteClass,
       deletePendingStudents,
       deleteStudent,
       detectComponentMismatches,
       flushPendingWrites,
+      getActiveClassId,
       handleSetActiveRecoveryAction,
       handleSetSettings,
+      importClassBackup,
       loadDemoData,
       markIncompleteRollback,
       openStartFreshConfirm,
+      registerBeforeClassSwitchFlush,
       removeAllStudentPhotos,
+      renameClass,
       resetAllAppData,
       restoreDefaults,
       resumePersistence,
       retryLoad,
       suspendPersistence,
+      switchClass,
       syncClassSubjectsAndSba,
       syncSubjectComponentsFromSettings,
       updateAssessmentWeights,
@@ -511,38 +568,53 @@ export function SchoolProvider({
     ],
   );
 
+  const workspaceValue = useMemo<SchoolWorkspaceType>(() => {
+    const activeClassMeta =
+      workspaceIndex.classes.find((cls) => cls.id === activeClassId) ?? workspaceIndex.classes[0];
+    return {
+      workspaceIndex,
+      activeClassId: activeClassMeta.id,
+      activeClassMeta,
+      isSwitchingClass,
+    };
+  }, [activeClassId, isSwitchingClass, workspaceIndex]);
+
   const combinedContextValue = useMemo<SchoolContextType>(
     () => ({
       students: processedStudents,
       settings,
+      workspaceIndex,
+      activeClassId,
       ...actionsValue,
       ...lifecycleValue,
     }),
-    [actionsValue, lifecycleValue, processedStudents, settings],
+    [actionsValue, activeClassId, lifecycleValue, processedStudents, settings, workspaceIndex],
   );
 
   return (
     <SchoolActionsContext.Provider value={actionsValue}>
-      <SchoolSettingsContext.Provider value={settings}>
-        <SchoolStudentsContext.Provider value={processedStudents}>
-          <SchoolLifecycleContext.Provider value={lifecycleValue}>
-            <SchoolContext.Provider value={combinedContextValue}>
-              {children}
-              <ConfirmModal
-                isOpen={showFreshConfirm}
-                title="Start fresh?"
-                message="This replaces any saved data on this device. Restore a backup first if you need it."
-                confirmText="Start fresh"
-                cancelText="Cancel"
-                isDangerous
-                onConfirm={startFresh}
-                onCancel={cancelStartFreshConfirm}
-                onClose={closeStartFreshConfirm}
-              />
-            </SchoolContext.Provider>
-          </SchoolLifecycleContext.Provider>
-        </SchoolStudentsContext.Provider>
-      </SchoolSettingsContext.Provider>
+      <SchoolWorkspaceContext.Provider value={workspaceValue}>
+        <SchoolSettingsContext.Provider value={settings}>
+          <SchoolStudentsContext.Provider value={processedStudents}>
+            <SchoolLifecycleContext.Provider value={lifecycleValue}>
+              <SchoolContext.Provider value={combinedContextValue}>
+                {children}
+                <ConfirmModal
+                  isOpen={showFreshConfirm}
+                  title="Start fresh?"
+                  message="This replaces any saved data on this device. Restore a backup first if you need it."
+                  confirmText="Start fresh"
+                  cancelText="Cancel"
+                  isDangerous
+                  onConfirm={startFresh}
+                  onCancel={cancelStartFreshConfirm}
+                  onClose={closeStartFreshConfirm}
+                />
+              </SchoolContext.Provider>
+            </SchoolLifecycleContext.Provider>
+          </SchoolStudentsContext.Provider>
+        </SchoolSettingsContext.Provider>
+      </SchoolWorkspaceContext.Provider>
     </SchoolActionsContext.Provider>
   );
 }

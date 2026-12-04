@@ -5,16 +5,19 @@ import {
   SchoolLifecycleContext,
   SchoolSettingsContext,
   SchoolStudentsContext,
+  SchoolWorkspaceContext,
   type SchoolActionsType,
   type SchoolContextType,
   type SchoolLifecycleType,
+  type SchoolWorkspaceType,
 } from "../context/SchoolContextDefinition";
+import { createDefaultWorkspaceIndex } from "../schemas/workspaceSchema";
 import type { ProcessedStudent, SchoolSettings } from "../types";
 
 /**
  * Subscribes to the full combined `SchoolContext` (re-renders when students, settings, or
  * lifecycle state change). Prefer `useSchoolStudents`, `useSchoolSettings`, `useSchoolActions`,
- * or `useSchoolLifecycle` in leaf components to avoid unnecessary re-renders.
+ * `useSchoolLifecycle`, or `useSchoolWorkspace` in leaf components to avoid unnecessary re-renders.
  */
 export function useSchoolData(): SchoolContextType {
   const context = useContext(SchoolContext);
@@ -80,4 +83,46 @@ export function useOptionalSchoolLifecycle(): SchoolLifecycleType | undefined {
   const slice = useContext(SchoolLifecycleContext);
   const fallback = useContext(SchoolContext);
   return slice ?? fallback;
+}
+
+function buildWorkspaceSliceFromFallback(fallback: SchoolContextType): SchoolWorkspaceType {
+  const workspaceIndex =
+    fallback.workspaceIndex ??
+    createDefaultWorkspaceIndex(fallback.settings, fallback.students.length);
+  const activeClassId = fallback.activeClassId ?? workspaceIndex.activeClassId;
+  const activeClassMeta =
+    workspaceIndex.classes.find((cls) => cls.id === activeClassId) ?? workspaceIndex.classes[0];
+  return {
+    workspaceIndex,
+    activeClassId: activeClassMeta.id,
+    activeClassMeta,
+    isSwitchingClass: false,
+  };
+}
+
+/**
+ * Subscribes only to multi-class workspace metadata (`workspaceIndex`, `activeClassId`,
+ * `activeClassMeta`, `isSwitchingClass`); synthesizes a default single-class slice under legacy `SchoolContext.Provider` mocks.
+ */
+export function useSchoolWorkspace(): SchoolWorkspaceType {
+  const slice = useContext(SchoolWorkspaceContext);
+  if (slice !== undefined) return slice;
+  const fallback = use(SchoolContext);
+  if (fallback !== undefined) return buildWorkspaceSliceFromFallback(fallback);
+  throw new Error("useSchoolWorkspace must be used within a SchoolProvider");
+}
+
+/**
+ * Optionally reads multi-class workspace state without throwing outside `SchoolProvider`.
+ * Returns `undefined` under legacy `SchoolContext.Provider` mocks that omit `workspaceIndex`
+ * so legacy single-class tests and standalone chrome (`PageHeader`) stay isolated.
+ */
+export function useOptionalSchoolWorkspace(): SchoolWorkspaceType | undefined {
+  const slice = useContext(SchoolWorkspaceContext);
+  const fallback = useContext(SchoolContext);
+  if (slice !== undefined) return slice;
+  if (fallback?.workspaceIndex) {
+    return buildWorkspaceSliceFromFallback(fallback);
+  }
+  return undefined;
 }

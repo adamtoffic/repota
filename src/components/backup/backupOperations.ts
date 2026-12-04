@@ -50,12 +50,14 @@ export async function buildEncryptedBackupArtifact({
   usePassword,
   password,
   passwordHint,
+  sourceClassId,
 }: {
   parsedStudents: unknown[];
   parsedSettings: Record<string, unknown>;
   usePassword: boolean;
   password: string;
   passwordHint: string;
+  sourceClassId?: string;
 }): Promise<{
   blob: Blob;
   fileName: string;
@@ -64,7 +66,7 @@ export async function buildEncryptedBackupArtifact({
   demoCount: number;
   realCount: number;
 }> {
-  const backup = createBackupPayload(parsedStudents, parsedSettings);
+  const backup = createBackupPayload(parsedStudents, parsedSettings, sourceClassId);
   const finalData =
     usePassword && password
       ? await encryptBackupFile(backup, password, passwordHint || undefined)

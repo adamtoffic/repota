@@ -158,8 +158,8 @@ export function getRuntimeAnalyticsContext(): RuntimeAnalyticsContext {
 }
 
 /**
- * Strips the student `id` query parameter from `/print?id=...` URLs so
- * per-student print previews do not fragment `$current_url` or leak IDs.
+ * Strips the student `id` and workspace `classId` query parameters from `/print` URLs so
+ * per-student or pinned-class print previews do not fragment `$current_url` or leak IDs.
  */
 export function sanitizePostHogUrl(rawUrl: unknown): unknown {
   if (typeof rawUrl !== "string" || !rawUrl.trim()) {
@@ -167,8 +167,12 @@ export function sanitizePostHogUrl(rawUrl: unknown): unknown {
   }
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.pathname === "/print" && parsed.searchParams.has("id")) {
+    if (
+      parsed.pathname === "/print" &&
+      (parsed.searchParams.has("id") || parsed.searchParams.has("classId"))
+    ) {
       parsed.searchParams.delete("id");
+      parsed.searchParams.delete("classId");
       return parsed.toString();
     }
     return rawUrl;

@@ -1172,6 +1172,88 @@ export const deleteClassStorage = async (classId: string): Promise<boolean> => {
   });
 };
 
+function isNonDefaultClassMediaKey(mediaKey: string): boolean {
+  if (mediaKey.startsWith(STUDENT_PHOTO_PREFIX)) {
+    return mediaKey.slice(STUDENT_PHOTO_PREFIX.length).includes(":");
+  }
+  if (mediaKey.startsWith(SETTINGS_MEDIA_PREFIX)) {
+    return mediaKey.slice(SETTINGS_MEDIA_PREFIX.length).includes(":");
+  }
+  return false;
+}
+
+function isNonDefaultWorkspaceAppKey(key: string): boolean {
+  return (
+    key === IDB_KEYS.WORKSPACE_INDEX ||
+    key.startsWith(IDB_KEY_PREFIXES.CLASS_STUDENTS) ||
+    key.startsWith(IDB_KEY_PREFIXES.CLASS_SETTINGS)
+  );
+}
+
+/**
+ * Deletes `ges_v2_workspace_index`, every non-default `ges_v2_class_*` entry, and every
+ * non-default class's scoped `media-blobs` entries without touching `"default"` keys or
+ * localStorage PIN/theme preferences. Used during recovery `startFresh` and full app reset
+ * so orphaned classes from a corrupted workspace index never remain in storage.
+ */
+export const deleteAllWorkspaceEntries = (): Promise<boolean> =>
+  enqueueWrite(async () => {
+    try {
+      const deletedKeys: string[] = [IDB_KEYS.WORKSPACE_INDEX];
+      const activeDb = await ensureDbConnection();
+      if (activeDb) {
+        await runWithIdbReconnect(async (database) => {
+          const hasMediaStore = database.objectStoreNames.contains(MEDIA_STORE_NAME);
+          const storeNames = hasMediaStore ? [STORE_NAME, MEDIA_STORE_NAME] : [STORE_NAME];
+          const tx = database.transaction(storeNames as ("app-data" | "media-blobs")[], "readwrite");
+          const appStore = tx.objectStore(STORE_NAME);
+          const appKeys = await appStore.getAllKeys();
+          for (const key of appKeys) {
+            if (typeof key === "string" && isNonDefaultWorkspaceAppKey(key)) {
+              await appStore.delete(key);
+              if (!deletedKeys.includes(key)) {
+                deletedKeys.push(key);
+              }
+            }
+          }
+
+          const deletedMediaKeys: string[] = [];
+          if (hasMediaStore) {
+            const mediaStore = tx.objectStore(MEDIA_STORE_NAME);
+            const mediaKeys = await mediaStore.getAllKeys();
+            for (const mediaKey of mediaKeys) {
+              if (typeof mediaKey === "string" && isNonDefaultClassMediaKey(mediaKey)) {
+                await mediaStore.delete(mediaKey);
+                deletedMediaKeys.push(mediaKey);
+              }
+            }
+          }
+
+          await tx.done;
+
+          for (const mediaKey of deletedMediaKeys) {
+            blobMemoryCache.delete(mediaKey);
+          }
+        });
+      } else {
+        for (const key of Object.keys(localStorage)) {
+          if (isNonDefaultWorkspaceAppKey(key)) {
+            localStorage.removeItem(key);
+            if (!deletedKeys.includes(key)) {
+              deletedKeys.push(key);
+            }
+          }
+        }
+      }
+
+      notifyStorageUpdated(deletedKeys);
+      return true;
+    } catch (error) {
+      console.error("Failed to delete workspace entries:", error);
+      return false;
+    }
+  });
+
 /**
  * Clear all data from storage (use with caution!)
  */

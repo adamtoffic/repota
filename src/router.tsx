@@ -14,6 +14,7 @@ import { Dashboard } from "./pages/Dashboard";
 import { PageLoader } from "./components/PageLoader";
 import { DataGate } from "./components/DataGate";
 import { AppShell } from "./components/navigation/AppShell";
+import { isValidWorkspaceClassId } from "./schemas/workspaceSchema";
 import { lazyWithRetry } from "./utils/lazyWithRetry";
 import {
   CHUNK_RELOAD_KEY,
@@ -220,10 +221,12 @@ const printRoute = createRoute({
       <PrintPreview />
     </DataGate>
   ),
-  // This tells TypeScript: "Hey, we accept an optional 'id' in the URL"
-  validateSearch: (search: Record<string, unknown>): { id?: string } => {
+  // Accepts optional student 'id' and workspace 'classId' so open print tabs stay pinned across class switches
+  validateSearch: (search: Record<string, unknown>): { id?: string; classId?: string } => {
+    const rawClassId = typeof search.classId === "string" ? search.classId : undefined;
     return {
-      id: (search.id as string) || undefined,
+      id: typeof search.id === "string" && search.id ? search.id : undefined,
+      classId: rawClassId && isValidWorkspaceClassId(rawClassId) ? rawClassId : undefined,
     };
   },
 });

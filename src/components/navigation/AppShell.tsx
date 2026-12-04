@@ -15,6 +15,7 @@ import {
   Sun,
 } from "lucide-react";
 import {
+  useOptionalSchoolWorkspace,
   useSchoolLifecycle,
   useSchoolSettings,
   useSchoolStudents,
@@ -22,10 +23,12 @@ import {
 import { useEditableInputFocused } from "../../hooks/useEditableInputFocused";
 import { useTheme } from "../../hooks/useTheme";
 import { triggerHaptic } from "../../utils/iosInteraction";
+import { getPrintRouteSearch } from "../../utils/printRouteSearch";
 import { AutoSaveIndicator } from "../AutoSaveIndicator";
 import { Footer } from "../Footer";
 import { PageLoader } from "../PageLoader";
 import { RepotaLogo } from "../ui/RepotaLogo";
+import { ClassSwitcher } from "../workspace/ClassSwitcher";
 
 interface AppShellProps {
   children: ReactNode;
@@ -138,6 +141,7 @@ const THEME_OPTIONS = [
 
 export function AppShell({ children }: AppShellProps) {
   const settings = useSchoolSettings();
+  const workspace = useOptionalSchoolWorkspace();
   const { preference, setTheme } = useTheme();
   const pathname = useLocation({ select: (location) => location.pathname });
 
@@ -185,11 +189,7 @@ export function AppShell({ children }: AppShellProps) {
               </p>
             </div>
           </div>
-          {settings.className && (
-            <div className="mt-3 inline-flex max-w-full items-center rounded-full border border-amber-300/70 bg-amber-50/90 px-2.5 py-0.5 text-xs font-semibold text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300">
-              <span className="truncate">{settings.className}</span>
-            </div>
-          )}
+          <ClassSwitcher variant="sidebar" />
         </div>
 
         <nav aria-label="Primary navigation" className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
@@ -272,6 +272,10 @@ export function AppShell({ children }: AppShellProps) {
 
           <Link
             to="/print"
+            search={getPrintRouteSearch(
+              workspace?.activeClassId,
+              workspace?.workspaceIndex.classes.length ?? 1,
+            )}
             className="bg-primary hover:bg-primary/90 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
           >
             <Printer className="h-4 w-4 shrink-0" />

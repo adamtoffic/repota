@@ -2,6 +2,7 @@ import { z } from "zod";
 import { IDB_KEYS, type StorageLoadResult } from "./idbStorage";
 import { studentRecordSchema } from "../schemas/studentSchema";
 import { schoolSettingsSchema } from "../schemas/settingsSchema";
+import { isValidWorkspaceClassId } from "../schemas/workspaceSchema";
 import { DEFAULT_SETTINGS as BASE_DEFAULT_SETTINGS } from "../constants/defaultSettings";
 
 const compatibleSubjectSchema = z.object({
@@ -153,6 +154,7 @@ export type ValidatedBackup = {
   students: unknown[];
   settings: Record<string, unknown>;
   warningCount: number;
+  sourceClassId?: string;
 };
 
 /**
@@ -184,7 +186,7 @@ export function validateBackup(data: unknown) {
   if (!data || typeof data !== "object") {
     throw new Error("Backup must be a JSON object.");
   }
-  const backup = data as { students?: unknown; settings?: unknown };
+  const backup = data as { students?: unknown; settings?: unknown; sourceClassId?: unknown };
   if (!Array.isArray(backup.students)) {
     throw new Error("Backup students must be an array.");
   }
@@ -198,17 +200,27 @@ export function validateBackup(data: unknown) {
     throw new Error("Backup settings must be an object.");
   }
   const settings = mergeSettings(backup.settings as Record<string, unknown>);
+  const sourceClassId =
+    typeof backup.sourceClassId === "string" && isValidWorkspaceClassId(backup.sourceClassId)
+      ? backup.sourceClassId
+      : undefined;
   return {
     students: backup.students,
     settings,
     warningCount: countUnusualValues(backup.students, settings),
+    ...(sourceClassId ? { sourceClassId } : {}),
   } satisfies ValidatedBackup;
 }
 
-export function createBackupPayload(students: unknown[], settings: Record<string, unknown>) {
+export function createBackupPayload(
+  students: unknown[],
+  settings: Record<string, unknown>,
+  sourceClassId?: string,
+) {
   return {
     version: "1.0",
     exportDate: new Date().toISOString(),
+    ...(sourceClassId && isValidWorkspaceClassId(sourceClassId) ? { sourceClassId } : {}),
     students,
     settings,
   };
@@ -232,10 +244,19 @@ export async function importBackupAtomically(
   allowUnreadableCurrent = false,
   remove: (key: string) => Promise<boolean> = async () => false,
   saveBatch?: (entries: Array<{ key: string; value: unknown }>) => Promise<boolean>,
+  options?: {
+    studentsKey?: string;
+    settingsKey?: string;
+    extraEntries?: Array<{ key: string; value: unknown }>;
+  },
 ) {
   const validated = validateBackup(backup);
-  const previousStudents = await load<unknown[]>(IDB_KEYS.STUDENTS);
-  const previousSettings = await load<Record<string, unknown>>(IDB_KEYS.SETTINGS);
+  const studentsKey = options?.studentsKey ?? IDB_KEYS.STUDENTS;
+  const settingsKey = options?.settingsKey ?? IDB_KEYS.SETTINGS;
+  const extraEntries = options?.extraEntries ?? [];
+
+  const previousStudents = await load<unknown[]>(studentsKey);
+  const previousSettings = await load<Record<string, unknown>>(settingsKey);
   if (
     !allowUnreadableCurrent &&
     (previousStudents.status === "error" || previousSettings.status === "error")
@@ -246,8 +267,9 @@ export async function importBackupAtomically(
     let saved = false;
     try {
       saved = await saveBatch([
-        { key: IDB_KEYS.STUDENTS, value: validated.students },
-        { key: IDB_KEYS.SETTINGS, value: validated.settings },
+        { key: studentsKey, value: validated.students },
+        { key: settingsKey, value: validated.settings },
+        ...extraEntries,
       ]);
     } catch (error) {
       throw new IncompleteRollbackError({ cause: error });
@@ -255,16 +277,30 @@ export async function importBackupAtomically(
     if (saved) return;
     throw new Error("Import failed; nothing was changed.");
   }
-  if (!(await save(IDB_KEYS.STUDENTS, validated.students))) {
+  if (!(await save(studentsKey, validated.students))) {
     throw new Error("Students could not be saved; nothing was changed.");
   }
   let settingsSaved = false;
   try {
-    settingsSaved = await save(IDB_KEYS.SETTINGS, validated.settings);
+    settingsSaved = await save(settingsKey, validated.settings);
   } catch {
     settingsSaved = false;
   }
-  if (settingsSaved) return;
+  if (settingsSaved) {
+    let allExtraSaved = true;
+    for (const extra of extraEntries) {
+      try {
+        if (!(await save(extra.key, extra.value))) {
+          allExtraSaved = false;
+          break;
+        }
+      } catch {
+        allExtraSaved = false;
+        break;
+      }
+    }
+    if (allExtraSaved) return;
+  }
 
   if (previousStudents.status === "error" || previousSettings.status === "error") {
     throw new IncompleteRollbackError();
@@ -273,8 +309,8 @@ export async function importBackupAtomically(
   try {
     restoredStudents =
       previousStudents.status === "found"
-        ? await save(IDB_KEYS.STUDENTS, previousStudents.value)
-        : await remove(IDB_KEYS.STUDENTS);
+        ? await save(studentsKey, previousStudents.value)
+        : await remove(studentsKey);
   } catch {
     restoredStudents = false;
   }
@@ -282,12 +318,12 @@ export async function importBackupAtomically(
   try {
     restoredSettings =
       previousSettings.status === "found"
-        ? await save(IDB_KEYS.SETTINGS, previousSettings.value)
-        : await remove(IDB_KEYS.SETTINGS);
+        ? await save(settingsKey, previousSettings.value)
+        : await remove(settingsKey);
   } catch {
     restoredSettings = false;
   }
-  if (restoredStudents && restoredSettings) {
+  if (restoredStudents && restoredSettings && (!settingsSaved || extraEntries.length === 0)) {
     throw new Error("Import failed; nothing was changed.");
   }
   throw new IncompleteRollbackError();

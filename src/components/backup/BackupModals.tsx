@@ -1,10 +1,24 @@
 import { useId, useRef } from "react";
 import { createPortal } from "react-dom";
-import { Eye, EyeOff, Lock, X } from "lucide-react";
+import { Eye, EyeOff, FolderInput, Lock, X } from "lucide-react";
 import { useDialogA11y } from "../../hooks/useDialogA11y";
+import type { ClassWorkspaceMeta } from "../../types";
+import type { SingleClassImportMode } from "../../utils/workspaceImportMatcher";
 import { ConfirmModal } from "../ConfirmModal";
 import { Input } from "../ui";
 import { Modal } from "../ui/Modal";
+
+export interface WorkspaceImportModalOptions {
+  matchedClass: ClassWorkspaceMeta | null;
+  matchReason: "source_id" | "class_identity" | null;
+  activeClassName: string;
+  selectedMode: SingleClassImportMode;
+  onSelectMode: (mode: SingleClassImportMode) => void;
+  incomingClassName: string;
+  incomingLevel: string;
+  incomingAcademicYear: string;
+  incomingTerm: string;
+}
 
 interface BackupModalsProps {
   showReloadOverlay: boolean;
@@ -15,6 +29,7 @@ interface BackupModalsProps {
     currentCount: number;
     warningCount: number;
   };
+  workspaceImport?: WorkspaceImportModalOptions | null;
   isImporting: boolean;
   onCloseImportModal: () => void;
   onConfirmImport: () => void;
@@ -48,6 +63,7 @@ export function BackupModals({
   showReloadOverlay,
   showImportModal,
   importStats,
+  workspaceImport,
   isImporting,
   onCloseImportModal,
   onConfirmImport,
@@ -122,16 +138,193 @@ export function BackupModals({
           ? createPortal(reloadOverlayContent, document.body)
           : reloadOverlayContent)}
 
-      <ConfirmModal
-        isOpen={showImportModal}
-        title="Load New Class Data?"
-        message={`You are about to load "${importStats.school}" (${importStats.count} students). This will replace ${importStats.currentCount} current students on this device.${importStats.warningCount > 0 ? ` ${importStats.warningCount} values look unusual and will be imported as-is.` : ""}`}
-        confirmText={isImporting ? "Loading..." : "Yes, Load File"}
-        cancelText="Cancel"
-        isDangerous={true}
-        onClose={onCloseImportModal}
-        onConfirm={onConfirmImport}
-      />
+      {workspaceImport ? (
+        <Modal
+          isOpen={showImportModal}
+          onClose={onCloseImportModal}
+          closeOnBackdrop={!isImporting}
+          closeOnEscape={!isImporting}
+          ariaLabelledBy={importTitleId}
+          className="max-h-[90dvh] max-w-md overflow-y-auto"
+        >
+          <div className="p-5 sm:p-6">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-lg bg-blue-100 p-2 dark:bg-blue-950/60">
+                  <FolderInput className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+                </div>
+                <h3 id={importTitleId} className="text-main text-lg font-bold" data-record="true">
+                  Import Class Backup
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={onCloseImportModal}
+                disabled={isImporting}
+                aria-label="Close modal"
+                className="text-muted hover:bg-subtle hover:text-main rounded-lg p-1"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="border-border bg-subtle/60 mb-4 rounded-xl border p-3 text-xs">
+              <p className="text-main font-bold">
+                {importStats.school} &mdash; {workspaceImport.incomingClassName || "Class"}
+              </p>
+              <p className="text-muted mt-0.5">
+                {workspaceImport.incomingLevel} &middot; {workspaceImport.incomingAcademicYear}{" "}
+                &middot; {workspaceImport.incomingTerm} &middot; {importStats.count} student
+                {importStats.count === 1 ? "" : "s"}
+              </p>
+              {importStats.warningCount > 0 && (
+                <p className="mt-1.5 font-semibold text-amber-700 dark:text-amber-300">
+                  {importStats.warningCount} value{importStats.warningCount === 1 ? "" : "s"} look
+                  unusual and will be imported as-is.
+                </p>
+              )}
+            </div>
+
+            <div role="radiogroup" aria-label="Import destination" className="space-y-2">
+              {workspaceImport.matchedClass && (
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${
+                    workspaceImport.selectedMode === "update_existing"
+                      ? "border-primary bg-primary/5 dark:bg-primary/15"
+                      : "border-border hover:bg-subtle"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="workspace-import-mode"
+                    checked={workspaceImport.selectedMode === "update_existing"}
+                    onChange={() => workspaceImport.onSelectMode("update_existing")}
+                    className="accent-primary mt-0.5 h-4 w-4 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-main text-xs font-bold">
+                      Update existing class: {workspaceImport.matchedClass.name} (keeps LevelGroup
+                      links)
+                    </p>
+                    <p className="text-muted mt-0.5 text-[11px]">
+                      {workspaceImport.matchReason === "source_id"
+                        ? "Matched by class backup ID. Replaces this class's roster and settings cleanly."
+                        : "Matched by class name, level, term, and year. Preserves LevelGroup memberships."}
+                    </p>
+                  </div>
+                </label>
+              )}
+
+              <label
+                className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${
+                  workspaceImport.selectedMode === "new_class"
+                    ? "border-primary bg-primary/5 dark:bg-primary/15"
+                    : "border-border hover:bg-subtle"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="workspace-import-mode"
+                  checked={workspaceImport.selectedMode === "new_class"}
+                  onChange={() => workspaceImport.onSelectMode("new_class")}
+                  className="accent-primary mt-0.5 h-4 w-4 shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-main text-xs font-bold" data-record="true">
+                    Import as a new class
+                  </p>
+                  <p className="text-muted mt-0.5 text-[11px]">
+                    Adds this class alongside your existing classes without overwriting any current
+                    data.
+                  </p>
+                </div>
+              </label>
+
+              <label
+                className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${
+                  workspaceImport.selectedMode === "replace_current"
+                    ? "border-red-500 bg-red-50/70 dark:bg-red-950/30"
+                    : "border-border hover:bg-subtle"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="workspace-import-mode"
+                  checked={workspaceImport.selectedMode === "replace_current"}
+                  onChange={() => workspaceImport.onSelectMode("replace_current")}
+                  className="accent-primary mt-0.5 h-4 w-4 shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-main text-xs font-bold">
+                    Replace current class ({workspaceImport.activeClassName})
+                  </p>
+                  <p className="text-muted mt-0.5 text-[11px]">
+                    Overwrites {importStats.currentCount} current student
+                    {importStats.currentCount === 1 ? "" : "s"} in the active class.
+                  </p>
+                </div>
+              </label>
+
+              <label className="border-border bg-subtle/40 flex cursor-not-allowed items-start gap-3 rounded-xl border p-3 opacity-60">
+                <input
+                  type="radio"
+                  name="workspace-import-mode"
+                  disabled
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-secondary text-xs font-bold" data-record="true">
+                    Save to Term History (Coming in v2.4)
+                  </p>
+                  <p className="text-muted mt-0.5 text-[11px]">
+                    Archive past-term backups directly into longitudinal term snapshots.
+                  </p>
+                </div>
+              </label>
+            </div>
+
+            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={onCloseImportModal}
+                disabled={isImporting}
+                className="border-border-strong bg-surface text-secondary hover:bg-subtle rounded-lg border px-4 py-2 text-sm font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={onConfirmImport}
+                disabled={isImporting}
+                className={`rounded-lg px-4 py-2 text-sm font-bold text-white disabled:opacity-50 ${
+                  workspaceImport.selectedMode === "replace_current"
+                    ? "bg-red-600 hover:bg-red-700"
+                    : "bg-primary hover:bg-primary/90"
+                }`}
+              >
+                {isImporting
+                  ? "Importing..."
+                  : workspaceImport.selectedMode === "update_existing"
+                    ? "Update Class"
+                    : workspaceImport.selectedMode === "new_class"
+                      ? "Import as New Class"
+                      : "Replace Current Class"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      ) : (
+        <ConfirmModal
+          isOpen={showImportModal}
+          title="Load New Class Data?"
+          message={`You are about to load "${importStats.school}" (${importStats.count} students). This will replace ${importStats.currentCount} current students on this device.${importStats.warningCount > 0 ? ` ${importStats.warningCount} values look unusual and will be imported as-is.` : ""}`}
+          confirmText={isImporting ? "Loading..." : "Yes, Load File"}
+          cancelText="Cancel"
+          isDangerous={true}
+          onClose={onCloseImportModal}
+          onConfirm={onConfirmImport}
+        />
+      )}
 
       <ConfirmModal
         isOpen={showEmptyExportConfirm}

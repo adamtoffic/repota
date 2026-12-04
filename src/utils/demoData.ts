@@ -1,7 +1,87 @@
-import type { SavedSubject, SchoolSettings, StudentRecord } from "../types";
+import type { FeeStatus, SavedSubject, SchoolLevel, SchoolSettings, StudentRecord } from "../types";
 
 /** Prefix shared by sample student IDs created by `loadDemoData`. */
 export const DEMO_STUDENT_PREFIX = "demo-";
+
+interface DemoStudentSeed {
+  name: string;
+  gender: "Male" | "Female";
+  classRange: [number, number];
+  examRange: [number, number];
+  attendancePresent: number;
+  birthMonth: string;
+  birthDay: string;
+  conduct: string;
+  interest: string;
+  feeStatus: FeeStatus;
+  feeArrears: number;
+}
+
+/**
+ * Three distinct Ghanaian name pools (Streams A, B, C) with realistic score bands:
+ * high achievers (82%-96%), average (60%-80%), borderline (48%-56%), and at-risk/failing (28%-45%).
+ */
+const DEMO_STREAM_POOLS: DemoStudentSeed[][] = [
+  // Stream A
+  [
+    { name: "Kwame Mensah", gender: "Male", classRange: [0.76, 0.92], examRange: [0.74, 0.9], attendancePresent: 66, birthMonth: "02", birthDay: "14", conduct: "Respectful and attentive", interest: "Mathematics & Quiz Club", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Ama Asante", gender: "Female", classRange: [0.84, 0.98], examRange: [0.86, 0.98], attendancePresent: 69, birthMonth: "05", birthDay: "09", conduct: "Exemplary leadership", interest: "Science & Debate", feeStatus: "SCHOLARSHIP", feeArrears: 0 },
+    { name: "Kofi Owusu", gender: "Male", classRange: [0.5, 0.62], examRange: [0.46, 0.58], attendancePresent: 61, birthMonth: "08", birthDay: "21", conduct: "Polite but needs focus", interest: "Football", feeStatus: "PART_PAID", feeArrears: 180 },
+    { name: "Abena Boateng", gender: "Female", classRange: [0.82, 0.96], examRange: [0.84, 0.96], attendancePresent: 70, birthMonth: "01", birthDay: "27", conduct: "Diligent and helpful", interest: "Reading & Drama", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Yaw Adomako", gender: "Male", classRange: [0.3, 0.44], examRange: [0.28, 0.42], attendancePresent: 52, birthMonth: "11", birthDay: "03", conduct: "Needs closer supervision", interest: "Athletics", feeStatus: "OWING", feeArrears: 350 },
+    { name: "Efua Appiah", gender: "Female", classRange: [0.78, 0.92], examRange: [0.76, 0.9], attendancePresent: 67, birthMonth: "04", birthDay: "18", conduct: "Very cooperative", interest: "Creative Arts", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Kwabena Darko", gender: "Male", classRange: [0.62, 0.78], examRange: [0.64, 0.78], attendancePresent: 65, birthMonth: "07", birthDay: "12", conduct: "Calm and steady", interest: "Computing", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Akosua Frimpong", gender: "Female", classRange: [0.88, 1], examRange: [0.86, 0.98], attendancePresent: 70, birthMonth: "09", birthDay: "05", conduct: "Disciplined and bright", interest: "STEM & Robotics", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Kwesi Osei", gender: "Male", classRange: [0.48, 0.56], examRange: [0.48, 0.56], attendancePresent: 59, birthMonth: "06", birthDay: "29", conduct: "Shows steady effort", interest: "Music & Drums", feeStatus: "PART_PAID", feeArrears: 220 },
+    { name: "Adwoa Agyeman", gender: "Female", classRange: [0.68, 0.84], examRange: [0.66, 0.82], attendancePresent: 64, birthMonth: "10", birthDay: "16", conduct: "Respectful", interest: "Cultural Dance", feeStatus: "PAID", feeArrears: 0 },
+  ],
+  // Stream B
+  [
+    { name: "Kojo Antwi", gender: "Male", classRange: [0.8, 0.94], examRange: [0.82, 0.95], attendancePresent: 68, birthMonth: "03", birthDay: "11", conduct: "Industrious and polite", interest: "Chess & Maths", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Esi Quansah", gender: "Female", classRange: [0.66, 0.8], examRange: [0.64, 0.79], attendancePresent: 65, birthMonth: "06", birthDay: "04", conduct: "Cheerful and cooperative", interest: "Choir", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Fiifi Tetteh", gender: "Male", classRange: [0.34, 0.46], examRange: [0.3, 0.44], attendancePresent: 54, birthMonth: "12", birthDay: "19", conduct: "Requires extra coaching", interest: "Table Tennis", feeStatus: "OWING", feeArrears: 420 },
+    { name: "Naa Lamiley", gender: "Female", classRange: [0.86, 0.98], examRange: [0.88, 0.98], attendancePresent: 70, birthMonth: "01", birthDay: "08", conduct: "Role model in class", interest: "Journalism Club", feeStatus: "SCHOLARSHIP", feeArrears: 0 },
+    { name: "Nii Armah", gender: "Male", classRange: [0.58, 0.74], examRange: [0.6, 0.75], attendancePresent: 63, birthMonth: "08", birthDay: "23", conduct: "Neat and respectful", interest: "Drawing", feeStatus: "PART_PAID", feeArrears: 150 },
+    { name: "Dzifa Agbeko", gender: "Female", classRange: [0.78, 0.92], examRange: [0.76, 0.92], attendancePresent: 67, birthMonth: "05", birthDay: "30", conduct: "Focused and neat", interest: "French Club", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Edem Kumi", gender: "Male", classRange: [0.49, 0.57], examRange: [0.47, 0.56], attendancePresent: 60, birthMonth: "09", birthDay: "14", conduct: "Improving gradually", interest: "Basketball", feeStatus: "PART_PAID", feeArrears: 250 },
+    { name: "Kafui Dogbe", gender: "Female", classRange: [0.72, 0.86], examRange: [0.7, 0.85], attendancePresent: 66, birthMonth: "04", birthDay: "22", conduct: "Always punctual", interest: "Reading", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Abdulai Fuseini", gender: "Male", classRange: [0.82, 0.95], examRange: [0.8, 0.94], attendancePresent: 69, birthMonth: "07", birthDay: "07", conduct: "Well behaved", interest: "Science Practicals", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Mariama Yakubu", gender: "Female", classRange: [0.54, 0.68], examRange: [0.52, 0.66], attendancePresent: 62, birthMonth: "11", birthDay: "25", conduct: "Gentle and attentive", interest: "Home Economics", feeStatus: "PAID", feeArrears: 0 },
+  ],
+  // Stream C
+  [
+    { name: "Nana Yaw Boadi", gender: "Male", classRange: [0.85, 0.98], examRange: [0.86, 0.97], attendancePresent: 70, birthMonth: "02", birthDay: "02", conduct: "Highly disciplined", interest: "Debate & Coding", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Gifty Ofori", gender: "Female", classRange: [0.7, 0.84], examRange: [0.68, 0.82], attendancePresent: 66, birthMonth: "03", birthDay: "17", conduct: "Consistent and neat", interest: "Netball", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Selorm Amuzu", gender: "Male", classRange: [0.48, 0.56], examRange: [0.46, 0.55], attendancePresent: 58, birthMonth: "10", birthDay: "09", conduct: "Quiet, needs encouragement", interest: "Track & Field", feeStatus: "PART_PAID", feeArrears: 200 },
+    { name: "Korkor Quarshie", gender: "Female", classRange: [0.82, 0.96], examRange: [0.84, 0.96], attendancePresent: 69, birthMonth: "05", birthDay: "13", conduct: "Helpful class prefect", interest: "Science Quiz", feeStatus: "SCHOLARSHIP", feeArrears: 0 },
+    { name: "Sulemana Alhassan", gender: "Male", classRange: [0.64, 0.78], examRange: [0.62, 0.76], attendancePresent: 64, birthMonth: "06", birthDay: "28", conduct: "Respectful to peers", interest: "History & Reading", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Rahinatu Mahama", gender: "Female", classRange: [0.32, 0.45], examRange: [0.29, 0.43], attendancePresent: 51, birthMonth: "12", birthDay: "06", conduct: "Needs remedial support", interest: "Handicrafts", feeStatus: "OWING", feeArrears: 400 },
+    { name: "Paapa Essien", gender: "Male", classRange: [0.74, 0.88], examRange: [0.72, 0.88], attendancePresent: 67, birthMonth: "04", birthDay: "01", conduct: "Hardworking", interest: "Music", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Serwaa Kyei", gender: "Female", classRange: [0.6, 0.74], examRange: [0.58, 0.74], attendancePresent: 63, birthMonth: "09", birthDay: "20", conduct: "Polite", interest: "Poetry", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Elikem Dzakpasu", gender: "Male", classRange: [0.78, 0.9], examRange: [0.8, 0.92], attendancePresent: 68, birthMonth: "07", birthDay: "15", conduct: "Focused and inquisitive", interest: "Robotics", feeStatus: "PAID", feeArrears: 0 },
+    { name: "Baaba Sackey", gender: "Female", classRange: [0.68, 0.82], examRange: [0.7, 0.84], attendancePresent: 65, birthMonth: "11", birthDay: "11", conduct: "Dependable", interest: "Environmental Club", feeStatus: "PAID", feeArrears: 0 },
+  ],
+];
+
+function resolveStreamPoolIndex(className: string, explicitIndex?: number): number {
+  if (typeof explicitIndex === "number" && Number.isInteger(explicitIndex) && explicitIndex >= 0) {
+    return explicitIndex % DEMO_STREAM_POOLS.length;
+  }
+  const trimmed = className.trim().toUpperCase();
+  if (/(?:^|\s|\d)B$/.test(trimmed)) return 1;
+  if (/(?:^|\s|\d)C$/.test(trimmed)) return 2;
+  return 0;
+}
+
+function getDemoBirthYear(level: SchoolLevel, index: number): number {
+  const baseByLevel: Record<SchoolLevel, number> = {
+    KG: 2020,
+    PRIMARY: 2015,
+    JHS: 2012,
+    SHS: 2009,
+  };
+  return baseByLevel[level] - (index % 2);
+}
 
 function createDemoSubject(
   subName: string,
@@ -9,13 +89,19 @@ function createDemoSubject(
   classScoreRange: [number, number],
   examScoreRange: [number, number],
 ): SavedSubject {
+  const examScore =
+    Math.floor(Math.random() * (examScoreRange[1] - examScoreRange[0] + 1)) + examScoreRange[0];
+  const examRawScore =
+    settings.examScoreMax > 0
+      ? Math.min(100, Math.max(0, Math.round((examScore / settings.examScoreMax) * 100)))
+      : undefined;
+
   const subject: SavedSubject = {
     id: crypto.randomUUID(),
     name: subName,
     classScore: 0,
-    examScore:
-      Math.floor(Math.random() * (examScoreRange[1] - examScoreRange[0] + 1)) +
-      examScoreRange[0],
+    examScore,
+    ...(examRawScore !== undefined ? { examRawScore } : {}),
   };
 
   const hasComponents =
@@ -71,55 +157,55 @@ function createDemoSubject(
   return subject;
 }
 
-const DEMO_ROSTER: Array<{
-  id: string;
-  name: string;
-  gender: "Male" | "Female";
-  classRange: [number, number];
-  examRange: [number, number];
-  attendancePresent: number;
-}> = [
-  { id: "demo-1", name: "Kwame Mensah", gender: "Male", classRange: [0.7, 0.9], examRange: [0.7, 0.9], attendancePresent: 65 },
-  { id: "demo-2", name: "Ama Asante", gender: "Female", classRange: [0.76, 0.96], examRange: [0.8, 1], attendancePresent: 68 },
-  { id: "demo-3", name: "Kofi Owusu", gender: "Male", classRange: [0.56, 0.76], examRange: [0.6, 0.8], attendancePresent: 60 },
-  { id: "demo-4", name: "Abena Boateng", gender: "Female", classRange: [0.8, 1], examRange: [0.84, 1], attendancePresent: 70 },
-  { id: "demo-5", name: "Yaw Adomako", gender: "Male", classRange: [0.5, 0.74], examRange: [0.56, 0.8], attendancePresent: 55 },
-  { id: "demo-6", name: "Efua Appiah", gender: "Female", classRange: [0.8, 1], examRange: [0.76, 1], attendancePresent: 67 },
-  { id: "demo-7", name: "Kwabena Darko", gender: "Male", classRange: [0.6, 0.8], examRange: [0.64, 0.84], attendancePresent: 69 },
-  { id: "demo-8", name: "Akosua Frimpong", gender: "Female", classRange: [0.9, 1], examRange: [0.86, 1], attendancePresent: 70 },
-  { id: "demo-9", name: "Kwesi Osei", gender: "Male", classRange: [0.64, 0.94], examRange: [0.7, 1], attendancePresent: 63 },
-  { id: "demo-10", name: "Adwoa Agyeman", gender: "Female", classRange: [0.76, 0.96], examRange: [0.78, 0.98], attendancePresent: 66 },
-];
-
 /**
- * Generates sample `demo-`-prefixed student records shaped to the active grading weights,
+ * Generates sample `demo-<uuid>` student records shaped to the active grading weights,
  * subjects, class name, and optional SBA component breakdown in `settings`.
+ *
+ * @param options - Optional `streamIndex` (`0` = Stream A, `1` = Stream B, `2` = Stream C) to guarantee distinct Ghanaian rosters across multi-stream demos.
  */
-export function createDemoStudents(settings: SchoolSettings): StudentRecord[] {
-  const className = settings.className || "Primary 5A";
+export function createDemoStudents(
+  settings: SchoolSettings,
+  options?: { streamIndex?: number },
+): StudentRecord[] {
+  const className = settings.className?.trim() || "Primary 5A";
   const classMax = settings.classScoreMax;
   const examMax = settings.examScoreMax;
   const subjectsList = settings.defaultSubjects || [];
+  const poolIndex = resolveStreamPoolIndex(className, options?.streamIndex);
+  const pool = DEMO_STREAM_POOLS[poolIndex];
+  const streamTag = String.fromCharCode(65 + poolIndex);
+  const totalDays = settings.totalAttendanceDays || 70;
 
-  return DEMO_ROSTER.map((entry) => ({
-    id: entry.id,
-    name: entry.name,
-    className,
-    gender: entry.gender,
-    subjects: subjectsList.map((subName) =>
-      createDemoSubject(
-        subName,
-        settings,
-        [
-          Math.floor(classMax * entry.classRange[0]),
-          entry.classRange[1] === 1 ? classMax : Math.floor(classMax * entry.classRange[1]),
-        ],
-        [
-          Math.floor(examMax * entry.examRange[0]),
-          entry.examRange[1] === 1 ? examMax : Math.floor(examMax * entry.examRange[1]),
-        ],
+  return pool.map((entry, idx) => {
+    const birthYear = getDemoBirthYear(settings.level, idx);
+    const attendancePresent = Math.min(totalDays, entry.attendancePresent);
+
+    return {
+      id: `${DEMO_STUDENT_PREFIX}${crypto.randomUUID()}`,
+      name: entry.name,
+      className,
+      gender: entry.gender,
+      dateOfBirth: `${birthYear}-${entry.birthMonth}-${entry.birthDay}`,
+      admissionNumber: `ADM-25-${streamTag}${String(idx + 1).padStart(3, "0")}`,
+      conduct: entry.conduct,
+      interest: entry.interest,
+      feeStatus: entry.feeStatus,
+      feeArrears: entry.feeArrears,
+      subjects: subjectsList.map((subName) =>
+        createDemoSubject(
+          subName,
+          settings,
+          [
+            Math.floor(classMax * entry.classRange[0]),
+            entry.classRange[1] === 1 ? classMax : Math.floor(classMax * entry.classRange[1]),
+          ],
+          [
+            Math.floor(examMax * entry.examRange[0]),
+            entry.examRange[1] === 1 ? examMax : Math.floor(examMax * entry.examRange[1]),
+          ],
+        ),
       ),
-    ),
-    attendancePresent: entry.attendancePresent,
-  }));
+      attendancePresent,
+    };
+  });
 }

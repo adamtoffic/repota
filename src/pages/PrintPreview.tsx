@@ -1,12 +1,28 @@
 import { Link, useSearch } from "@tanstack/react-router";
 import { ArrowLeft, Printer, AlertCircle, Image, Palette, X } from "lucide-react";
-import { useSchoolSettings, useSchoolStudents } from "../hooks/useSchoolData";
+import {
+  useOptionalSchoolWorkspace,
+  useSchoolActions,
+  useSchoolSettings,
+  useSchoolStudents,
+} from "../hooks/useSchoolData";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PageLoader } from "../components/PageLoader";
 import { PdfExportModal } from "../components/PdfExportModal";
 import { ScrollButton } from "../components/ScrollButton";
+import { DEFAULT_FACTORY_SETTINGS } from "../constants/defaultSettings";
+import {
+  parseHydratedSettingsValue,
+  parseHydratedStudentsValue,
+  resolveClassSettingsStorageKey,
+  resolveClassStudentsStorageKey,
+} from "../context/school/schoolStorageHelpers";
 import { usePdfShareFlow } from "../hooks/usePdfShareFlow";
+import { DEFAULT_CLASS_ID } from "../schemas/workspaceSchema";
 import { getTemplateById } from "../templates/registry";
-import type { PrintMode } from "../types";
+import type { PrintMode, ProcessedStudent, SchoolSettings } from "../types";
+import { assignPositions, assignSubjectPositions, processStudent } from "../utils/gradeCalculator";
+import { loadFromStorageResult } from "../utils/idbStorage";
 import { buildPdfFilename, generateReportsPdfFile } from "../utils/pdfPrint";
 import { captureEvent } from "../utils/analytics";
 import { markPrintStarted } from "../utils/printHandler";
@@ -21,11 +37,135 @@ import { isStudentPending } from "../utils/studentValidation";
 const PRINT_TRIGGER_COOLDOWN_MS = 1500;
 const A4_WIDTH_PX = 794;
 const A4_HEIGHT_PX = 1123;
+const EMPTY_STUDENTS: ProcessedStudent[] = [];
 
 export function PrintPreview() {
-  const students = useSchoolStudents();
-  const settings = useSchoolSettings();
-  const { id } = useSearch({ from: "/print" });
+  const activeStudents = useSchoolStudents();
+  const activeSettings = useSchoolSettings();
+  const workspace = useOptionalSchoolWorkspace();
+  const { switchClass } = useSchoolActions();
+  const activeClassId = workspace?.activeClassId ?? DEFAULT_CLASS_ID;
+  const { id, classId: searchClassId } = useSearch({ from: "/print" });
+
+  // Pin this tab to the URL classId (or the class active when /print mounted) so switching
+  // classes in another tab never flips an open print session mid-print (Locked Decision D19).
+  const [mountedActiveClassId, setMountedActiveClassId] = useState(activeClassId);
+  const effectivePinnedClassId = searchClassId ?? mountedActiveClassId;
+  const isPinnedToSiblingClass = effectivePinnedClassId !== activeClassId;
+
+  const [cachedActiveSnapshot, setCachedActiveSnapshot] = useState<{
+    classId: string;
+    students: ProcessedStudent[];
+    settings: SchoolSettings;
+  }>(() => ({
+    classId: activeClassId,
+    students: activeStudents,
+    settings: activeSettings,
+  }));
+
+  if (
+    !isPinnedToSiblingClass &&
+    (cachedActiveSnapshot.classId !== activeClassId ||
+      cachedActiveSnapshot.students !== activeStudents ||
+      cachedActiveSnapshot.settings !== activeSettings)
+  ) {
+    setCachedActiveSnapshot({
+      classId: activeClassId,
+      students: activeStudents,
+      settings: activeSettings,
+    });
+  }
+
+  const [pinnedClassData, setPinnedClassData] = useState<{
+    classId: string;
+    students: ProcessedStudent[];
+    settings: SchoolSettings;
+    notFound?: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isPinnedToSiblingClass) return;
+    let cancelled = false;
+    const targetClassId = effectivePinnedClassId;
+
+    void (async () => {
+      try {
+        const [stuRes, cfgRes] = await Promise.all([
+          loadFromStorageResult<unknown[]>(resolveClassStudentsStorageKey(targetClassId)),
+          loadFromStorageResult<Record<string, unknown>>(
+            resolveClassSettingsStorageKey(targetClassId),
+          ),
+        ]);
+        if (cancelled) return;
+
+        const existsInWorkspace = workspace?.workspaceIndex.classes.some(
+          (cls) => cls.id === targetClassId,
+        );
+        if (stuRes.status === "empty" && cfgRes.status === "empty" && !existsInWorkspace) {
+          setPinnedClassData({
+            classId: targetClassId,
+            students: [],
+            settings: DEFAULT_FACTORY_SETTINGS,
+            notFound: true,
+          });
+          return;
+        }
+        if (stuRes.status === "error" || cfgRes.status === "error") {
+          setPinnedClassData({
+            classId: targetClassId,
+            students: [],
+            settings: DEFAULT_FACTORY_SETTINGS,
+            notFound: true,
+          });
+          return;
+        }
+
+        const rawStudents =
+          stuRes.status === "found" ? (parseHydratedStudentsValue(stuRes.value, true) ?? []) : [];
+        const parsedSettings =
+          cfgRes.status === "found"
+            ? (parseHydratedSettingsValue(cfgRes.value, "pinned print") ?? DEFAULT_FACTORY_SETTINGS)
+            : DEFAULT_FACTORY_SETTINGS;
+
+        const processed = assignPositions(
+          assignSubjectPositions(rawStudents.map((s) => processStudent(s, parsedSettings.level))),
+          parsedSettings,
+        );
+        setPinnedClassData({
+          classId: targetClassId,
+          students: processed,
+          settings: parsedSettings,
+          notFound: false,
+        });
+      } catch {
+        if (!cancelled) {
+          setPinnedClassData({
+            classId: targetClassId,
+            students: [],
+            settings: DEFAULT_FACTORY_SETTINGS,
+            notFound: true,
+          });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectivePinnedClassId, isPinnedToSiblingClass, workspace?.workspaceIndex.classes]);
+
+  const resolvedPinnedSnapshot = isPinnedToSiblingClass
+    ? pinnedClassData?.classId === effectivePinnedClassId
+      ? pinnedClassData
+      : cachedActiveSnapshot.classId === effectivePinnedClassId
+        ? { ...cachedActiveSnapshot, notFound: false }
+        : null
+    : { classId: activeClassId, students: activeStudents, settings: activeSettings, notFound: false };
+
+  const students = resolvedPinnedSnapshot?.students ?? EMPTY_STUDENTS;
+  const settings = resolvedPinnedSnapshot?.settings ?? activeSettings;
+  const isPinnedLoading = isPinnedToSiblingClass && resolvedPinnedSnapshot === null;
+  const isPinnedNotFound = Boolean(resolvedPinnedSnapshot?.notFound);
 
   const [printMode, setPrintMode] = useState<PrintMode>("color");
   const [printFilter, setPrintFilter] = useState<"all" | "ready">("all");
@@ -342,6 +482,45 @@ export function PrintPreview() {
     });
   };
 
+  if (isPinnedLoading) {
+    return <PageLoader />;
+  }
+
+  if (isPinnedNotFound) {
+    return (
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="bg-background flex min-h-dvh flex-col items-center justify-center p-8 text-center focus:outline-none"
+      >
+        <h1 className="sr-only">Print Preview</h1>
+        <div className="border-border bg-surface max-w-md rounded-xl border p-8 shadow-sm">
+          <AlertCircle className="mx-auto mb-4 h-12 w-12 text-orange-500" />
+          <h2 className="text-main mb-2 text-xl font-bold">Pinned Class Not Found</h2>
+          <p className="text-secondary mb-6">
+            This class workspace was deleted or is no longer available on this device.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Link
+              to="/print"
+              search={{}}
+              onClick={() => setMountedActiveClassId(activeClassId)}
+              className="bg-primary hover:bg-primary/90 inline-flex items-center gap-2 rounded-lg px-5 py-2 text-sm font-bold text-white"
+            >
+              View Active Class
+            </Link>
+            <Link
+              to="/"
+              className="border-border-strong bg-surface text-secondary hover:bg-subtle inline-flex items-center gap-2 rounded-lg border px-5 py-2 text-sm font-bold"
+            >
+              <ArrowLeft className="h-4 w-4" /> Back to Home
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   if (printableStudents.length === 0) {
     const isMissingStudentId = Boolean(id && students.length > 0);
     const isFilteredToReady = !id && printFilter === "ready" && students.length > 0;
@@ -372,7 +551,7 @@ export function PrintPreview() {
             {isMissingStudentId && (
               <Link
                 to="/print"
-                search={{ id: undefined }}
+                search={{ id: undefined, classId: searchClassId }}
                 className="bg-primary hover:bg-primary/90 inline-flex items-center gap-2 rounded-lg px-5 py-2 text-sm font-bold text-white"
               >
                 View All Report Cards
@@ -460,15 +639,17 @@ export function PrintPreview() {
               </div>
             )}
 
-            <Link
-              to="/settings/templates"
-              title="Customize report style & colors"
-              aria-label="Customize report style"
-              className="border-border bg-surface text-secondary hover:bg-subtle inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold shadow-2xs transition-colors sm:h-9 sm:min-h-0 sm:px-3"
-            >
-              <Palette className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span className="hidden md:inline">Style</span>
-            </Link>
+            {!isPinnedToSiblingClass && (
+              <Link
+                to="/settings/templates"
+                title="Customize report style & colors"
+                aria-label="Customize report style"
+                className="border-border bg-surface text-secondary hover:bg-subtle inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold shadow-2xs transition-colors sm:h-9 sm:min-h-0 sm:px-3"
+              >
+                <Palette className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span className="hidden md:inline">Style</span>
+              </Link>
+            )}
 
             <button
               type="button"
@@ -587,6 +768,37 @@ export function PrintPreview() {
           </div>
         </div>
       </header>
+
+      {isPinnedToSiblingClass && (
+        <div className="mx-auto max-w-5xl px-3 pt-3 sm:px-4 print:hidden">
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs dark:border-amber-800/70 dark:bg-amber-950/50"
+          >
+            <p className="min-w-0 flex-1 text-amber-950 dark:text-amber-100">
+              Previewing pinned class{" "}
+              <strong className="font-bold">
+                {settings.className || effectivePinnedClassId}
+              </strong>{" "}
+              (active workspace is{" "}
+              <span className="font-semibold">
+                {activeSettings.className || workspace?.activeClassMeta.name || "another class"}
+              </span>
+              ).
+            </p>
+            {switchClass && (
+              <button
+                type="button"
+                disabled={Boolean(workspace?.isSwitchingClass)}
+                onClick={() => void switchClass(effectivePinnedClassId)}
+                className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-bold text-amber-950 shadow-2xs transition-colors hover:bg-amber-100/70 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100 dark:hover:bg-amber-900/60"
+              >
+                Switch to this class
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {showFallbackNotice && (
         <div className="mx-auto max-w-5xl px-3 pt-3 sm:px-4 print:hidden">

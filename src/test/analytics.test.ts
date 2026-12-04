@@ -54,12 +54,15 @@ describe("analytics helpers", () => {
     expect(posthogMock.capture).toHaveBeenCalledWith("Test_Event", { ok: true });
   });
 
-  it("strips id query parameter from /print URLs while keeping other routes and params intact", () => {
+  it("strips id and classId query parameters from /print URLs while keeping other routes and params intact", () => {
     expect(sanitizePostHogUrl("https://repota.app/print?id=stu-123")).toBe(
       "https://repota.app/print",
     );
-    expect(sanitizePostHogUrl("https://repota.app/print?id=stu-123&mode=bw")).toBe(
+    expect(sanitizePostHogUrl("https://repota.app/print?id=stu-123&classId=cls-a&mode=bw")).toBe(
       "https://repota.app/print?mode=bw",
+    );
+    expect(sanitizePostHogUrl("https://repota.app/print?classId=cls-a")).toBe(
+      "https://repota.app/print",
     );
     expect(sanitizePostHogUrl("https://repota.app/print")).toBe("https://repota.app/print");
     expect(sanitizePostHogUrl("https://repota.app/analytics?id=keep-me")).toBe(

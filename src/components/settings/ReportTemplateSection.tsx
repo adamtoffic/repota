@@ -5,8 +5,11 @@ import type { ComponentType } from "react";
 import type { ProcessedStudent, PrintMode, ReportTemplateProps, SchoolSettings } from "../../types";
 import { captureEvent } from "../../utils/analytics";
 import { TEMPLATE_REGISTRY } from "../../templates/registry";
+import { useOptionalSchoolWorkspace } from "../../hooks/useSchoolData";
 import { useSettingsForm } from "../../hooks/useSettingsForm";
+import { getPrintRouteSearch } from "../../utils/printRouteSearch";
 import { resolvePositionVisibility } from "../../utils/privateSchoolFees";
+import { ApplyToOtherClassesCard } from "../workspace/ApplyToOtherClassesModal";
 import {
   getReportPalette,
   isValidHexColor,
@@ -81,6 +84,7 @@ const ScaledTemplatePreview = memo(function ScaledTemplatePreview({
 
 export function ReportTemplateSection() {
   const { formData, setFormData, isPersistenceSuspended } = useSettingsForm();
+  const workspace = useOptionalSchoolWorkspace();
   const [primaryHexDraft, setPrimaryHexDraft] = useState<string | null>(null);
   const [accentHexDraft, setAccentHexDraft] = useState<string | null>(null);
   const [previewPrintMode, setPreviewPrintMode] = useState<PrintMode>("color");
@@ -611,6 +615,8 @@ export function ReportTemplateSection() {
       </div>
       </fieldset>
 
+      <ApplyToOtherClassesCard scope="branding" />
+
       {/* PRINT PREVIEW SHORTCUT */}
       <div className="flex flex-col gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5 dark:border-indigo-800/70 dark:bg-indigo-950/45">
         <div>
@@ -623,6 +629,10 @@ export function ReportTemplateSection() {
         </div>
         <Link
           to="/print"
+          search={getPrintRouteSearch(
+            workspace?.activeClassId,
+            workspace?.workspaceIndex.classes.length ?? 1,
+          )}
           className="bg-primary hover:bg-primary/90 inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-all active:scale-95 sm:text-sm"
           data-record="true"
         >

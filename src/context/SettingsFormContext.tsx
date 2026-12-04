@@ -2,11 +2,13 @@ import { Suspense, useState, useEffect, useRef, useCallback, useContext, useMemo
 import type { ReactNode, SetStateAction } from "react";
 import { captureEvent } from "../utils/analytics";
 import {
+  useOptionalSchoolWorkspace,
   useSchoolActions,
   useSchoolLifecycle,
   useSchoolSettings,
   useSchoolStudents,
 } from "../hooks/useSchoolData";
+import { DEFAULT_CLASS_ID } from "../schemas/workspaceSchema";
 import { useDebounce } from "../hooks/useDebounce";
 import { useToast } from "../hooks/useToast";
 import { ConfirmModal } from "../components/ConfirmModal";
@@ -52,14 +54,25 @@ import { SettingsFormContext, type SettingsFormContextType } from "./SettingsFor
  */
 export function SettingsFormProvider({ children }: { children: ReactNode }) {
   const existing = useContext(SettingsFormContext);
+  const activeClassId = useOptionalSchoolWorkspace()?.activeClassId ?? DEFAULT_CLASS_ID;
   if (existing !== undefined) {
     return <>{children}</>;
   }
 
-  return <SettingsFormProviderInner>{children}</SettingsFormProviderInner>;
+  return (
+    <SettingsFormProviderInner key={activeClassId} activeClassId={activeClassId}>
+      {children}
+    </SettingsFormProviderInner>
+  );
 }
 
-function SettingsFormProviderInner({ children }: { children: ReactNode }) {
+function SettingsFormProviderInner({
+  children,
+  activeClassId,
+}: {
+  children: ReactNode;
+  activeClassId: string;
+}) {
   const settings = useSchoolSettings();
   const students = useSchoolStudents();
   const { isSaving, lastSaved, isPersistenceSuspended } = useSchoolLifecycle();
@@ -71,6 +84,8 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
     clearAllStudents,
     restoreDefaults,
     resetAllAppData,
+    registerBeforeClassSwitchFlush,
+    getActiveClassId,
   } = useSchoolActions();
   const { showToast } = useToast();
 
@@ -137,11 +152,18 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
     studentsCountRef.current = students.length;
   }, [students.length]);
 
+  const mountedClassIdRef = useRef(activeClassId);
+  const getActiveClassIdRef = useRef(getActiveClassId);
+
   const latestFormDataRef = useRef(formData);
   const latestLastSavedClassNameRef = useRef(lastSavedSettings.className);
   const latestIsPersistenceSuspendedRef = useRef(isPersistenceSuspended);
   const setSettingsRef = useRef(setSettings);
   const lastCommittedByFormRef = useRef<SchoolSettings>(settings);
+
+  useEffect(() => {
+    getActiveClassIdRef.current = getActiveClassId;
+  }, [getActiveClassId]);
 
   useEffect(() => {
     latestFormDataRef.current = formData;
@@ -161,6 +183,9 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
 
   const flushLatestDraftOnLeaveOrUnmount = useCallback(() => {
     if (latestIsPersistenceSuspendedRef.current) return;
+    // Guard against flushing a previous class's draft after activeClassId already switched
+    const currentActiveClassId = getActiveClassIdRef.current?.();
+    if (currentActiveClassId && mountedClassIdRef.current !== currentActiveClassId) return;
     const latestForm = latestFormDataRef.current;
     const savedClassName = latestLastSavedClassNameRef.current;
     const classNameChanged = latestForm.className !== savedClassName;
@@ -176,6 +201,11 @@ function SettingsFormProviderInner({ children }: { children: ReactNode }) {
     lastCommittedByFormRef.current = toSave;
     setSettingsRef.current(toSave);
   }, []);
+
+  useEffect(() => {
+    if (typeof registerBeforeClassSwitchFlush !== "function") return;
+    return registerBeforeClassSwitchFlush(flushLatestDraftOnLeaveOrUnmount);
+  }, [flushLatestDraftOnLeaveOrUnmount, registerBeforeClassSwitchFlush]);
 
   useEffect(() => {
     if (typeof window === "undefined") {

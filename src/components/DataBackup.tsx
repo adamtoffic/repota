@@ -3,12 +3,23 @@ import { AlertTriangle, CheckCircle, Download, Lock, Share2, Upload } from "luci
 import type { RecoveryAction } from "../context/SchoolContextDefinition";
 import { SettingsFormContext } from "../context/SettingsFormContextDefinition";
 import {
+  useOptionalSchoolWorkspace,
   useSchoolActions,
   useSchoolLifecycle,
   useSchoolSettings,
   useSchoolStudents,
 } from "../hooks/useSchoolData";
 import { useToast } from "../hooks/useToast";
+import {
+  getWorkspaceIndexStorageKey,
+  parseHydratedSettingsValue,
+  pruneIncompatibleClassFromLevelGroups,
+  resolveClassSettingsStorageKey,
+  resolveClassStudentsStorageKey,
+  syncClassMetaFromData,
+} from "../context/school/schoolStorageHelpers";
+import { DEFAULT_CLASS_ID, workspaceIndexSchema } from "../schemas/workspaceSchema";
+import { isDemoStudent } from "../utils/reportAnalytics";
 import { captureEvent } from "../utils/analytics";
 import { IncompleteRollbackError, importBackupAtomically } from "../utils/backupValidation";
 import * as idbStorageApi from "../utils/idbStorage";
@@ -22,11 +33,17 @@ import {
 import { isIOSDevice } from "../utils/iosInteraction";
 import { setUnsavedChanges } from "../utils/preloadErrorHandler";
 import { stripDerivedStudentFields } from "../utils/studentSanitizer";
-import { BackupModals } from "./backup/BackupModals";
+import {
+  matchIncomingBackupToWorkspace,
+  type IncomingBackupMatchResult,
+  type SingleClassImportMode,
+} from "../utils/workspaceImportMatcher";
+import { BackupModals, type WorkspaceImportModalOptions } from "./backup/BackupModals";
 import {
   buildEncryptedBackupArtifact,
   deliverEncryptedBackupBlob,
   parseIncomingBackupContent,
+  type ValidatedBackupData,
 } from "./backup/backupOperations";
 
 export interface DataBackupProps {
@@ -47,8 +64,10 @@ export function DataBackup({
   const { showToast } = useToast();
   const students = useSchoolStudents();
   const settings = useSchoolSettings();
+  const workspace = useOptionalSchoolWorkspace();
   const {
     loadError,
+    loadStatus,
     isStorageReady,
     isRollbackIncomplete,
     activeRecoveryAction: contextRecoveryAction,
@@ -61,6 +80,7 @@ export function DataBackup({
     setActiveRecoveryAction: contextSetRecoveryAction,
     waitForMigration,
     flushPendingWrites,
+    importClassBackup,
   } = useSchoolActions();
   const settingsFormCtx = useContext(SettingsFormContext);
 
@@ -125,10 +145,9 @@ export function DataBackup({
     currentCount: 0,
     warningCount: 0,
   });
-  const [decryptedBackupData, setDecryptedBackupData] = useState<{
-    students: unknown[];
-    settings: Record<string, unknown>;
-  } | null>(null);
+  const [decryptedBackupData, setDecryptedBackupData] = useState<ValidatedBackupData | null>(null);
+  const [importMatch, setImportMatch] = useState<IncomingBackupMatchResult | null>(null);
+  const [selectedImportMode, setSelectedImportMode] = useState<SingleClassImportMode>("new_class");
 
   // Password protection state
   const [usePassword, setUsePassword] = useState(false);
@@ -209,6 +228,7 @@ export function DataBackup({
       settingsFormCtx?.flushPendingSave();
       const flushed = flushPendingWrites ? await flushPendingWrites() : true;
 
+      const activeClassId = workspace?.activeClassId;
       let parsedStudents: unknown[];
       let parsedSettings: Record<string, unknown>;
       if (!flushed) {
@@ -222,8 +242,14 @@ export function DataBackup({
           "info",
         );
       } else {
-        const studentsResult = await loadFromStorageResult<unknown[]>(IDB_KEYS.STUDENTS);
-        const settingsResult = await loadFromStorageResult<Record<string, unknown>>(IDB_KEYS.SETTINGS);
+        const studentsKey = activeClassId
+          ? resolveClassStudentsStorageKey(activeClassId)
+          : IDB_KEYS.STUDENTS;
+        const settingsKey = activeClassId
+          ? resolveClassSettingsStorageKey(activeClassId)
+          : IDB_KEYS.SETTINGS;
+        const studentsResult = await loadFromStorageResult<unknown[]>(studentsKey);
+        const settingsResult = await loadFromStorageResult<Record<string, unknown>>(settingsKey);
         if (studentsResult.status === "error" || settingsResult.status === "error") {
           throw new Error("Data could not be read. Please use Try again before exporting.");
         }
@@ -242,6 +268,7 @@ export function DataBackup({
         usePassword,
         password,
         passwordHint,
+        sourceClassId: activeClassId,
       });
 
       const outcome = await deliverEncryptedBackupBlob(artifact);
@@ -350,6 +377,19 @@ export function DataBackup({
           currentCount: students.length,
           warningCount: validated.warningCount,
         });
+        if (workspace && !recoveryOnly && importClassBackup) {
+          const match = matchIncomingBackupToWorkspace({
+            sourceClassId: validated.sourceClassId,
+            settings: validated.settings,
+            workspaceClasses: workspace.workspaceIndex.classes,
+            activeClassId: workspace.activeClassId,
+            activeClassHasStudents: students.length > 0,
+          });
+          setImportMatch(match);
+          setSelectedImportMode(match.defaultMode);
+        } else {
+          setImportMatch(null);
+        }
         setShowImportModal(true);
       } catch (err) {
         if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
@@ -413,6 +453,19 @@ export function DataBackup({
           warningCount: validated.warningCount,
         });
         setDecryptedBackupData(validated);
+        if (workspace && !recoveryOnly && importClassBackup) {
+          const match = matchIncomingBackupToWorkspace({
+            sourceClassId: validated.sourceClassId,
+            settings: validated.settings,
+            workspaceClasses: workspace.workspaceIndex.classes,
+            activeClassId: workspace.activeClassId,
+            activeClassHasStudents: students.length > 0,
+          });
+          setImportMatch(match);
+          setSelectedImportMode(match.defaultMode);
+        } else {
+          setImportMatch(null);
+        }
         setShowImportPasswordModal(false);
         setShowImportModal(true);
         setImportPassword("");
@@ -473,10 +526,114 @@ export function DataBackup({
         await waitForMigration();
       }
 
+      if (workspace && !recoveryOnly && importClassBackup && importMatch && decryptedBackupData) {
+        const res = await importClassBackup({
+          students: decryptedBackupData.students,
+          settings: decryptedBackupData.settings,
+          mode: selectedImportMode,
+          targetClassId: importMatch.matchedClass?.id,
+        });
+        if (!res.ok) {
+          throw new Error("Failed to import class backup. Please try again.");
+        }
+
+        setStatus("success");
+        showToast(
+          selectedImportMode === "update_existing"
+            ? "Existing class updated cleanly!"
+            : selectedImportMode === "new_class"
+              ? "Imported as a new class!"
+              : "Class data loaded successfully!",
+          "success",
+        );
+
+        captureEvent("Backup_Restored", {
+          students_count: decryptedBackupData.students.length,
+          from_recovery_mode: false,
+          had_warnings: decryptedBackupData.warningCount > 0,
+        });
+
+        setUnsavedChanges(false);
+        isImportingRef.current = false;
+        setIsImporting(false);
+        releaseImportRecoveryOwnership();
+        return;
+      }
+
       suspendPersistence();
       if (Object.prototype.hasOwnProperty.call(idbStorageApi, "flushStorageWriteQueue")) {
         await idbStorageApi.flushStorageWriteQueue?.();
       }
+      const isWorkspaceIndexCorrupt = loadStatus?.workspaceIndex === "error";
+      const recoveryTargetClassId =
+        recoveryOnly && workspace && !isWorkspaceIndexCorrupt
+          ? workspace.activeClassId
+          : DEFAULT_CLASS_ID;
+      let recoveryOptions:
+        | {
+            studentsKey?: string;
+            settingsKey?: string;
+            extraEntries?: Array<{ key: string; value: unknown }>;
+          }
+        | undefined;
+
+      if (recoveryOnly && workspace && !isWorkspaceIndexCorrupt) {
+        const studentsKey = resolveClassStudentsStorageKey(recoveryTargetClassId);
+        const settingsKey = resolveClassSettingsStorageKey(recoveryTargetClassId);
+        const extraEntries: Array<{ key: string; value: unknown }> = [];
+
+        if (
+          recoveryTargetClassId !== DEFAULT_CLASS_ID ||
+          workspace.workspaceIndex.classes.length > 1
+        ) {
+          const backupObj = backup as { students?: unknown[]; settings?: Record<string, unknown> };
+          const parsedCfg = backupObj.settings
+            ? parseHydratedSettingsValue(backupObj.settings, "recovery restore")
+            : null;
+          const existingMeta = workspace.workspaceIndex.classes.find(
+            (cls) => cls.id === recoveryTargetClassId,
+          );
+          if (parsedCfg && existingMeta) {
+            const nowIso = new Date().toISOString();
+            const rawStudentsList = Array.isArray(backupObj.students) ? backupObj.students : [];
+            const isAllDemo =
+              rawStudentsList.length > 0 &&
+              rawStudentsList.every(
+                (s) =>
+                  typeof (s as { id?: unknown })?.id === "string" &&
+                  isDemoStudent(s as { id: string }),
+              );
+            const updatedMeta = syncClassMetaFromData(
+              existingMeta,
+              parsedCfg,
+              rawStudentsList.length,
+              nowIso,
+              { isDemo: isAllDemo },
+            );
+            const nextLevelGroups =
+              existingMeta.level !== updatedMeta.level
+                ? pruneIncompatibleClassFromLevelGroups(
+                    workspace.workspaceIndex.levelGroups,
+                    recoveryTargetClassId,
+                    updatedMeta.level,
+                  )
+                : workspace.workspaceIndex.levelGroups;
+            const nextIndex = workspaceIndexSchema.parse({
+              ...workspace.workspaceIndex,
+              activeClassId: recoveryTargetClassId,
+              classes: workspace.workspaceIndex.classes.map((cls) =>
+                cls.id === recoveryTargetClassId ? updatedMeta : cls,
+              ),
+              levelGroups: nextLevelGroups,
+              updatedAt: nowIso,
+            });
+            extraEntries.push({ key: getWorkspaceIndexStorageKey(), value: nextIndex });
+          }
+        }
+
+        recoveryOptions = { studentsKey, settingsKey, extraEntries };
+      }
+
       try {
         await importBackupAtomically(
           backup,
@@ -485,7 +642,16 @@ export function DataBackup({
           recoveryOnly,
           deleteFromStorage,
           saveEntriesToStorage,
+          recoveryOptions,
         );
+        if (recoveryOnly && isWorkspaceIndexCorrupt) {
+          if (
+            Object.prototype.hasOwnProperty.call(idbStorageApi, "deleteFromStorage") &&
+            typeof idbStorageApi.deleteFromStorage === "function"
+          ) {
+            await idbStorageApi.deleteFromStorage(getWorkspaceIndexStorageKey());
+          }
+        }
       } catch (error) {
         if (error instanceof IncompleteRollbackError) {
           if (typeof markIncompleteRollback === "function") {
@@ -545,10 +711,39 @@ export function DataBackup({
       console.error(error);
     } finally {
       setDecryptedBackupData(null);
+      setImportMatch(null);
       setShowImportModal(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
+
+  const workspaceImportOptions: WorkspaceImportModalOptions | null =
+    workspace && !recoveryOnly && importClassBackup && importMatch && decryptedBackupData
+      ? {
+          matchedClass: importMatch.matchedClass,
+          matchReason: importMatch.matchReason,
+          activeClassName:
+            settings.className?.trim() || workspace.activeClassMeta.name || "Current Class",
+          selectedMode: selectedImportMode,
+          onSelectMode: setSelectedImportMode,
+          incomingClassName:
+            typeof decryptedBackupData.settings.className === "string"
+              ? decryptedBackupData.settings.className
+              : "",
+          incomingLevel:
+            typeof decryptedBackupData.settings.level === "string"
+              ? decryptedBackupData.settings.level
+              : "PRIMARY",
+          incomingAcademicYear:
+            typeof decryptedBackupData.settings.academicYear === "string"
+              ? decryptedBackupData.settings.academicYear
+              : "",
+          incomingTerm:
+            typeof decryptedBackupData.settings.term === "string"
+              ? decryptedBackupData.settings.term
+              : "",
+        }
+      : null;
 
   return (
     <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
@@ -688,11 +883,13 @@ export function DataBackup({
         showReloadOverlay={showReloadOverlay}
         showImportModal={showImportModal}
         importStats={importStats}
+        workspaceImport={workspaceImportOptions}
         isImporting={isImporting}
         onCloseImportModal={() => {
           if (!isImportingRef.current) {
             setShowImportModal(false);
             setDecryptedBackupData(null);
+            setImportMatch(null);
             if (fileInputRef.current) fileInputRef.current.value = "";
             releaseImportRecoveryOwnership();
           }
