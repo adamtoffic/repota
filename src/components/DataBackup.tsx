@@ -21,10 +21,15 @@ import {
 import { DEFAULT_CLASS_ID, workspaceIndexSchema } from "../schemas/workspaceSchema";
 import { isDemoStudent } from "../utils/reportAnalytics";
 import { captureEvent } from "../utils/analytics";
-import { IncompleteRollbackError, importBackupAtomically } from "../utils/backupValidation";
+import {
+  IncompleteRollbackError,
+  importBackupAtomically,
+  importWorkspaceBackupAtomically,
+} from "../utils/backupValidation";
 import * as idbStorageApi from "../utils/idbStorage";
 import {
   IDB_KEYS,
+  WORKSPACE_MEDIA_RAM_WARNING_BYTES,
   deleteFromStorage,
   loadFromStorageResult,
   saveEntriesToStorage,
@@ -38,12 +43,24 @@ import {
   type IncomingBackupMatchResult,
   type SingleClassImportMode,
 } from "../utils/workspaceImportMatcher";
-import { BackupModals, type WorkspaceImportModalOptions } from "./backup/BackupModals";
 import {
+  BackupModals,
+  type WorkspaceImportModalOptions,
+  type WorkspaceRestoreModalSummary,
+} from "./backup/BackupModals";
+import {
+  WorkspaceExportOptions,
+  type BackupExportScope,
+} from "./backup/WorkspaceExportOptions";
+import {
+  assembleWorkspaceExportData,
   buildEncryptedBackupArtifact,
+  buildEncryptedWorkspaceBackupArtifact,
+  clearIncompleteRollbackStorageFlag,
   deliverEncryptedBackupBlob,
-  parseIncomingBackupContent,
+  parseIncomingAnyBackupContent,
   type ValidatedBackupData,
+  type ValidatedWorkspaceBackup,
 } from "./backup/backupOperations";
 
 export interface DataBackupProps {
@@ -146,8 +163,118 @@ export function DataBackup({
     warningCount: 0,
   });
   const [decryptedBackupData, setDecryptedBackupData] = useState<ValidatedBackupData | null>(null);
+  const [decryptedWorkspaceBackup, setDecryptedWorkspaceBackup] =
+    useState<ValidatedWorkspaceBackup | null>(null);
   const [importMatch, setImportMatch] = useState<IncomingBackupMatchResult | null>(null);
   const [selectedImportMode, setSelectedImportMode] = useState<SingleClassImportMode>("new_class");
+
+  // Full-workspace export & Low-RAM photo guard state (Batch 2C)
+  const [exportScope, setExportScope] = useState<BackupExportScope>("class");
+  const [workspaceScopeTick, setWorkspaceScopeTick] = useState(0);
+  const [hasSnapshots, setHasSnapshots] = useState(false);
+  const [includeStudentPhotos, setIncludeStudentPhotos] = useState(true);
+  const [mediaEstimate, setMediaEstimate] = useState<{
+    cacheKey: string;
+    studentPhotosBytes: number | null;
+    totalMediaBytes: number | null;
+    overThreshold: boolean;
+  } | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const userToggledIncludePhotosRef = useRef(false);
+
+  const workspaceClassCount = workspace?.workspaceIndex.classes.length ?? 0;
+  const showWorkspaceExportOption =
+    !recoveryOnly && Boolean(workspace) && (workspaceClassCount > 1 || hasSnapshots);
+  const effectiveExportScope: BackupExportScope = showWorkspaceExportOption ? exportScope : "class";
+  const workspaceClassIdsKey = workspace
+    ? workspace.workspaceIndex.classes.map((cls) => cls.id).join("|")
+    : "";
+  const activePhotoCount = students.filter((student) => Boolean(student.pictureUrl)).length;
+  const mediaCacheKey = workspace
+    ? `${workspaceClassIdsKey}::${workspace.workspaceIndex.updatedAt}::${students.length}::${activePhotoCount}::${workspaceScopeTick}`
+    : "";
+
+  const hasEstimateMediaFn =
+    Object.prototype.hasOwnProperty.call(idbStorageApi, "estimateWorkspaceMediaBytes") &&
+    typeof idbStorageApi.estimateWorkspaceMediaBytes === "function";
+  const hasCurrentMediaEstimate =
+    mediaEstimate !== null && mediaEstimate.cacheKey === mediaCacheKey;
+  const isEstimatingMedia =
+    showWorkspaceExportOption &&
+    effectiveExportScope === "workspace" &&
+    hasEstimateMediaFn &&
+    !hasCurrentMediaEstimate;
+  const estimatedStudentPhotosBytes = hasCurrentMediaEstimate
+    ? mediaEstimate.studentPhotosBytes
+    : null;
+  const estimatedTotalMediaBytes = hasCurrentMediaEstimate
+    ? mediaEstimate.totalMediaBytes
+    : null;
+  const isOverRamThreshold = hasCurrentMediaEstimate ? mediaEstimate.overThreshold : false;
+
+  useEffect(() => {
+    if (recoveryOnly || !workspace) {
+      return;
+    }
+    if (
+      !Object.prototype.hasOwnProperty.call(idbStorageApi, "hasStoredSnapshots") ||
+      typeof idbStorageApi.hasStoredSnapshots !== "function"
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void idbStorageApi
+      .hasStoredSnapshots()
+      .then((found) => {
+        if (!cancelled) setHasSnapshots(found);
+      })
+      .catch(() => {
+        if (!cancelled) setHasSnapshots(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [recoveryOnly, workspace]);
+
+  useEffect(() => {
+    if (!showWorkspaceExportOption || effectiveExportScope !== "workspace" || !workspace) {
+      return;
+    }
+    if (!hasEstimateMediaFn) {
+      return;
+    }
+
+    let cancelled = false;
+    const classIds = workspace.workspaceIndex.classes.map((cls) => cls.id);
+    void idbStorageApi
+      .estimateWorkspaceMediaBytes(classIds)
+      .then((estimate) => {
+        if (cancelled) return;
+        const overThreshold = estimate.totalMediaBytes >= WORKSPACE_MEDIA_RAM_WARNING_BYTES;
+        setMediaEstimate({
+          cacheKey: mediaCacheKey,
+          studentPhotosBytes: estimate.studentPhotosBytes,
+          totalMediaBytes: estimate.totalMediaBytes,
+          overThreshold,
+        });
+        if (!userToggledIncludePhotosRef.current) {
+          setIncludeStudentPhotos(!overThreshold);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setMediaEstimate({
+          cacheKey: mediaCacheKey,
+          studentPhotosBytes: null,
+          totalMediaBytes: null,
+          overThreshold: false,
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showWorkspaceExportOption, effectiveExportScope, workspace, mediaCacheKey, hasEstimateMediaFn]);
 
   // Password protection state
   const [usePassword, setUsePassword] = useState(false);
@@ -190,6 +317,7 @@ export function DataBackup({
     setIsDecrypting(false);
     setShowImportPasswordModal(false);
     setDecryptedBackupData(null);
+    setDecryptedWorkspaceBackup(null);
     setImportPassword("");
     if (fileInputRef.current) fileInputRef.current.value = "";
     releaseImportRecoveryOwnership();
@@ -207,7 +335,25 @@ export function DataBackup({
     }
   };
 
+  const finalizeSuccessfulExport = (toastText: string, statusText: string) => {
+    setStatus("success");
+    showToast(toastText, "success");
+    setMessage(statusText);
+    resetExportPasswordState();
+    setShowEmptyExportConfirm(false);
+
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+    }
+    statusTimerRef.current = window.setTimeout(() => {
+      statusTimerRef.current = null;
+      if (!isUnmountedRef.current) setStatus("idle");
+    }, 5000);
+  };
+
   const handleExport = async (skipEmptyCheck = false) => {
+    if (isExporting) return;
+    setIsExporting(true);
     try {
       if (loadError || isRollbackIncomplete) {
         throw new Error("Data could not be read. Please use Try again before exporting.");
@@ -229,6 +375,88 @@ export function DataBackup({
       const flushed = flushPendingWrites ? await flushPendingWrites() : true;
 
       const activeClassId = workspace?.activeClassId;
+
+      if (effectiveExportScope === "workspace" && workspace) {
+        const hasLoadWithoutMedia =
+          Object.prototype.hasOwnProperty.call(idbStorageApi, "loadFromStorageWithoutMediaResult") &&
+          typeof idbStorageApi.loadFromStorageWithoutMediaResult === "function";
+
+        const assembled = await assembleWorkspaceExportData({
+          workspaceIndex: workspace.workspaceIndex,
+          activeClassId: workspace.activeClassId,
+          flushed,
+          liveStudents: students.map(stripDerivedStudentFields),
+          liveSettings: (settingsFormCtx?.formData ??
+            settings ??
+            {}) as unknown as Record<string, unknown>,
+          fallbackSchoolName: settings?.schoolName ?? "",
+          includeStudentPhotos,
+          loadFromStorageResult,
+          loadFromStorageWithoutMediaResult: hasLoadWithoutMedia
+            ? idbStorageApi.loadFromStorageWithoutMediaResult
+            : undefined,
+        });
+
+        if (!flushed) {
+          showToast(
+            "Storage is full; exporting your latest unsaved active-class changes directly from memory.",
+            "info",
+          );
+        }
+
+        if (assembled.totalStudents === 0 && !skipEmptyCheck) {
+          setShowExportPasswordModal(false);
+          setShowEmptyExportConfirm(true);
+          return;
+        }
+
+        const snapshots =
+          Object.prototype.hasOwnProperty.call(idbStorageApi, "loadWorkspaceSnapshotsForExport") &&
+          typeof idbStorageApi.loadWorkspaceSnapshotsForExport === "function"
+            ? await idbStorageApi.loadWorkspaceSnapshotsForExport()
+            : undefined;
+
+        const artifact = await buildEncryptedWorkspaceBackupArtifact({
+          workspaceIndex: assembled.workspaceIndex,
+          classes: assembled.classes,
+          includeStudentPhotos,
+          snapshots,
+          usePassword,
+          password,
+          passwordHint,
+        });
+
+        const outcome = await deliverEncryptedBackupBlob(artifact);
+        if (outcome === "canceled") {
+          resetExportPasswordState();
+          showToast("Share canceled", "info");
+          return;
+        }
+
+        const sharedViaOs = outcome === "shared";
+        captureEvent("Backup_Exported", {
+          password_protected: Boolean(usePassword && password),
+          delivery_method: sharedViaOs ? "os_share" : "download",
+          students_count: artifact.totalStudents,
+          is_demo: artifact.demoCount > 0 && artifact.realCount === 0,
+          backup_scope: "workspace",
+          classes_count: artifact.classCount,
+          included_student_photos: includeStudentPhotos,
+        });
+
+        finalizeSuccessfulExport(
+          sharedViaOs
+            ? "Encrypted workspace backup shared! 🔒"
+            : usePassword
+              ? "Password-locked workspace .repota saved! 🔒"
+              : "Encrypted workspace .repota saved! 🔒",
+          sharedViaOs
+            ? "Encrypted workspace .repota backup sent via share sheet."
+            : "Encrypted workspace .repota file downloaded. Check your 'Downloads' folder.",
+        );
+        return;
+      }
+
       let parsedStudents: unknown[];
       let parsedSettings: Record<string, unknown>;
       if (!flushed) {
@@ -286,31 +514,16 @@ export function DataBackup({
         is_demo: artifact.demoCount > 0 && artifact.realCount === 0,
       });
 
-      setStatus("success");
-      showToast(
+      finalizeSuccessfulExport(
         sharedViaOs
           ? "Encrypted backup shared! 🔒"
           : usePassword
             ? "Password-locked .repota file saved! Share via WhatsApp 🔒"
             : "Encrypted .repota file saved! Share via WhatsApp 🔒",
-        "success",
-      );
-      setMessage(
         sharedViaOs
           ? "Encrypted .repota backup sent via share sheet."
           : "Encrypted .repota file downloaded. Check your 'Downloads' folder.",
       );
-
-      resetExportPasswordState();
-      setShowEmptyExportConfirm(false);
-
-      if (statusTimerRef.current !== null) {
-        window.clearTimeout(statusTimerRef.current);
-      }
-      statusTimerRef.current = window.setTimeout(() => {
-        statusTimerRef.current = null;
-        if (!isUnmountedRef.current) setStatus("idle");
-      }, 5000);
     } catch (error) {
       setStatus("error");
       const errorMessage =
@@ -318,6 +531,8 @@ export function DataBackup({
       setMessage(errorMessage);
       console.error(error);
       showToast(errorMessage, "error");
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -344,6 +559,7 @@ export function DataBackup({
       }
       if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
       setDecryptedBackupData(null);
+      setDecryptedWorkspaceBackup(null);
       releaseImportRecoveryOwnership();
       setStatus("error");
       showToast("Failed to read the selected file. Please try again.", "error");
@@ -357,18 +573,29 @@ export function DataBackup({
       }
       if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
       try {
-        const parsed = await parseIncomingBackupContent((e.target?.result as string) || "");
+        const parsed = await parseIncomingAnyBackupContent((e.target?.result as string) || "");
         if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
 
         if (parsed.requiresPassword) {
           setDecryptedBackupData(null);
+          setDecryptedWorkspaceBackup(null);
           setEncryptionHint(parsed.hint);
           setPendingFile(file);
           setShowImportPasswordModal(true);
           return;
         }
 
+        if (parsed.kind === "workspace") {
+          setDecryptedBackupData(null);
+          setDecryptedWorkspaceBackup(parsed.validated);
+          setImportMatch(null);
+          setPendingFile(file);
+          setShowImportModal(true);
+          return;
+        }
+
         const validated = parsed.validated;
+        setDecryptedWorkspaceBackup(null);
         setDecryptedBackupData(validated);
         setPendingFile(file);
         setImportStats({
@@ -394,6 +621,7 @@ export function DataBackup({
       } catch (err) {
         if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
         setDecryptedBackupData(null);
+        setDecryptedWorkspaceBackup(null);
         releaseImportRecoveryOwnership();
         setStatus("error");
         showToast(
@@ -436,13 +664,24 @@ export function DataBackup({
       }
       if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
       try {
-        const parsed = await parseIncomingBackupContent(
+        const parsed = await parseIncomingAnyBackupContent(
           (e.target?.result as string) || "",
           importPassword,
         );
         if (isUnmountedRef.current || decryptAttemptRef.current !== attempt) return;
         if (parsed.requiresPassword) {
           throw new Error("Incorrect password. Please try again.");
+        }
+
+        if (parsed.kind === "workspace") {
+          setDecryptedBackupData(null);
+          setDecryptedWorkspaceBackup(parsed.validated);
+          setImportMatch(null);
+          setShowImportPasswordModal(false);
+          setShowImportModal(true);
+          setImportPassword("");
+          showToast("Workspace backup unlocked! 🔓", "success");
+          return;
         }
 
         const validated = parsed.validated;
@@ -452,6 +691,7 @@ export function DataBackup({
           currentCount: students.length,
           warningCount: validated.warningCount,
         });
+        setDecryptedWorkspaceBackup(null);
         setDecryptedBackupData(validated);
         if (workspace && !recoveryOnly && importClassBackup) {
           const match = matchIncomingBackupToWorkspace({
@@ -491,6 +731,7 @@ export function DataBackup({
     if (isImportingRef.current) return;
     if (hasForeignRecoveryOwner) {
       setDecryptedBackupData(null);
+      setDecryptedWorkspaceBackup(null);
       setShowImportModal(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
       showToast("Another recovery action is already in progress.", "error");
@@ -503,6 +744,83 @@ export function DataBackup({
     }
 
     try {
+      if (decryptedWorkspaceBackup) {
+        if (isStorageReady === false) {
+          throw new Error("Storage is still initializing. Try the recovery again shortly.");
+        }
+
+        if (typeof waitForMigration === "function") {
+          await waitForMigration();
+        }
+
+        suspendPersistence();
+        if (Object.prototype.hasOwnProperty.call(idbStorageApi, "flushStorageWriteQueue")) {
+          await idbStorageApi.flushStorageWriteQueue?.();
+        }
+
+        const replaceWorkspaceBatch =
+          Object.prototype.hasOwnProperty.call(idbStorageApi, "replaceWorkspaceEntriesInStorage") &&
+          typeof idbStorageApi.replaceWorkspaceEntriesInStorage === "function"
+            ? idbStorageApi.replaceWorkspaceEntriesInStorage
+            : undefined;
+
+        let restoredWorkspace: ValidatedWorkspaceBackup;
+        try {
+          restoredWorkspace = await importWorkspaceBackupAtomically(
+            decryptedWorkspaceBackup,
+            {
+              load: loadFromStorageResult,
+              save: saveToStorage,
+              remove: deleteFromStorage,
+              replaceWorkspaceBatch,
+            },
+            { allowUnreadableCurrent: recoveryOnly },
+          );
+        } catch (error) {
+          if (error instanceof IncompleteRollbackError) {
+            if (typeof markIncompleteRollback === "function") {
+              markIncompleteRollback();
+            } else {
+              try {
+                localStorage.setItem("repota_incomplete_rollback", "true");
+              } catch {
+                // ignore
+              }
+            }
+          } else {
+            resumePersistence();
+          }
+          throw error;
+        }
+
+        clearIncompleteRollbackStorageFlag({
+          isRollbackIncomplete,
+          loadError,
+          clearIncompleteRollback,
+        });
+
+        setStatus("success");
+        showToast(
+          `Restored ${restoredWorkspace.classCount} ${
+            restoredWorkspace.classCount === 1 ? "class" : "classes"
+          } cleanly!`,
+          "success",
+        );
+        captureEvent("Backup_Restored", {
+          students_count: restoredWorkspace.totalStudents,
+          from_recovery_mode: Boolean(recoveryOnly),
+          had_warnings: restoredWorkspace.warningCount > 0,
+          backup_scope: "workspace",
+          classes_count: restoredWorkspace.classCount,
+          included_student_photos: restoredWorkspace.includeStudentPhotos,
+        });
+
+        setUnsavedChanges(false);
+        setShowReloadOverlay(true);
+        setTimeout(() => window.location.reload(), 1000);
+        return;
+      }
+
       let backup;
       if (decryptedBackupData) {
         backup = decryptedBackupData;
@@ -669,21 +987,11 @@ export function DataBackup({
         throw error;
       }
 
-      if (isRollbackIncomplete && !loadError) {
-        try {
-          localStorage.removeItem("repota_incomplete_rollback");
-        } catch {
-          // ignore
-        }
-      } else if (typeof clearIncompleteRollback === "function") {
-        clearIncompleteRollback();
-      } else {
-        try {
-          localStorage.removeItem("repota_incomplete_rollback");
-        } catch {
-          // ignore
-        }
-      }
+      clearIncompleteRollbackStorageFlag({
+        isRollbackIncomplete,
+        loadError,
+        clearIncompleteRollback,
+      });
       setStatus("success");
       showToast("Class data loaded successfully!", "success");
 
@@ -711,19 +1019,52 @@ export function DataBackup({
       console.error(error);
     } finally {
       setDecryptedBackupData(null);
+      setDecryptedWorkspaceBackup(null);
       setImportMatch(null);
       setShowImportModal(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
 
+  const workspaceRestoreSummary: WorkspaceRestoreModalSummary | null = decryptedWorkspaceBackup
+    ? (() => {
+        const activeId = decryptedWorkspaceBackup.workspaceIndex.activeClassId;
+        const activeEntry =
+          decryptedWorkspaceBackup.classes[activeId] ??
+          Object.values(decryptedWorkspaceBackup.classes)[0];
+        const schoolName =
+          ((activeEntry?.settings?.schoolName as string) || "").trim() || "Workspace Backup";
+        const snaps = decryptedWorkspaceBackup.snapshots;
+        const hasIncomingSnapshots = Boolean(
+          snaps &&
+            (snaps.index !== undefined || Object.keys(snaps.items ?? {}).length > 0),
+        );
+        return {
+          schoolName,
+          classCount: decryptedWorkspaceBackup.classCount,
+          classNames: decryptedWorkspaceBackup.workspaceIndex.classes.map((cls) => cls.name),
+          totalStudents: decryptedWorkspaceBackup.totalStudents,
+          levelGroupsCount: decryptedWorkspaceBackup.workspaceIndex.levelGroups.length,
+          includeStudentPhotos: decryptedWorkspaceBackup.includeStudentPhotos,
+          warningCount: decryptedWorkspaceBackup.warningCount,
+          currentClassCount: workspace?.workspaceIndex.classes.length ?? 1,
+          hasSnapshots: hasIncomingSnapshots,
+        };
+      })()
+    : null;
+
   const workspaceImportOptions: WorkspaceImportModalOptions | null =
-    workspace && !recoveryOnly && importClassBackup && importMatch && decryptedBackupData
+    workspace &&
+    !recoveryOnly &&
+    importClassBackup &&
+    importMatch &&
+    decryptedBackupData &&
+    !decryptedWorkspaceBackup
       ? {
           matchedClass: importMatch.matchedClass,
           matchReason: importMatch.matchReason,
           activeClassName:
-            settings.className?.trim() || workspace.activeClassMeta.name || "Current Class",
+            settings?.className?.trim() || workspace.activeClassMeta.name || "Current Class",
           selectedMode: selectedImportMode,
           onSelectMode: setSelectedImportMode,
           incomingClassName:
@@ -744,6 +1085,26 @@ export function DataBackup({
               : "",
         }
       : null;
+
+  const activeClassDisplayName =
+    settings?.className?.trim() || workspace?.activeClassMeta.name || "Current Class";
+  const totalStudentsEstimate = workspace
+    ? workspace.workspaceIndex.classes.reduce((sum, cls) => {
+        if (cls.id === workspace.activeClassId) {
+          return sum + students.length;
+        }
+        return sum + (cls.studentCount ?? 0);
+      }, 0)
+    : students.length;
+
+  const exportButtonLabel =
+    effectiveExportScope === "workspace"
+      ? usePassword
+        ? "Save Encrypted Workspace"
+        : "Save Workspace File"
+      : usePassword
+        ? "Save Encrypted File"
+        : "Save Class File";
 
   return (
     <div className="border-border bg-surface rounded-xl border p-6 shadow-sm">
@@ -824,39 +1185,75 @@ export function DataBackup({
         </div>
       )}
 
+      {showWorkspaceExportOption && workspace && (
+        <WorkspaceExportOptions
+          exportScope={effectiveExportScope}
+          onSelectScope={(nextScope) => {
+            setExportScope(nextScope);
+            if (nextScope === "workspace") {
+              userToggledIncludePhotosRef.current = false;
+              setWorkspaceScopeTick((tick) => tick + 1);
+            }
+          }}
+          activeClassName={activeClassDisplayName}
+          activeClassStudentCount={students.length}
+          classCount={workspace.workspaceIndex.classes.length}
+          totalStudentsEstimate={totalStudentsEstimate}
+          levelGroupsCount={workspace.workspaceIndex.levelGroups.length}
+          hasSnapshots={hasSnapshots}
+          includeStudentPhotos={includeStudentPhotos}
+          onToggleIncludePhotos={(next) => {
+            userToggledIncludePhotosRef.current = true;
+            setIncludeStudentPhotos(next);
+          }}
+          isEstimatingMedia={isEstimatingMedia}
+          estimatedStudentPhotosBytes={estimatedStudentPhotosBytes}
+          estimatedTotalMediaBytes={estimatedTotalMediaBytes}
+          isOverRamThreshold={isOverRamThreshold}
+          disabled={isExporting || isImporting || isRecoveryBusy}
+        />
+      )}
+
       {/* Action Buttons */}
       <div className="grid gap-3 sm:grid-cols-2">
         {!recoveryOnly && (
           <button
             type="button"
             onClick={initiateExport}
-            disabled={loadError || isRollbackIncomplete || isImporting || isRecoveryBusy}
+            disabled={
+              loadError ||
+              isRollbackIncomplete ||
+              isExporting ||
+              isImporting ||
+              isRecoveryBusy ||
+              (effectiveExportScope === "workspace" && isEstimatingMedia)
+            }
             className="bg-primary hover:bg-primary/90 flex items-center justify-center gap-2 rounded-lg px-4 py-3 font-bold text-white shadow-sm transition-colors active:scale-95 disabled:pointer-events-none disabled:opacity-50"
           >
             {usePassword ? <Lock className="h-4 w-4" /> : <Download className="h-4 w-4" />}
-            {usePassword ? "Save Encrypted File" : "Save Class File"}
+            {isExporting ? "Preparing Backup..." : exportButtonLabel}
           </button>
         )}
 
         <label
           className={`bg-background border-border-strong text-secondary focus-within:ring-primary-text focus-within:ring-offset-surface flex items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-3 font-bold transition-colors focus-within:ring-2 focus-within:ring-offset-2 ${
-            isImporting || isRecoveryBusy
+            isExporting || isImporting || isRecoveryBusy
               ? "pointer-events-none cursor-not-allowed opacity-50"
               : "cursor-pointer hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 active:scale-95 dark:hover:border-blue-600 dark:hover:bg-blue-950/50 dark:hover:text-blue-300"
           }`}
           onClick={(e) => {
-            if (isImporting || isRecoveryBusy) {
+            if (isExporting || isImporting || isRecoveryBusy) {
               e.preventDefault();
             }
           }}
         >
           <Upload className="h-4 w-4" />
-          Load Class File
+          {showWorkspaceExportOption ? "Load Backup File" : "Load Class File"}
           <input
             ref={fileInputRef}
             type="file"
             accept={isIOS ? undefined : ".json,.repota"}
-            disabled={isImporting || isRecoveryBusy}
+            disabled={isExporting || isImporting || isRecoveryBusy}
             onChange={handleFileSelect}
             className="sr-only"
           />
@@ -884,11 +1281,14 @@ export function DataBackup({
         showImportModal={showImportModal}
         importStats={importStats}
         workspaceImport={workspaceImportOptions}
+        workspaceRestore={workspaceRestoreSummary}
+        isEmptyWorkspaceExport={effectiveExportScope === "workspace"}
         isImporting={isImporting}
         onCloseImportModal={() => {
           if (!isImportingRef.current) {
             setShowImportModal(false);
             setDecryptedBackupData(null);
+            setDecryptedWorkspaceBackup(null);
             setImportMatch(null);
             if (fileInputRef.current) fileInputRef.current.value = "";
             releaseImportRecoveryOwnership();

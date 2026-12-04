@@ -199,10 +199,10 @@ Cross-term comparison supports two distinct analytical modes:
 **Goal:** Allow backing up and restoring the entire multi-class school workspace in one encrypted `.repota` file while keeping single-class v1 backups working everywhere.
 - **Target Files:** `src/utils/backupValidation.ts`, `src/components/backup/backupOperations.ts`, `src/components/DataBackup.tsx`, `src/utils/idbStorage.ts`.
 - **Tasks:**
-  - [ ] Define additive `backupFormat: "repota-workspace-v2"` envelope validated with Zod (containing `workspaceIndex`, per-class `{ students, settings }`, and optional `snapshots` once Phase 4 lands) encrypted with existing AES-256-GCM in `fileEncryption.ts`.
-  - [ ] Update `DataBackup.tsx` export flow: offer **"Current Class (.repota)"** (v1 format) vs **"Entire Workspace (.repota)"** (when `classes.length > 1` or snapshots exist), plus an **"Include student photos (est. XX MB)"** toggle checked by default when total media `< 15 MB` and automatically unchecked with a low-RAM warning when `>= 15 MB` (recommending per-class backups for full photo archives).
-  - [ ] Implement atomic multi-class restore with full rollback / `IncompleteRollbackError` protection (`suspendPersistence`, `waitForMigration`, `markIncompleteRollback`).
-  - [ ] Add unit tests for v1 + v2 backup round-trip, media-exclusion option, and rollback failure handling + verify `lint`, `tsc -b`, `test`.
+  - [x] Define additive `backupFormat: "repota-workspace-v2"` envelope validated with Zod (containing `workspaceIndex`, per-class `{ students, settings }`, and optional `snapshots` once Phase 4 lands) encrypted with existing AES-256-GCM in `fileEncryption.ts`.
+  - [x] Update `DataBackup.tsx` export flow: offer **"Current Class (.repota)"** (v1 format) vs **"Entire Workspace (.repota)"** (when `classes.length > 1` or snapshots exist), plus an **"Include student photos (est. XX MB)"** toggle checked by default when total media `< 15 MB` and automatically unchecked with a low-RAM warning when `>= 15 MB` (recommending per-class backups for full photo archives).
+  - [x] Implement atomic multi-class restore with full rollback / `IncompleteRollbackError` protection (`suspendPersistence`, `waitForMigration`, `markIncompleteRollback`).
+  - [x] Add unit tests for v1 + v2 backup round-trip, media-exclusion option, and rollback failure handling + verify `lint`, `tsc -b`, `test`.
 
 ---
 

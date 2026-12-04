@@ -29,6 +29,7 @@ const INLINE_BLOB_MIN_LENGTH = 512;
 export const IDB_KEY_PREFIXES = {
   CLASS_STUDENTS: "ges_v2_class_students:",
   CLASS_SETTINGS: "ges_v2_class_settings:",
+  SNAPSHOT: "ges_v2_snapshot:",
 } as const;
 
 /**
@@ -38,6 +39,7 @@ export const IDB_KEYS = {
   STUDENTS: "ges_v1_students",
   SETTINGS: "ges_v1_settings",
   WORKSPACE_INDEX: "ges_v2_workspace_index",
+  SNAPSHOT_INDEX: "ges_v2_snapshot_index",
 } as const;
 const IDB_MIGRATED_MARKER_KEY = "repota_idb_migrated";
 
@@ -443,7 +445,7 @@ interface PreparedEntry {
   cleanupScope?: { ownsMediaKey: (key: string) => boolean; keepKeys: Set<string> };
 }
 
-function prepareEntryForIdb(key: string, value: unknown): PreparedEntry {
+function prepareEntryForIdb(key: string, value: unknown, forcePutBlobs = false): PreparedEntry {
   const target = resolveMediaStorageTarget(key);
   if (!target) {
     return { key, strippedValue: value, blobsToPut: [] };
@@ -469,7 +471,7 @@ function prepareEntryForIdb(key: string, value: unknown): PreparedEntry {
 
       if (isExtractableMediaString(student.pictureUrl)) {
         keepKeys.add(blobKey);
-        if (blobMemoryCache.get(blobKey) !== student.pictureUrl) {
+        if (forcePutBlobs || blobMemoryCache.get(blobKey) !== student.pictureUrl) {
           blobsToPut.push({ key: blobKey, value: student.pictureUrl });
         }
         return { ...student, pictureUrl: `${BLOB_REF_PREFIX}${blobKey}` };
@@ -509,7 +511,7 @@ function prepareEntryForIdb(key: string, value: unknown): PreparedEntry {
 
       if (isExtractableMediaString(fieldVal)) {
         keepKeys.add(blobKey);
-        if (blobMemoryCache.get(blobKey) !== fieldVal) {
+        if (forcePutBlobs || blobMemoryCache.get(blobKey) !== fieldVal) {
           blobsToPut.push({ key: blobKey, value: fieldVal });
         }
         if (!cloned) cloned = { ...settingsObj };
@@ -799,6 +801,540 @@ export class StorageBatchRollbackError extends Error {
     this.name = "StorageBatchRollbackError";
   }
 }
+
+export const WORKSPACE_MEDIA_RAM_WARNING_BYTES = 15 * 1024 * 1024;
+
+export interface WorkspaceMediaSizeEstimate {
+  studentPhotosBytes: number;
+  settingsMediaBytes: number;
+  totalMediaBytes: number;
+  studentPhotosCount: number;
+}
+
+function accumulateInlineMediaStats(
+  rawStudents: unknown,
+  rawSettings: unknown,
+  totals: WorkspaceMediaSizeEstimate,
+): void {
+  if (Array.isArray(rawStudents)) {
+    for (const item of rawStudents) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const pictureUrl = (item as { pictureUrl?: unknown }).pictureUrl;
+      if (isExtractableMediaString(pictureUrl)) {
+        totals.studentPhotosBytes += pictureUrl.length;
+        totals.studentPhotosCount += 1;
+      }
+    }
+  }
+  if (rawSettings && typeof rawSettings === "object" && !Array.isArray(rawSettings)) {
+    const settingsObj = rawSettings as Record<string, unknown>;
+    for (const field of SETTINGS_MEDIA_FIELDS) {
+      const val = settingsObj[field];
+      if (isExtractableMediaString(val)) {
+        totals.settingsMediaBytes += val.length;
+      }
+    }
+  }
+}
+
+function buildMediaOwnershipMatchers(classIds?: string[]): {
+  matchesStudentKey: (mediaKey: string) => boolean;
+  matchesSettingsKey: (mediaKey: string) => boolean;
+} {
+  if (!classIds) {
+    return {
+      matchesStudentKey: (mediaKey) => mediaKey.startsWith(STUDENT_PHOTO_PREFIX),
+      matchesSettingsKey: (mediaKey) => mediaKey.startsWith(SETTINGS_MEDIA_PREFIX),
+    };
+  }
+  const studentTargets: MediaStorageTarget[] = [];
+  const settingsTargets: MediaStorageTarget[] = [];
+  for (const classId of classIds) {
+    const sTarget = resolveMediaStorageTarget(getClassStudentsKey(classId));
+    const cfgTarget = resolveMediaStorageTarget(getClassSettingsKey(classId));
+    if (sTarget) studentTargets.push(sTarget);
+    if (cfgTarget) settingsTargets.push(cfgTarget);
+  }
+  return {
+    matchesStudentKey: (mediaKey) => studentTargets.some((target) => target.ownsMediaKey(mediaKey)),
+    matchesSettingsKey: (mediaKey) => settingsTargets.some((target) => target.ownsMediaKey(mediaKey)),
+  };
+}
+
+function listWorkspaceClassKeysFromLocalStorage(classIds?: string[]): {
+  studentKeys: string[];
+  settingsKeys: string[];
+} {
+  if (classIds) {
+    return {
+      studentKeys: classIds.map((id) => getClassStudentsKey(id)),
+      settingsKeys: classIds.map((id) => getClassSettingsKey(id)),
+    };
+  }
+  const studentKeys: string[] = [];
+  const settingsKeys: string[] = [];
+  if (typeof localStorage === "undefined") {
+    return { studentKeys, settingsKeys };
+  }
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key) continue;
+    if (key === IDB_KEYS.STUDENTS || key.startsWith(IDB_KEY_PREFIXES.CLASS_STUDENTS)) {
+      studentKeys.push(key);
+    } else if (key === IDB_KEYS.SETTINGS || key.startsWith(IDB_KEY_PREFIXES.CLASS_SETTINGS)) {
+      settingsKeys.push(key);
+    }
+  }
+  return { studentKeys, settingsKeys };
+}
+
+/**
+ * Estimates total persisted media payload size across the requested workspace classes (or all
+ * classes when omitted) using a streaming `media-blobs` cursor so low-RAM devices avoid loading
+ * every student photo into memory at once.
+ */
+export async function estimateWorkspaceMediaBytes(
+  classIds?: string[],
+): Promise<WorkspaceMediaSizeEstimate> {
+  const totals: WorkspaceMediaSizeEstimate = {
+    studentPhotosBytes: 0,
+    settingsMediaBytes: 0,
+    totalMediaBytes: 0,
+    studentPhotosCount: 0,
+  };
+
+  try {
+    const { matchesStudentKey, matchesSettingsKey } = buildMediaOwnershipMatchers(classIds);
+    const activeDb = await ensureDbConnection();
+
+    if (activeDb) {
+      await runWithIdbReconnect(async (database) => {
+        const hasMediaStore = database.objectStoreNames.contains(MEDIA_STORE_NAME);
+        if (hasMediaStore) {
+          const tx = database.transaction([MEDIA_STORE_NAME], "readonly");
+          const mediaStore = tx.objectStore(MEDIA_STORE_NAME) as unknown as {
+            openCursor?: () => Promise<{
+              key: unknown;
+              value: unknown;
+              continue: () => Promise<unknown>;
+            } | null>;
+            getAllKeys: () => Promise<unknown[]>;
+            get: (key: string) => Promise<string | undefined>;
+          };
+
+          if (typeof mediaStore.openCursor === "function") {
+            let cursor = await mediaStore.openCursor();
+            while (cursor) {
+              const key = cursor.key;
+              const val = cursor.value;
+              if (typeof key === "string" && typeof val === "string") {
+                if (matchesStudentKey(key)) {
+                  totals.studentPhotosBytes += val.length;
+                  totals.studentPhotosCount += 1;
+                } else if (matchesSettingsKey(key)) {
+                  totals.settingsMediaBytes += val.length;
+                }
+              }
+              cursor = (await cursor.continue()) as typeof cursor;
+            }
+          } else {
+            const keys = await mediaStore.getAllKeys();
+            for (const key of keys) {
+              if (typeof key !== "string") continue;
+              const isStudent = matchesStudentKey(key);
+              const isSettings = !isStudent && matchesSettingsKey(key);
+              if (!isStudent && !isSettings) continue;
+              const val = await mediaStore.get(key);
+              if (typeof val !== "string") continue;
+              if (isStudent) {
+                totals.studentPhotosBytes += val.length;
+                totals.studentPhotosCount += 1;
+              } else {
+                totals.settingsMediaBytes += val.length;
+              }
+            }
+          }
+          await tx.done;
+        } else {
+          const tx = database.transaction([STORE_NAME], "readonly");
+          const appStore = tx.objectStore(STORE_NAME);
+          const keysToInspect: string[] = classIds
+            ? classIds.flatMap((id) => [getClassStudentsKey(id), getClassSettingsKey(id)])
+            : (await appStore.getAllKeys()).filter(
+                (key): key is string =>
+                  typeof key === "string" &&
+                  (key === IDB_KEYS.STUDENTS ||
+                    key === IDB_KEYS.SETTINGS ||
+                    key.startsWith(IDB_KEY_PREFIXES.CLASS_STUDENTS) ||
+                    key.startsWith(IDB_KEY_PREFIXES.CLASS_SETTINGS)),
+              );
+          for (const key of keysToInspect) {
+            const rawVal = await appStore.get(key);
+            if (key === IDB_KEYS.STUDENTS || key.startsWith(IDB_KEY_PREFIXES.CLASS_STUDENTS)) {
+              accumulateInlineMediaStats(rawVal, null, totals);
+            } else {
+              accumulateInlineMediaStats(null, rawVal, totals);
+            }
+          }
+          await tx.done;
+        }
+      });
+    } else if (typeof localStorage !== "undefined") {
+      const { studentKeys, settingsKeys } = listWorkspaceClassKeysFromLocalStorage(classIds);
+      for (const key of studentKeys) {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        try {
+          accumulateInlineMediaStats(JSON.parse(raw), null, totals);
+        } catch {
+          // ignore malformed localStorage entry
+        }
+      }
+      for (const key of settingsKeys) {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        try {
+          accumulateInlineMediaStats(null, JSON.parse(raw), totals);
+        } catch {
+          // ignore malformed localStorage entry
+        }
+      }
+    }
+  } catch (error) {
+    console.warn("Failed to estimate workspace media size:", error);
+    return {
+      studentPhotosBytes: 0,
+      settingsMediaBytes: 0,
+      totalMediaBytes: 0,
+      studentPhotosCount: 0,
+    };
+  }
+
+  totals.totalMediaBytes = totals.studentPhotosBytes + totals.settingsMediaBytes;
+  return totals;
+}
+
+function isNonEmptySnapshotIndex(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0;
+  if (value && typeof value === "object") {
+    const obj = value as { snapshots?: unknown };
+    if (Array.isArray(obj.snapshots)) return obj.snapshots.length > 0;
+    return Object.keys(obj).length > 0;
+  }
+  return false;
+}
+
+/**
+ * Checks whether any historical term snapshots (`ges_v2_snapshot_index`) exist in storage.
+ */
+export async function hasStoredSnapshots(): Promise<boolean> {
+  try {
+    const activeDb = await ensureDbConnection();
+    if (activeDb) {
+      return await runWithIdbReconnect(async (database) => {
+        const tx = database.transaction([STORE_NAME], "readonly");
+        const appStore = tx.objectStore(STORE_NAME);
+        const indexValue = await appStore.get(IDB_KEYS.SNAPSHOT_INDEX);
+        if (isNonEmptySnapshotIndex(indexValue)) {
+          await tx.done;
+          return true;
+        }
+        const allKeys = await appStore.getAllKeys();
+        await tx.done;
+        return allKeys.some(
+          (key) => typeof key === "string" && key.startsWith(IDB_KEY_PREFIXES.SNAPSHOT),
+        );
+      });
+    }
+    if (typeof localStorage === "undefined") return false;
+    const rawIndex = localStorage.getItem(IDB_KEYS.SNAPSHOT_INDEX);
+    if (rawIndex) {
+      try {
+        if (isNonEmptySnapshotIndex(JSON.parse(rawIndex))) return true;
+      } catch {
+        // ignore malformed JSON
+      }
+    }
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(IDB_KEY_PREFIXES.SNAPSHOT)) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Loads persisted term snapshot index and payload entries (`ges_v2_snapshot_index`,
+ * `ges_v2_snapshot:<id>`) for inclusion in a full-workspace v2 backup.
+ */
+export async function loadWorkspaceSnapshotsForExport(): Promise<
+  { index?: unknown; items: Record<string, unknown> } | undefined
+> {
+  try {
+    const activeDb = await ensureDbConnection();
+    if (activeDb) {
+      return await runWithIdbReconnect(async (database) => {
+        const tx = database.transaction([STORE_NAME], "readonly");
+        const appStore = tx.objectStore(STORE_NAME);
+        const allKeys = await appStore.getAllKeys();
+        const snapshotKeys = allKeys.filter(
+          (key): key is string => typeof key === "string" && key.startsWith(IDB_KEY_PREFIXES.SNAPSHOT),
+        );
+        const indexPromise = appStore.get(IDB_KEYS.SNAPSHOT_INDEX);
+        const itemPromises = snapshotKeys.map((key) => appStore.get(key));
+        const [indexValue, itemValues] = await Promise.all([
+          indexPromise,
+          Promise.all(itemPromises),
+        ]);
+        await tx.done;
+
+        const items: Record<string, unknown> = {};
+        snapshotKeys.forEach((key, idx) => {
+          const snapshotId = key.slice(IDB_KEY_PREFIXES.SNAPSHOT.length);
+          if (snapshotId && itemValues[idx] !== undefined) {
+            items[snapshotId] = itemValues[idx];
+          }
+        });
+
+        if (indexValue === undefined && Object.keys(items).length === 0) {
+          return undefined;
+        }
+        return {
+          ...(indexValue !== undefined ? { index: indexValue } : {}),
+          items,
+        };
+      });
+    }
+
+    if (typeof localStorage === "undefined") return undefined;
+    let indexValue: unknown = undefined;
+    const rawIndex = localStorage.getItem(IDB_KEYS.SNAPSHOT_INDEX);
+    if (rawIndex !== null) {
+      try {
+        indexValue = JSON.parse(rawIndex);
+      } catch {
+        indexValue = undefined;
+      }
+    }
+    const items: Record<string, unknown> = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(IDB_KEY_PREFIXES.SNAPSHOT)) continue;
+      const snapshotId = key.slice(IDB_KEY_PREFIXES.SNAPSHOT.length);
+      const rawVal = localStorage.getItem(key);
+      if (!snapshotId || rawVal === null) continue;
+      try {
+        items[snapshotId] = JSON.parse(rawVal);
+      } catch {
+        // skip unreadable snapshot
+      }
+    }
+    if (indexValue === undefined && Object.keys(items).length === 0) {
+      return undefined;
+    }
+    return {
+      ...(indexValue !== undefined ? { index: indexValue } : {}),
+      items,
+    };
+  } catch (error) {
+    console.warn("Failed to load snapshots for workspace export:", error);
+    return undefined;
+  }
+}
+
+function isWorkspaceDataAppKey(key: string, includeSnapshots: boolean): boolean {
+  if (
+    key === IDB_KEYS.STUDENTS ||
+    key === IDB_KEYS.SETTINGS ||
+    key === IDB_KEYS.WORKSPACE_INDEX ||
+    key.startsWith(IDB_KEY_PREFIXES.CLASS_STUDENTS) ||
+    key.startsWith(IDB_KEY_PREFIXES.CLASS_SETTINGS)
+  ) {
+    return true;
+  }
+  if (includeSnapshots) {
+    return key === IDB_KEYS.SNAPSHOT_INDEX || key.startsWith(IDB_KEY_PREFIXES.SNAPSHOT);
+  }
+  return false;
+}
+
+function isWorkspaceMediaKey(mediaKey: string): boolean {
+  return mediaKey.startsWith(STUDENT_PHOTO_PREFIX) || mediaKey.startsWith(SETTINGS_MEDIA_PREFIX);
+}
+
+/**
+ * Atomically replaces all workspace entries in storage in a single transaction, removing stale
+ * classes (and optionally stale snapshots) plus unreferenced `media-blobs`, while leaving PIN,
+ * theme, and UI preference keys in `localStorage` untouched.
+ *
+ * @throws {StorageBatchRollbackError} When `localStorage` fallback fails mid-write and cannot restore prior entries.
+ */
+export const replaceWorkspaceEntriesInStorage = (
+  entries: Array<{ key: string; value: unknown }>,
+  options?: { replaceSnapshots?: boolean },
+): Promise<boolean> =>
+  enqueueWrite(async () => {
+    const replaceSnapshots = Boolean(options?.replaceSnapshots);
+    const incomingKeySet = new Set(entries.map((entry) => entry.key));
+    try {
+      const activeDb = await ensureDbConnection();
+      if (activeDb) {
+        try {
+          const affectedAppKeys = new Set<string>(entries.map((entry) => entry.key));
+          await runWithIdbReconnect(async (database) => {
+            const prepared = entries.map((entry) => prepareEntryForIdb(entry.key, entry.value, true));
+            const hasMediaStore = database.objectStoreNames.contains(MEDIA_STORE_NAME);
+            const storeNames = hasMediaStore ? [STORE_NAME, MEDIA_STORE_NAME] : [STORE_NAME];
+            const tx = database.transaction(storeNames as ("app-data" | "media-blobs")[], "readwrite");
+            const appStore = tx.objectStore(STORE_NAME);
+            const pendingCacheUpdates: Array<{ key: string; value: string }> = [];
+            const pendingCacheDeletes: string[] = [];
+
+            try {
+              const existingAppKeys = await appStore.getAllKeys();
+              for (const existingKey of existingAppKeys) {
+                if (
+                  typeof existingKey === "string" &&
+                  isWorkspaceDataAppKey(existingKey, replaceSnapshots) &&
+                  !incomingKeySet.has(existingKey)
+                ) {
+                  await appStore.delete(existingKey);
+                  affectedAppKeys.add(existingKey);
+                }
+              }
+
+              if (hasMediaStore) {
+                const mediaStore = tx.objectStore(MEDIA_STORE_NAME);
+                const keepMediaKeys = new Set<string>();
+                for (const entry of prepared) {
+                  for (const blob of entry.blobsToPut) {
+                    keepMediaKeys.add(blob.key);
+                  }
+                  if (entry.cleanupScope) {
+                    for (const keepKey of entry.cleanupScope.keepKeys) {
+                      keepMediaKeys.add(keepKey);
+                    }
+                  }
+                }
+
+                const existingMediaKeys = await mediaStore.getAllKeys();
+                for (const existingMediaKey of existingMediaKeys) {
+                  if (
+                    typeof existingMediaKey === "string" &&
+                    isWorkspaceMediaKey(existingMediaKey) &&
+                    !keepMediaKeys.has(existingMediaKey)
+                  ) {
+                    await mediaStore.delete(existingMediaKey);
+                    pendingCacheDeletes.push(existingMediaKey);
+                  }
+                }
+
+                for (const entry of prepared) {
+                  for (const blob of entry.blobsToPut) {
+                    await mediaStore.put(blob.value, blob.key);
+                    pendingCacheUpdates.push(blob);
+                  }
+                }
+              }
+
+              for (const entry of prepared) {
+                await appStore.put(entry.strippedValue, entry.key);
+              }
+
+              await tx.done;
+
+              for (const delKey of pendingCacheDeletes) {
+                blobMemoryCache.delete(delKey);
+              }
+              for (const update of pendingCacheUpdates) {
+                blobMemoryCache.set(update.key, update.value);
+              }
+            } catch (txError) {
+              try {
+                tx.abort();
+              } catch {
+                // ignore if already aborted
+              }
+              await tx.done.catch(() => {});
+              throw txError;
+            }
+          });
+          notifyStorageUpdated(Array.from(affectedAppKeys));
+          return true;
+        } catch (error) {
+          if (isQuotaExceededError(error)) {
+            notifyQuotaExceeded();
+          } else {
+            console.error("Workspace replace batch write error:", error);
+          }
+          return false;
+        }
+      }
+
+      const existingKeysToManage: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && isWorkspaceDataAppKey(key, replaceSnapshots)) {
+          existingKeysToManage.push(key);
+        }
+      }
+      const allKeysToSnapshot = Array.from(new Set([...existingKeysToManage, ...incomingKeySet]));
+      const snapshots = allKeysToSnapshot.map((key) => ({
+        key,
+        value: localStorage.getItem(key),
+      }));
+
+      try {
+        for (const existingKey of existingKeysToManage) {
+          if (!incomingKeySet.has(existingKey)) {
+            localStorage.removeItem(existingKey);
+          }
+        }
+        for (const entry of entries) {
+          localStorage.setItem(entry.key, JSON.stringify(entry.value));
+        }
+      } catch (writeError) {
+        let rollbackFailed = false;
+        for (const snapshot of snapshots) {
+          try {
+            if (snapshot.value !== null) {
+              localStorage.setItem(snapshot.key, snapshot.value);
+            } else {
+              localStorage.removeItem(snapshot.key);
+            }
+          } catch {
+            rollbackFailed = true;
+          }
+        }
+        if (rollbackFailed) {
+          throw new StorageBatchRollbackError(undefined, { cause: writeError });
+        }
+        if (isQuotaExceededError(writeError)) {
+          notifyQuotaExceeded();
+          return false;
+        }
+        console.error("Workspace localStorage replace error:", writeError);
+        return false;
+      }
+
+      notifyStorageUpdated(allKeysToSnapshot);
+      return true;
+    } catch (error: unknown) {
+      if (error instanceof StorageBatchRollbackError) {
+        throw error;
+      }
+      if (isQuotaExceededError(error)) {
+        notifyQuotaExceeded();
+        return false;
+      }
+      console.error("Workspace replace error:", error);
+      return false;
+    }
+  });
 
 /**
  * Save multiple entries atomically in a single readwrite transaction

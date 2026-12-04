@@ -97,11 +97,11 @@ This repo uses PostHog via `posthog-js`, lazy-loaded from `src/main.tsx` alongsi
 
 #### 14) Backup_Exported
 - Trigger: `DataBackup` (`src/components/DataBackup.tsx`) after successful `.repota` export.
-- Properties: `password_protected`, `delivery_method` (`"os_share" | "download"`), `students_count`, `is_demo`.
+- Properties: `password_protected`, `delivery_method` (`"os_share" | "download"`), `students_count`, `is_demo`, plus optional workspace properties on full-workspace exports: `backup_scope` (`"workspace"`), `classes_count`, `included_student_photos`.
 
 #### 15) Backup_Restored
 - Trigger: `DataBackup` (`src/components/DataBackup.tsx`) after successful `.repota` import.
-- Properties: `students_count`, `from_recovery_mode`, `had_warnings`.
+- Properties: `students_count`, `from_recovery_mode`, `had_warnings`, plus optional workspace properties on full-workspace restores: `backup_scope` (`"workspace"`), `classes_count`, `included_student_photos`.
 
 #### 16) Ios_Pdf_Fallback_Used
 - Trigger: `usePdfShareFlow` (`src/hooks/usePdfShareFlow.ts`) when invoked from report cards (`"report_cards"`), analytics (`"analytics"`), or landscape broadsheets (`"broadsheet"`).
