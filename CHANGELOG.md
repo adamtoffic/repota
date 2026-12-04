@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-04
+
+### Added
+
+- **Multi-Class Namespaced Storage & Scoped Media GC (Batch 2A, #75)**: Additive `ges_v2_workspace_index`, `ges_v2_class_students:<classId>`, `ges_v2_class_settings:<classId>`, and class-scoped `media-blobs` prefixes (`student-photo:<classId>:`, `settings-media:<classId>:`) keeping the legacy `"default"` class bound to `ges_v1_*` with zero IndexedDB schema version bump; photo-free read-only loaders (`loadClassesDataReadOnly`, `loadFromStorageWithoutMediaResult`) and soft `localStorage`/quota advisories (`storageMonitor.ts`)
+- **Multi-Class Workspace, Class Switcher & Safe Switching (Batch 2B, #77)**: `SchoolWorkspaceContext` (`useSchoolWorkspace`, `useOptionalSchoolWorkspace`) with serialized workspace CRUD (`switchClass`, `createClass`, `renameClass`, `deleteClass`, `applySettingsToClasses`, `importClassBackup`, `clearAllDemoData`), `ClassSwitcher` in desktop sidebar and mobile header strip (`academicYear · term` sublabels), `ManageClassesModal` (Blank/Duplicate creation, inline rename, delete with **"Download backup first"**, **"Clear all demo data"**), opt-in **"Apply school details / branding to other classes..."** pickers on `/settings/school` & `/settings/templates`, cross-tab `BroadcastChannel` workspace sync, SBA mismatch detection on switch/import, and unique `demo-<uuid>` multi-stream datasets
+- **Smart Single-Class `.repota` Re-Import & Pinned `/print?classId=` (Batch 2B, #77)**: Two-tier re-import matching (`sourceClassId` → normalized `className + level + academicYear + term`) defaulting to **Update existing class (keeps LevelGroup links)**, **Import as a new class**, or **Replace current class**; `/print?classId=<id>` pinning with `print:hidden` sibling-class banner and PostHog URL sanitization
+- **Full-Workspace `.repota` v2 Backup, Low-RAM Photo Guard & Atomic Restore (Batch 2C, #79)**: Additive `repota-workspace-v2` encrypted envelope (Zod-validated with prototype-key guards and Phase 4 snapshot hooks), **"Current Class (.repota)"** vs **"Entire Workspace (.repota)"** export toggle, streaming `estimateWorkspaceMediaBytes` with **"Include student photos (est. XX MB)"** auto-unchecked and adaptive RAM warning at `>= 15 MB` (`D17`), and single-transaction `replaceWorkspaceEntriesInStorage` / `importWorkspaceBackupAtomically` with full rollback & `IncompleteRollbackError` recovery (including `DataGate` `recoveryOnly` mode)
+
+### Changed & Hardened
+
+- Redesigned ultra-slim `AppShell` footer and replaced emoji UI chrome with Lucide icons (#76)
+- Re-keyed `SettingsFormProvider` by `activeClassId` with pre-switch flush and unmount class-ID guards to eliminate cross-class draft bleed; hardened `DataGate` corrupted-index recovery and `deleteAllWorkspaceEntries()` orphan cleanup (#77)
+- Upgraded GitHub Actions workflows to v7 and `.nvmrc` to Node 24 LTS (#78)
+
+### Compatibility
+
+- 100% backward-compatible with `v2.1.0`, `v2.0.0`, and `v1.0.0` storage (`ges_v1_students`, `ges_v1_settings`), IndexedDB (`repota-storage` v2 with `idb-blob://`), JSON backups, and single-class `.repota` v1 encrypted archives
+
 ## [2.1.0] - 2026-12-02
 
 ### Added
@@ -73,7 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional PIN protection
 - No tracking or telemetry
 
-[Unreleased]: https://github.com/adamtoffic/repota/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/adamtoffic/repota/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/adamtoffic/repota/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/adamtoffic/repota/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/adamtoffic/repota/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/adamtoffic/repota/releases/tag/v1.0.0

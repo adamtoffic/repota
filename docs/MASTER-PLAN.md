@@ -171,7 +171,7 @@ Cross-term comparison supports two distinct analytical modes:
 
 ---
 
-### Release v2.2 — Multi-Class Workspace Foundation *(Priority 2)*
+### Release v2.2 — Multi-Class Workspace Foundation *(Priority 2 · Shipped in v2.2.0)*
 
 #### Batch 2A: Namespaced IndexedDB & Scoped `media-blobs` GC
 **Goal:** Add multi-class storage primitives inside `repota-storage` (`app-data`) while preserving 100% compatibility with `ges_v1_*` keys and isolating student photos/signatures per class.

@@ -16,9 +16,10 @@ Repota is an open-source Progressive Web App built for Ghanaian educators. It he
 - **GES-aligned grading & SBA markbook** for KG, Primary, JHS, and SHS (multi-task SBA weights, Quick Gradebook, CSV import/export, and automatic level-change subject reconciliation)
 - **7 A4 print-ready report templates + A4 Landscape Master Broadsheet** with live scaled previews, single-class & combined-stream print/PDF export, Color & monochrome `B&W` print modes, custom school brand colors, Islamic Bismillah headers, and iOS PWA PDF Share Sheet support
 - **Combine parallel streams (`/combine`)** in-memory from `.repota` backups with GES subject alignment, duplicate protection, CSSPS aggregate tie-breaking, and Level Broadsheet CSV/PDF export
+- **Multi-class workspace (`ClassSwitcher`)**: Manage parallel streams and multiple classes in one browser with Blank/Duplicate stream creation, opt-in school branding sync across classes, pinned `/print?classId=` tabs, and smart single-class `.repota` re-import detection
 - **Offline-first IndexedDB storage** with dark/light/system themes and mobile-first navigation shell
 - **Class analytics dashboard** across Overview, Subjects, Demographics, AI Insights, and **Cross-Term Compare** (Aggregate/YoY & Longitudinal cohort tracking with CSV export)
-- **Encrypted `.repota` backup & restore** (JSON / password-protected AES-GCM `.repota` files) with atomic rollback recovery
+- **Encrypted single-class & full-workspace `.repota` backup & restore**: AES-256-GCM `.repota` v1/v2 files with streaming Low-RAM photo guard (`>= 15 MB` threshold) and atomic multi-class rollback recovery
 - **PIN and biometric lock options** with auto-lock and recovery code / security question reset
 
 ---
