@@ -2,6 +2,7 @@ import { z } from "zod";
 import { IDB_KEYS, type StorageLoadResult } from "./idbStorage";
 import { studentRecordSchema } from "../schemas/studentSchema";
 import { schoolSettingsSchema } from "../schemas/settingsSchema";
+import { isValidWorkspaceClassId } from "../schemas/workspaceSchema";
 import { DEFAULT_SETTINGS as BASE_DEFAULT_SETTINGS } from "../constants/defaultSettings";
 
 const compatibleSubjectSchema = z.object({
@@ -153,6 +154,7 @@ export type ValidatedBackup = {
   students: unknown[];
   settings: Record<string, unknown>;
   warningCount: number;
+  sourceClassId?: string;
 };
 
 /**
@@ -184,7 +186,7 @@ export function validateBackup(data: unknown) {
   if (!data || typeof data !== "object") {
     throw new Error("Backup must be a JSON object.");
   }
-  const backup = data as { students?: unknown; settings?: unknown };
+  const backup = data as { students?: unknown; settings?: unknown; sourceClassId?: unknown };
   if (!Array.isArray(backup.students)) {
     throw new Error("Backup students must be an array.");
   }
@@ -198,17 +200,27 @@ export function validateBackup(data: unknown) {
     throw new Error("Backup settings must be an object.");
   }
   const settings = mergeSettings(backup.settings as Record<string, unknown>);
+  const sourceClassId =
+    typeof backup.sourceClassId === "string" && isValidWorkspaceClassId(backup.sourceClassId)
+      ? backup.sourceClassId
+      : undefined;
   return {
     students: backup.students,
     settings,
     warningCount: countUnusualValues(backup.students, settings),
+    ...(sourceClassId ? { sourceClassId } : {}),
   } satisfies ValidatedBackup;
 }
 
-export function createBackupPayload(students: unknown[], settings: Record<string, unknown>) {
+export function createBackupPayload(
+  students: unknown[],
+  settings: Record<string, unknown>,
+  sourceClassId?: string,
+) {
   return {
     version: "1.0",
     exportDate: new Date().toISOString(),
+    ...(sourceClassId && isValidWorkspaceClassId(sourceClassId) ? { sourceClassId } : {}),
     students,
     settings,
   };

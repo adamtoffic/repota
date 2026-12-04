@@ -1,9 +1,51 @@
 import { createContext } from "react";
-import type { ExamType, StudentRecord, SchoolSettings, ProcessedStudent } from "../types";
+import type {
+  AcademicPeriod,
+  ClassWorkspaceMeta,
+  ExamType,
+  ProcessedStudent,
+  SchoolLevel,
+  SchoolSettings,
+  StudentRecord,
+  WorkspaceIndex,
+} from "../types";
+import type { SingleClassImportMode } from "../utils/workspaceImportMatcher";
 
 export type LoadKeyStatus = "ok" | "error";
 export type LoadStatus = { students: LoadKeyStatus; settings: LoadKeyStatus };
 export type RecoveryAction = "retry" | "fresh" | "import" | null;
+
+export interface CreateClassOptions {
+  name: string;
+  level: SchoolLevel;
+  academicYear?: string;
+  term?: AcademicPeriod;
+  examType?: ExamType;
+  /** Copies subjects, SBA config, weights, and branding from an existing class while clearing class teacher details. */
+  duplicateFromClassId?: string;
+  initialSettings?: SchoolSettings;
+  initialStudents?: StudentRecord[];
+  isDemo?: boolean;
+  /** Defaults to `true`. */
+  switchToNew?: boolean;
+}
+
+export type ApplySettingsScope = "school_details" | "branding" | "both";
+
+export interface ImportClassBackupOptions {
+  students: unknown[];
+  settings: Record<string, unknown>;
+  mode: SingleClassImportMode;
+  targetClassId?: string;
+  newClassName?: string;
+}
+
+export interface SchoolWorkspaceType {
+  workspaceIndex: WorkspaceIndex;
+  activeClassId: string;
+  activeClassMeta: ClassWorkspaceMeta;
+  isSwitchingClass: boolean;
+}
 
 export interface SchoolActionsType {
   setSettings: React.Dispatch<React.SetStateAction<SchoolSettings>>;
@@ -79,6 +121,33 @@ export interface SchoolActionsType {
   waitForMigration?: () => Promise<void>;
   /** Immediately persists any debounced student/settings edits to storage. */
   flushPendingWrites?: () => Promise<boolean>;
+  /** Flushes pending drafts/writes, loads `classId` from storage, switches active class, and checks SBA mismatches. */
+  switchClass?: (classId: string) => Promise<boolean>;
+  /** Creates a blank or duplicated class workspace and persists `ges_v2_workspace_index`. */
+  createClass?: (options: CreateClassOptions) => Promise<ClassWorkspaceMeta | null>;
+  /** Renames a class in workspace metadata and updates its settings (plus student `className` by default). */
+  renameClass?: (
+    classId: string,
+    nextName: string,
+    options?: { updateStudentClassNames?: boolean },
+  ) => Promise<boolean>;
+  /** Deletes a non-sole class, prunes `LevelGroup` memberships, and removes its scoped storage & `media-blobs`. */
+  deleteClass?: (classId: string) => Promise<boolean>;
+  /** Explicitly copies school identity/fees/staff or template branding to selected sibling classes without altering class/subject config. */
+  applySettingsToClasses?: (
+    targetClassIds: string[],
+    scope: ApplySettingsScope,
+  ) => Promise<{ updatedCount: number; failedCount: number }>;
+  /** Imports a single-class `.repota` backup as an update to an existing class, a new class, or a current-class replacement. */
+  importClassBackup?: (
+    options: ImportClassBackupOptions,
+  ) => Promise<{ ok: boolean; classId?: string; hasSbaMismatch?: boolean }>;
+  /** Removes all `demo-` students and `isDemo` classes across the workspace while keeping at least one real class. */
+  clearAllDemoData?: () => Promise<{ removedStudentsCount: number; removedClassesCount: number }>;
+  /** Registers a synchronous form-draft flusher (e.g., `SettingsFormProvider`) invoked immediately before class switching. */
+  registerBeforeClassSwitchFlush?: (flusher: () => void) => () => void;
+  /** Returns the current active class ID synchronously (for unmount guards without stale closures). */
+  getActiveClassId?: () => string;
 }
 
 export interface SchoolLifecycleType {
@@ -103,6 +172,8 @@ export interface SchoolLifecycleType {
 export interface SchoolContextType extends SchoolActionsType, SchoolLifecycleType {
   students: ProcessedStudent[];
   settings: SchoolSettings;
+  workspaceIndex?: WorkspaceIndex;
+  activeClassId?: string;
 }
 
 // Split slice contexts prevent unrelated components from re-rendering when another slice changes;
@@ -111,4 +182,5 @@ export const SchoolStudentsContext = createContext<ProcessedStudent[] | undefine
 export const SchoolSettingsContext = createContext<SchoolSettings | undefined>(undefined);
 export const SchoolActionsContext = createContext<SchoolActionsType | undefined>(undefined);
 export const SchoolLifecycleContext = createContext<SchoolLifecycleType | undefined>(undefined);
+export const SchoolWorkspaceContext = createContext<SchoolWorkspaceType | undefined>(undefined);
 export const SchoolContext = createContext<SchoolContextType | undefined>(undefined);
