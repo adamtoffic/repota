@@ -136,9 +136,12 @@ test.describe("Print-Ready A4 Landscape Broadsheet (Batch 1C E2E)", () => {
 
     const fileInput = page.locator('input[type="file"][accept*=".repota"]');
     await fileInput.setInputFiles(backupPath);
-    const reloadPromise = page.waitForEvent("load");
-    await page.getByRole("button", { name: "Yes, Load File" }).click();
-    await reloadPromise;
+    const confirmImportBtn = page.getByRole("button", { name: /^Replace Current Class$/i });
+    await expect(confirmImportBtn).toBeVisible({ timeout: 10000 });
+    await confirmImportBtn.click();
+    await expect(page.getByRole("heading", { name: "Import Class Backup" })).toBeHidden({
+      timeout: 10000,
+    });
 
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Student Records" })).toBeVisible({
