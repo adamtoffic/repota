@@ -3,6 +3,7 @@ import { Briefcase, RotateCcw, School } from "lucide-react";
 import { ConfirmModal } from "../ConfirmModal";
 import { ImageUploader } from "../ImageUploader";
 import { Input } from "../ui";
+import { ApplyToOtherClassesCard } from "../workspace/ApplyToOtherClassesModal";
 import { useSettingsForm } from "../../hooks/useSettingsForm";
 import { useToast } from "../../hooks/useToast";
 import type { PrivateFeeItem, SchoolSettings } from "../../types";
@@ -370,6 +371,8 @@ export function SchoolIdentitySection() {
         </div>
       </div>
       </fieldset>
+
+      <ApplyToOtherClassesCard scope="school_details" />
 
       <ConfirmModal
         isOpen={showResetFeeLabelsModal}

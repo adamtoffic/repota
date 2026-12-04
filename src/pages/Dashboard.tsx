@@ -1,11 +1,14 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { HelpCircle, Layers, X, Printer, Plus, List, TableProperties, Upload } from "lucide-react";
+import { HelpCircle, Layers, Sparkles, X, Printer, Plus, List, TableProperties, Upload } from "lucide-react";
 import type { ProcessedStudent } from "../types";
 import {
+  useOptionalSchoolWorkspace,
   useSchoolActions,
   useSchoolSettings,
   useSchoolStudents,
 } from "../hooks/useSchoolData";
+import { getPrintRouteSearch } from "../utils/printRouteSearch";
+import { isDemoStudent } from "../utils/reportAnalytics";
 import { AddStudentModal } from "../components/AddStudentModal";
 import { StudentList } from "../components/StudentList";
 import { PageLoader } from "../components/PageLoader";
@@ -68,12 +71,14 @@ import {
 export function Dashboard() {
   const students = useSchoolStudents();
   const settings = useSchoolSettings();
+  const workspace = useOptionalSchoolWorkspace();
   const {
     addStudent,
     deleteStudent,
     updateStudent,
     batchUpdateStudents,
     loadDemoData,
+    clearAllDemoData,
     deletePendingStudents,
     autoGenerateRemarks,
     clearAllScores,
@@ -86,6 +91,8 @@ export function Dashboard() {
   const [confirmCleanModal, setConfirmCleanModal] = useState(false);
   const [confirmClearScoresModal, setConfirmClearScoresModal] = useState(false);
   const [confirmAutoRemarksModal, setConfirmAutoRemarksModal] = useState(false);
+  const [confirmClearDemoModal, setConfirmClearDemoModal] = useState(false);
+  const [isClearingDemo, setIsClearingDemo] = useState(false);
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
   const [modalStudentQueueIds, setModalStudentQueueIds] = useState<string[] | null>(null);
@@ -358,6 +365,10 @@ export function Dashboard() {
           students.length > 0 ? (
             <Link
               to="/print"
+              search={getPrintRouteSearch(
+                workspace?.activeClassId,
+                workspace?.workspaceIndex.classes.length ?? 1,
+              )}
               className="bg-primary hover:bg-primary/90 flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-white shadow-sm transition-all active:scale-95 sm:px-4"
               data-record="true"
             >
@@ -505,6 +516,27 @@ export function Dashboard() {
               activeFilter={activeFilter}
               onFilterChange={setActiveFilter}
             />
+
+            {(workspace?.activeClassMeta.isDemo || students.some((s) => isDemoStudent(s))) &&
+              clearAllDemoData && (
+                <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 dark:border-amber-800/70 dark:bg-amber-950/45">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                    <Sparkles className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span data-record="true">
+                      Sample demo data is loaded so you can explore Repota safely.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isClearingDemo}
+                    onClick={() => setConfirmClearDemoModal(true)}
+                    className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 shadow-2xs transition-colors hover:bg-amber-100/70 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200 dark:hover:bg-amber-900/60"
+                    data-record="true"
+                  >
+                    Clear all demo data
+                  </button>
+                </div>
+              )}
 
             {/* VALIDATION WARNINGS (suppressed in Quick Gradebook to prevent above-table layout shifts mid-entry) */}
             {entryViewMode !== "GRADEBOOK" && (
@@ -718,7 +750,11 @@ export function Dashboard() {
             renderPrintAction={(studentId) => (
               <Link
                 to="/print"
-                search={{ id: studentId }}
+                search={getPrintRouteSearch(
+                  workspace?.activeClassId,
+                  workspace?.workspaceIndex.classes.length ?? 1,
+                  studentId,
+                )}
                 onClick={handleCloseStudentModal}
                 aria-label="Print student report"
                 title="Print student report"
@@ -883,6 +919,30 @@ export function Dashboard() {
           />
         </Suspense>
       )}
+
+      {/* CONFIRM CLEAR ALL DEMO DATA MODAL */}
+      <ConfirmModal
+        isOpen={confirmClearDemoModal}
+        title="Clear All Demo Data?"
+        message="This will remove all sample demo students and demo-only classes across your workspace. Any real students or classes you added will be kept."
+        confirmText={isClearingDemo ? "Clearing..." : "Clear All Demo Data"}
+        isDangerous={true}
+        isLoading={isClearingDemo}
+        onClose={() => setConfirmClearDemoModal(false)}
+        onConfirm={() => {
+          if (!clearAllDemoData) return;
+          setIsClearingDemo(true);
+          void clearAllDemoData()
+            .then((res) => {
+              showToast(
+                `Cleared ${res.removedStudentsCount} demo student${res.removedStudentsCount === 1 ? "" : "s"}${res.removedClassesCount > 0 ? ` and ${res.removedClassesCount} demo class${res.removedClassesCount === 1 ? "" : "es"}` : ""}.`,
+                "success",
+              );
+              setConfirmClearDemoModal(false);
+            })
+            .finally(() => setIsClearingDemo(false));
+        }}
+      />
 
       {/* PROGRESS MODAL FOR BULK OPERATIONS */}
       <ProgressModal

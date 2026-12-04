@@ -3,6 +3,7 @@ import { Moon, Sun } from "lucide-react";
 import { useOptionalSchoolLifecycle } from "../../hooks/useSchoolData";
 import { useTheme } from "../../hooks/useTheme";
 import { AutoSaveIndicator } from "../AutoSaveIndicator";
+import { ClassSwitcher } from "../workspace/ClassSwitcher";
 import { RepotaLogo } from "./RepotaLogo";
 
 function HeaderSaveStatus({ compact }: { compact: boolean }) {
@@ -69,8 +70,11 @@ export function PageHeader({
             </div>
           </div>
 
-          {/* RIGHT SIDE: Mobile Save Status, Quick Theme Toggle & Actions */}
-          <div className="flex items-center gap-2 pl-2">
+          {/* RIGHT SIDE: Mobile Class Switcher, Save Status, Quick Theme Toggle & Actions */}
+          <div className="flex items-center gap-1.5 pl-2">
+            <div className="md:hidden">
+              <ClassSwitcher variant="mobile-header" />
+            </div>
             <HeaderSaveStatus compact={Boolean(actions)} />
             <button
               type="button"

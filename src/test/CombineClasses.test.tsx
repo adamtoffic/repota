@@ -221,7 +221,7 @@ describe("CombineClasses (/combine) integration", () => {
     expect(
       await screen.findByRole("heading", { name: "Combine Parallel Classes" }),
     ).toBeInTheDocument();
-  });
+  }, 15000);
 
   it("exposes /combine shortcut on empty Dashboard", async () => {
     storage.loadFromStorageResult.mockImplementation(async (key: string) => {

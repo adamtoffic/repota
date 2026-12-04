@@ -114,6 +114,8 @@ describe("NavigationShell and route exclusions", () => {
   beforeAll(async () => {
     await Promise.all([
       import("../pages/Dashboard"),
+      import("../components/ScoreEntryModal"),
+      import("../components/QuickGradebook"),
       import("../pages/SbaPage"),
       import("../pages/Analytics"),
       import("../pages/PrintPreview"),
