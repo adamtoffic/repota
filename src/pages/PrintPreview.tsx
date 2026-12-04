@@ -2,6 +2,7 @@ import { Link, useSearch } from "@tanstack/react-router";
 import { ArrowLeft, Printer, AlertCircle, Image, Palette, X } from "lucide-react";
 import {
   useOptionalSchoolWorkspace,
+  useSchoolActions,
   useSchoolSettings,
   useSchoolStudents,
 } from "../hooks/useSchoolData";
@@ -42,13 +43,14 @@ export function PrintPreview() {
   const activeStudents = useSchoolStudents();
   const activeSettings = useSchoolSettings();
   const workspace = useOptionalSchoolWorkspace();
+  const { switchClass } = useSchoolActions();
   const activeClassId = workspace?.activeClassId ?? DEFAULT_CLASS_ID;
   const { id, classId: searchClassId } = useSearch({ from: "/print" });
 
   // Pin this tab to the URL classId (or the class active when /print mounted) so switching
   // classes in another tab never flips an open print session mid-print (Locked Decision D19).
-  const [mountedClassId] = useState(() => searchClassId || activeClassId);
-  const effectivePinnedClassId = searchClassId ?? mountedClassId;
+  const [mountedActiveClassId, setMountedActiveClassId] = useState(activeClassId);
+  const effectivePinnedClassId = searchClassId ?? mountedActiveClassId;
   const isPinnedToSiblingClass = effectivePinnedClassId !== activeClassId;
 
   const [cachedActiveSnapshot, setCachedActiveSnapshot] = useState<{
@@ -502,6 +504,7 @@ export function PrintPreview() {
             <Link
               to="/print"
               search={{}}
+              onClick={() => setMountedActiveClassId(activeClassId)}
               className="bg-primary hover:bg-primary/90 inline-flex items-center gap-2 rounded-lg px-5 py-2 text-sm font-bold text-white"
             >
               View Active Class
@@ -636,15 +639,17 @@ export function PrintPreview() {
               </div>
             )}
 
-            <Link
-              to="/settings/templates"
-              title="Customize report style & colors"
-              aria-label="Customize report style"
-              className="border-border bg-surface text-secondary hover:bg-subtle inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold shadow-2xs transition-colors sm:h-9 sm:min-h-0 sm:px-3"
-            >
-              <Palette className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span className="hidden md:inline">Style</span>
-            </Link>
+            {!isPinnedToSiblingClass && (
+              <Link
+                to="/settings/templates"
+                title="Customize report style & colors"
+                aria-label="Customize report style"
+                className="border-border bg-surface text-secondary hover:bg-subtle inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold shadow-2xs transition-colors sm:h-9 sm:min-h-0 sm:px-3"
+              >
+                <Palette className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span className="hidden md:inline">Style</span>
+              </Link>
+            )}
 
             <button
               type="button"
@@ -763,6 +768,37 @@ export function PrintPreview() {
           </div>
         </div>
       </header>
+
+      {isPinnedToSiblingClass && (
+        <div className="mx-auto max-w-5xl px-3 pt-3 sm:px-4 print:hidden">
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs dark:border-amber-800/70 dark:bg-amber-950/50"
+          >
+            <p className="min-w-0 flex-1 text-amber-950 dark:text-amber-100">
+              Previewing pinned class{" "}
+              <strong className="font-bold">
+                {settings.className || effectivePinnedClassId}
+              </strong>{" "}
+              (active workspace is{" "}
+              <span className="font-semibold">
+                {activeSettings.className || workspace?.activeClassMeta.name || "another class"}
+              </span>
+              ).
+            </p>
+            {switchClass && (
+              <button
+                type="button"
+                disabled={Boolean(workspace?.isSwitchingClass)}
+                onClick={() => void switchClass(effectivePinnedClassId)}
+                className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-bold text-amber-950 shadow-2xs transition-colors hover:bg-amber-100/70 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100 dark:hover:bg-amber-900/60"
+              >
+                Switch to this class
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {showFallbackNotice && (
         <div className="mx-auto max-w-5xl px-3 pt-3 sm:px-4 print:hidden">

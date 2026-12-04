@@ -117,6 +117,16 @@ export function Dashboard() {
   const [sortBy, setSortBy] = useState<StudentSortOption>("DEFAULT");
   const [entryViewMode, setEntryViewMode] = useState<"LIST" | "GRADEBOOK">("LIST");
 
+  const currentWorkspaceClassId = workspace?.activeClassId;
+  const [prevWorkspaceClassId, setPrevWorkspaceClassId] = useState(currentWorkspaceClassId);
+  if (currentWorkspaceClassId !== prevWorkspaceClassId) {
+    setPrevWorkspaceClassId(currentWorkspaceClassId);
+    setSearchQuery("");
+    setActiveFilter("ALL");
+    setEditingStudentId(null);
+    setModalStudentQueueIds(null);
+  }
+
   // Debounce Search Logic
   const debounceSearch = useDebounce(searchQuery, 300);
   const isSearching = searchQuery !== "" && debounceSearch !== searchQuery;
@@ -934,6 +944,7 @@ export function Dashboard() {
           setIsClearingDemo(true);
           void clearAllDemoData()
             .then((res) => {
+              if (!res.ok) return;
               showToast(
                 `Cleared ${res.removedStudentsCount} demo student${res.removedStudentsCount === 1 ? "" : "s"}${res.removedClassesCount > 0 ? ` and ${res.removedClassesCount} demo class${res.removedClassesCount === 1 ? "" : "es"}` : ""}.`,
                 "success",

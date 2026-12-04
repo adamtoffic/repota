@@ -70,11 +70,8 @@ export function PageHeader({
             </div>
           </div>
 
-          {/* RIGHT SIDE: Mobile Class Switcher, Save Status, Quick Theme Toggle & Actions */}
+          {/* RIGHT SIDE: Save Status, Quick Theme Toggle & Actions */}
           <div className="flex items-center gap-1.5 pl-2">
-            <div className="md:hidden">
-              <ClassSwitcher variant="mobile-header" />
-            </div>
             <HeaderSaveStatus compact={Boolean(actions)} />
             <button
               type="button"
@@ -94,6 +91,9 @@ export function PageHeader({
           </div>
         </div>
       </div>
+
+      {/* Dedicated compact mobile class-switcher strip so 360px header rows never crowd */}
+      <ClassSwitcher variant="mobile-header" />
     </header>
   );
 }

@@ -89,7 +89,7 @@ function ClassSwitcherInner({
     await switchClass?.(targetId);
   };
 
-  return (
+  const switcherContent = (
     <div
       ref={containerRef}
       className={variant === "sidebar" ? "relative mt-3" : "relative"}
@@ -105,7 +105,7 @@ function ClassSwitcherInner({
         className={
           variant === "sidebar"
             ? "flex w-full items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/90 px-2.5 py-1.5 text-left transition-colors hover:bg-amber-100/80 dark:border-amber-500/30 dark:bg-amber-500/15 dark:hover:bg-amber-500/25"
-            : "border-border bg-subtle/80 hover:bg-subtle flex max-w-[148px] items-center gap-1 rounded-xl border px-2 py-1 text-left transition-colors sm:max-w-[180px]"
+            : "border-border bg-subtle/80 hover:bg-subtle flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left transition-colors"
         }
       >
         <div className="min-w-0 flex-1">
@@ -113,7 +113,7 @@ function ClassSwitcherInner({
             className={`block truncate font-semibold ${
               variant === "sidebar"
                 ? "text-xs text-amber-950 dark:text-amber-200"
-                : "text-main text-[11px] leading-tight"
+                : "text-main text-xs leading-tight"
             }`}
           >
             {activeDisplayName}
@@ -122,7 +122,7 @@ function ClassSwitcherInner({
             className={`block truncate ${
               variant === "sidebar"
                 ? "text-[10px] text-amber-800/80 dark:text-amber-300/80"
-                : "text-muted text-[9px] leading-tight"
+                : "text-muted text-[10px] leading-tight"
             }`}
           >
             {activeSublabel}
@@ -141,9 +141,7 @@ function ClassSwitcherInner({
           id={listboxId}
           role="listbox"
           aria-label="Workspace classes"
-          className={`border-border bg-elevated absolute z-50 mt-1.5 overflow-hidden rounded-xl border shadow-xl ${
-            variant === "sidebar" ? "right-0 left-0" : "right-0 w-64"
-          }`}
+          className="border-border bg-elevated absolute right-0 left-0 z-50 mt-1.5 overflow-hidden rounded-xl border shadow-xl"
         >
           <div className="max-h-60 overflow-y-auto p-1">
             {classes.map((cls) => {
@@ -222,4 +220,14 @@ function ClassSwitcherInner({
       />
     </div>
   );
+
+  if (variant === "mobile-header") {
+    return (
+      <div className="border-border/60 bg-surface/60 border-t px-4 py-1.5 md:hidden">
+        {switcherContent}
+      </div>
+    );
+  }
+
+  return switcherContent;
 }
