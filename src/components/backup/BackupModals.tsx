@@ -1,6 +1,6 @@
 import { useId, useRef } from "react";
 import { createPortal } from "react-dom";
-import { Eye, EyeOff, FolderInput, Lock, X } from "lucide-react";
+import { AlertTriangle, Eye, EyeOff, FolderArchive, FolderInput, Lock, X } from "lucide-react";
 import { useDialogA11y } from "../../hooks/useDialogA11y";
 import type { ClassWorkspaceMeta } from "../../types";
 import type { SingleClassImportMode } from "../../utils/workspaceImportMatcher";
@@ -20,6 +20,18 @@ export interface WorkspaceImportModalOptions {
   incomingTerm: string;
 }
 
+export interface WorkspaceRestoreModalSummary {
+  schoolName: string;
+  classCount: number;
+  classNames: string[];
+  totalStudents: number;
+  levelGroupsCount: number;
+  includeStudentPhotos: boolean;
+  warningCount: number;
+  currentClassCount: number;
+  hasSnapshots: boolean;
+}
+
 interface BackupModalsProps {
   showReloadOverlay: boolean;
   showImportModal: boolean;
@@ -30,6 +42,8 @@ interface BackupModalsProps {
     warningCount: number;
   };
   workspaceImport?: WorkspaceImportModalOptions | null;
+  workspaceRestore?: WorkspaceRestoreModalSummary | null;
+  isEmptyWorkspaceExport?: boolean;
   isImporting: boolean;
   onCloseImportModal: () => void;
   onConfirmImport: () => void;
@@ -64,6 +78,8 @@ export function BackupModals({
   showImportModal,
   importStats,
   workspaceImport,
+  workspaceRestore,
+  isEmptyWorkspaceExport = false,
   isImporting,
   onCloseImportModal,
   onConfirmImport,
@@ -138,7 +154,111 @@ export function BackupModals({
           ? createPortal(reloadOverlayContent, document.body)
           : reloadOverlayContent)}
 
-      {workspaceImport ? (
+      {workspaceRestore ? (
+        <Modal
+          isOpen={showImportModal}
+          onClose={onCloseImportModal}
+          closeOnBackdrop={!isImporting}
+          closeOnEscape={!isImporting}
+          ariaLabelledBy={importTitleId}
+          className="max-h-[90dvh] max-w-md overflow-y-auto"
+        >
+          <div className="p-5 sm:p-6">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-lg bg-red-100 p-2 dark:bg-red-950/60">
+                  <FolderArchive className="h-5 w-5 text-red-600 dark:text-red-400" />
+                </div>
+                <h3 id={importTitleId} className="text-main text-lg font-bold" data-record="true">
+                  Restore Entire Workspace?
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={onCloseImportModal}
+                disabled={isImporting}
+                aria-label="Close modal"
+                className="text-muted hover:bg-subtle hover:text-main rounded-lg p-1"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="border-border bg-subtle/60 mb-4 space-y-1.5 rounded-xl border p-3.5 text-xs">
+              <p className="text-main font-bold">{workspaceRestore.schoolName}</p>
+              <p className="text-muted">
+                {workspaceRestore.classCount}{" "}
+                {workspaceRestore.classCount === 1 ? "class" : "classes"} &middot;{" "}
+                {workspaceRestore.totalStudents} student
+                {workspaceRestore.totalStudents === 1 ? "" : "s"}
+                {workspaceRestore.levelGroupsCount > 0
+                  ? ` · ${workspaceRestore.levelGroupsCount} level ${
+                      workspaceRestore.levelGroupsCount === 1 ? "group" : "groups"
+                    }`
+                  : ""}
+                {workspaceRestore.hasSnapshots ? " · Includes term history" : ""}
+              </p>
+              {workspaceRestore.classNames.length > 0 && (
+                <p className="text-secondary text-[11px]">
+                  Classes:{" "}
+                  {workspaceRestore.classNames.slice(0, 5).join(", ")}
+                  {workspaceRestore.classNames.length > 5
+                    ? ` +${workspaceRestore.classNames.length - 5} more`
+                    : ""}
+                </p>
+              )}
+              {!workspaceRestore.includeStudentPhotos && (
+                <p
+                  className="text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                  data-record="true"
+                >
+                  Student photos were excluded from this workspace backup; rosters, scores,
+                  settings, and school branding will still be restored.
+                </p>
+              )}
+              {workspaceRestore.warningCount > 0 && (
+                <p className="font-semibold text-amber-700 dark:text-amber-300" data-record="true">
+                  {workspaceRestore.warningCount} value
+                  {workspaceRestore.warningCount === 1 ? "" : "s"} look unusual and will be
+                  imported as-is.
+                </p>
+              )}
+            </div>
+
+            <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-800/70 dark:bg-red-950/45 dark:text-red-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+              <div data-record="true">
+                <p className="font-bold">Replaces all classes on this device</p>
+                <p className="mt-0.5 text-[11px]">
+                  All {workspaceRestore.currentClassCount} current{" "}
+                  {workspaceRestore.currentClassCount === 1 ? "class" : "classes"} will be replaced
+                  atomically with this workspace backup. Your PIN lock and theme preferences stay
+                  intact.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={onCloseImportModal}
+                disabled={isImporting}
+                className="border-border-strong bg-surface text-secondary hover:bg-subtle rounded-lg border px-4 py-2 text-sm font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={onConfirmImport}
+                disabled={isImporting}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {isImporting ? "Restoring Workspace..." : "Replace Entire Workspace"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      ) : workspaceImport ? (
         <Modal
           isOpen={showImportModal}
           onClose={onCloseImportModal}
@@ -328,8 +448,12 @@ export function BackupModals({
 
       <ConfirmModal
         isOpen={showEmptyExportConfirm}
-        title="Save Empty Class File?"
-        message="No students found. This backup will contain no students."
+        title={isEmptyWorkspaceExport ? "Save Empty Workspace File?" : "Save Empty Class File?"}
+        message={
+          isEmptyWorkspaceExport
+            ? "No students found across your classes. This workspace backup will contain no students."
+            : "No students found. This backup will contain no students."
+        }
         confirmText="Yes, Save File"
         cancelText="Cancel"
         isDangerous={false}
