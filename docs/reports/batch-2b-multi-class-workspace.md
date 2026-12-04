@@ -1,0 +1,38 @@
+# Batch 2B Report: Workspace State, Class Switcher & Safe Class Switching
+
+## What Changed
+
+- **Multi-Class Workspace State & Safe Switching (`src/context/school/useSchoolStorageLifecycle.ts`, `src/context/school/schoolStorageHelpers.ts`, `src/context/SchoolContext.tsx`, `src/context/SchoolContextDefinition.ts`, `src/hooks/useSchoolData.ts`):**
+  - Added `SchoolWorkspaceContext` (`useSchoolWorkspace`, `useOptionalSchoolWorkspace`) managing `workspaceIndex` (`activeClassId`, `classes[]`, `levelGroups[]`) under `ges_v2_workspace_index` without breaking legacy single-class `ges_v1_students` / `ges_v1_settings` keys or cold-boot zero-write guarantees.
+  - Added `switchClass`, `createClass` (blank pre-filled from school identity or duplicating an existing stream while clearing class teacher name/signature), `renameClass`, `deleteClass` (pruning `levelGroups` and calling `deleteClassStorage`), `applySettingsToClasses`, `importClassBackup`, `clearAllDemoData`, and `registerBeforeClassSwitchFlush`.
+  - Synced `ges_v2_workspace_index` across tabs via `BroadcastChannel` (`subscribeToStorageSync`) and wired `detectStudentComponentMismatches` on class switch and import with an actionable `"Sync SBA"` toast.
+- **Draft Bleed Prevention (`src/components/settings/SettingsFormLayout.tsx`, `src/context/SettingsFormContext.tsx`):**
+  - Re-keyed `SettingsFormProvider` by `activeClassId`, registered a synchronous pre-switch draft flusher (`registerBeforeClassSwitchFlush`), and added an active-class unmount guard so unsaved `/sba` or `/settings/*` drafts commit to the source class and never bleed into another class.
+- **Class Switcher & Workspace Modals (`src/components/workspace/ClassSwitcher.tsx`, `src/components/workspace/ManageClassesModal.tsx`, `src/components/workspace/ApplyToOtherClassesModal.tsx`, `src/components/navigation/AppShell.tsx`, `src/components/ui/PageHeader.tsx`, `src/components/settings/SchoolIdentitySection.tsx`, `src/components/settings/ReportTemplateSection.tsx`):**
+  - Upgraded the desktop sidebar badge and mobile `PageHeader` with `ClassSwitcher` displaying `academicYear · term` sublabels (D19) and keeping `data-record="true"` strictly off dynamic school/class names.
+  - Built `ManageClassesModal` with Blank / Duplicate class creation, inline rename, storage advisories (`getMultiClassCreationAdvisory`), `"Clear all demo data"`, and a one-click **"Download backup first"** shortcut inside the delete confirmation (D8).
+  - Added explicit **"Apply school details / branding to other classes..."** checkbox pickers on `/settings/school` and `/settings/templates` (D6).
+- **Pinned `/print?classId=` & Analytics Sanitization (`src/router.tsx`, `src/pages/PrintPreview.tsx`, `src/utils/printRouteSearch.ts`, `src/utils/analytics.ts`, `src/components/StudentList.tsx`, `src/pages/Dashboard.tsx`):**
+  - Pinned `/print` via `?classId=<id>` (and mount-time class snapshot) so switching classes in another tab never flips an open print tab mid-print (D19); updated `sanitizePostHogUrl()` to strip both `id` and `classId` on `/print`.
+- **Smart Single-Class `.repota` Import & Re-Import Detection (`src/utils/workspaceImportMatcher.ts`, `src/utils/backupValidation.ts`, `src/components/backup/backupOperations.ts`, `src/components/DataBackup.tsx`, `src/components/backup/BackupModals.tsx`):**
+  - Added additive `sourceClassId` to `.repota` payloads and two-tier matching (`sourceClassId` -> normalized `className + level + academicYear + term`, guarding against cross-device `"default"` collisions) to default to **"Update existing class: `<Name>` (keeps LevelGroup links)"** on match, **"Import as a new class"** when populated, or **"Replace current class"** on an empty single-class workspace (D7, D16).
+- **Upgraded Demo Data (`src/utils/demoData.ts`, `src/pages/Dashboard.tsx`):**
+  - Replaced hardcoded `demo-1..10` IDs with unique `demo-<uuid>` IDs, added 3 distinct Ghanaian stream pools (Streams A/B/C), realistic score bands (including borderline/failing), `dateOfBirth`, `admissionNumber`, conduct/interest, private fee fields, `isDemo` class flag, and a Dashboard **"Clear all demo data"** banner (D15).
+
+## Why
+
+To let Ghanaian form masters and exam officers create, duplicate, switch, rename, delete, share branding across, and re-import multiple classes safely in-browser while eliminating cross-class Settings form draft bleed and mid-print tab flips.
+
+## What Was Verified
+
+- `npm run lint`: passed (`eslint .`, 0 errors, 0 warnings).
+- `npx tsc -b`: passed (0 errors).
+- `npm test -- --run --maxWorkers=1`: all 82 test files and 724 tests passed (including 12 tests in `src/test/MultiClassWorkspace.test.tsx` and 4 tests in `src/test/analytics.test.ts`).
+
+## What Could NOT Be Verified
+
+- Interactive multi-tab `BroadcastChannel` switching, native browser print dialog pinning, iOS standalone PWA PDF sharing, and Safari Private Mode `localStorage` fallback advisories on a live Vercel Preview deployment (Vitest runs in `happy-dom` with mocked storage).
+
+## Summary for Reviewer
+
+Batch 2B implements multi-class workspace state, safe class switching, `ClassSwitcher` + `ManageClassesModal`, explicit school/branding sync pickers, `/print?classId=` tab pinning, smart `.repota` re-import detection, and upgraded `demo-<uuid>` stream datasets. `SettingsFormProvider` is re-keyed on `activeClassId` with pre-switch draft flushing and unmount class-ID guards to eliminate cross-class draft bleed. Legacy `ges_v1_*` keys, cold-boot zero-write behavior, and `data-record="true"` zero-PII rules remain intact. `npm run lint`, `npx tsc -b`, and all 82 Vitest files (724 tests) pass on `feat/batch-2b-multi-class-workspace`.
