@@ -15,12 +15,12 @@ Repota is an offline-first, privacy-first PWA for Ghanaian GES report cards buil
 
 - **Provider & Route Hierarchy (`src/App.tsx`, `src/router.tsx`):**
   - `SchoolProvider` wraps `AppContent` (PIN auto-lock, idle timer, `PRINT_STARTED_EVENT` lock suppression, `STORAGE_QUOTA_EXCEEDED_EVENT` toast) and `RouterProvider`.
-  - `shellRoute` (`DataGate` -> `AppShell`) wraps `/`, `/analytics`, `/combine`, and `settingsFormRoute` (`SettingsFormProvider` for `/sba` and `/settings/*`).
-  - `/print` (`PrintPreview`) and `/print-broadsheet` (`BroadsheetPrintPreview`) sit directly under `rootRoute` inside `DataGate` and intentionally **outside** `AppShell`.
-  - **Mount order:** `DataGate` must always wrap `SettingsFormProvider` because `SettingsFormProvider` snapshots `SchoolContext.settings` on mount; `DataGate` blocks child rendering until startup hydration settles and renders recovery UI on `loadError` or `isRollbackIncomplete`.
+  - `shellRoute` (`DataGate` -> `AppShell`) wraps `/`, `/analytics`, `/combine`, and `settingsFormRoute` (`SettingsFormProvider` keyed by `activeClassId` for `/sba` and `/settings/*`).
+  - `/print` (`PrintPreview`, pinned via `?classId=<id>`) and `/print-broadsheet` (`BroadsheetPrintPreview`) sit directly under `rootRoute` inside `DataGate` and intentionally **outside** `AppShell`.
+  - **Mount order:** `DataGate` must always wrap `SettingsFormProvider` because `SettingsFormProvider` snapshots `SchoolContext.settings` on mount; `DataGate` blocks child rendering until startup hydration settles and renders recovery UI on `loadError`, corrupted `workspaceIndex`, or `isRollbackIncomplete`.
 - **State & Persistence (`src/context/SchoolContext.tsx`, `src/hooks/useSchoolData.ts`, `src/utils/backupValidation.ts`):**
-  - Prefer granular slice hooks (`useSchoolStudents`, `useSchoolSettings`, `useSchoolActions`, `useSchoolLifecycle`) over `useSchoolData()` in leaf components to avoid unnecessary re-renders.
-  - Before replacing storage during backup import or recovery, call `waitForMigration()` and `suspendPersistence()`; on `IncompleteRollbackError`, call `markIncompleteRollback()`.
+  - Prefer granular slice hooks (`useSchoolStudents`, `useSchoolSettings`, `useSchoolActions`, `useSchoolLifecycle`, `useSchoolWorkspace`, `useOptionalSchoolWorkspace`) over `useSchoolData()` in leaf components to avoid unnecessary re-renders.
+  - Before replacing storage during single-class or `repota-workspace-v2` full-workspace backup import/recovery, call `waitForMigration()` and `suspendPersistence()`; on `IncompleteRollbackError`, call `markIncompleteRollback()`.
   - `deletePendingStudents()` removes **only** students with zero scores entered (`hasNoScoresEntered`), preserving partially scored pending students.
 - **Domain Data Units (`src/types/index.ts`, `src/utils/scoreConversion.ts`, `src/utils/studentValidation.ts`):**
   - `SavedSubject.examScore` is stored **weighted** (`0..SchoolSettings.examScoreMax`), not raw `0–100`. Convert UI and CSV inputs via `convertExamRawToWeighted` / `formatExamWeightedAsRaw`.

@@ -1,4 +1,4 @@
-# Architecture (Repota v2.1.0)
+# Architecture (Repota v2.2.0)
 
 Repota is a browser-only, offline-first Progressive Web App for generating GES-aligned report cards. All authoritative school, student, score, and media data stay on the user's device with zero school-data backend.
 
@@ -9,20 +9,20 @@ Repota is a browser-only, offline-first Progressive Web App for generating GES-a
 - **Route Hierarchy (`src/router.tsx`)**:
   - `rootRoute`: Top-level `Suspense` (`PageLoader`).
   - `shellRoute` (`DataGate` → `AppShell`): Wraps `/` (`Dashboard`), `/analytics` (`Analytics`), `/combine` (`CombineClasses`), and `settingsFormRoute`.
-  - `settingsFormRoute` (`SettingsFormLayout` → `SettingsFormProvider`): Isolates form draft state and debounced auto-save to `/sba` (`SbaPage`) and `/settings/*` (`SettingsHub`, `/settings/school`, `/settings/academic`, `/settings/templates`, `/settings/security`).
-  - `/print` (`PrintPreview`) and `/print-broadsheet` (`BroadsheetPrintPreview`): Mounted directly under `rootRoute` inside `DataGate` and intentionally **outside** `AppShell`.
-  - **Mount Invariant**: `DataGate` always wraps `SettingsFormProvider` because `SettingsFormProvider` snapshots `SchoolContext.settings` on initial mount; `DataGate` blocks rendering until startup hydration finishes and shows recovery controls on `loadError` or `isRollbackIncomplete`.
+  - `settingsFormRoute` (`SettingsFormLayout` → `SettingsFormProvider`): Isolates form draft state and debounced auto-save to `/sba` (`SbaPage`) and `/settings/*` (`SettingsHub`, `/settings/school`, `/settings/academic`, `/settings/templates`, `/settings/security`). `SettingsFormProvider` is keyed by `activeClassId` with pre-switch draft flushers (`registerBeforeClassSwitchFlush`) and unmount class-ID guards to prevent cross-class draft bleed.
+  - `/print` (`PrintPreview`) and `/print-broadsheet` (`BroadsheetPrintPreview`): Mounted directly under `rootRoute` inside `DataGate` and intentionally **outside** `AppShell`; `/print` pins via `?classId=<id>` so multi-tab class switches never flip an open print preview mid-session.
+  - **Mount Invariant**: `DataGate` always wraps `SettingsFormProvider` because `SettingsFormProvider` snapshots `SchoolContext.settings` on initial mount; `DataGate` blocks rendering until startup hydration finishes and shows recovery controls on `loadError`, `workspaceIndex` corruption, or `isRollbackIncomplete`.
 
 ## 2. State Management & Persistence
 
-- **Granular Context Slices (`src/context/SchoolContext.tsx`, `src/hooks/useSchoolData.ts`)**: Exposes `useSchoolStudents`, `useSchoolSettings`, `useSchoolActions`, and `useSchoolLifecycle` (alongside `useSchoolData()`) so leaf components avoid unnecessary re-renders.
+- **Granular Context Slices (`src/context/SchoolContext.tsx`, `src/hooks/useSchoolData.ts`)**: Exposes `useSchoolStudents`, `useSchoolSettings`, `useSchoolActions`, `useSchoolLifecycle`, and `useSchoolWorkspace` / `useOptionalSchoolWorkspace` (alongside `useSchoolData()`) so leaf components avoid unnecessary re-renders. Workspace CRUD (`switchClass`, `createClass`, `renameClass`, `deleteClass`, `applySettingsToClasses`, `importClassBackup`, `clearAllDemoData`) is serialized behind `isSwitchingClassRef`.
 - **IndexedDB Storage (`src/utils/idbStorage.ts`)**: Uses `repota-storage` (`v2`) with two object stores:
-  - `app-data`: `ges_v1_students` and `ges_v1_settings`.
-  - `media-blobs`: Out-of-band photo/crest binaries addressed by `idb-blob://` URIs, with cross-tab `BroadcastChannel` cache invalidation.
+  - `app-data`: Legacy `ges_v1_students` and `ges_v1_settings` (bound to `"default"`), plus additive `ges_v2_workspace_index`, `ges_v2_class_students:<classId>`, `ges_v2_class_settings:<classId>`, and snapshot keys (`ges_v2_snapshot_index`, `ges_v2_snapshot:<id>`).
+  - `media-blobs`: Out-of-band photo/crest binaries addressed by `idb-blob://` URIs with class-scoped prefixes (`student-photo:<classId>:`, `settings-media:<classId>:`), scoped GC cleanup, streaming `estimateWorkspaceMediaBytes`, photo-free read-only loaders (`loadClassesDataReadOnly`, `loadFromStorageWithoutMediaResult`), and cross-tab `BroadcastChannel` cache invalidation.
   - Migrated devices set `repota_idb_migrated = "v2"` and refuse silent `localStorage` fallback during transient IndexedDB failures so existing data is never overwritten.
 - **Encrypted Backups & Security (`src/utils/backupValidation.ts`, `src/utils/fileEncryption.ts`, `src/utils/pinSecurity.ts`)**:
-  - Supports plain JSON backups and password-encrypted `.repota` AES-GCM archives validated via Zod schemas (`src/schemas/`).
-  - Imports call `waitForMigration()` and `suspendPersistence()`, execute atomically with rollback guards (`IncompleteRollbackError` → `markIncompleteRollback()`), and flush buffered settings edits before export.
+  - Supports plain JSON backups, single-class `.repota` v1 backups (with `sourceClassId` smart re-import matching), and full-workspace `repota-workspace-v2` AES-GCM archives validated via Zod schemas (`src/schemas/`) with Low-RAM photo guard (`>= 15 MB`).
+  - Imports call `waitForMigration()` and `suspendPersistence()`, execute atomically (`importBackupAtomically` / `importWorkspaceBackupAtomically` + `replaceWorkspaceEntriesInStorage`) with rollback guards (`IncompleteRollbackError` → `markIncompleteRollback()`), and flush buffered settings edits before export.
   - Access control uses salted PBKDF2 PIN hashing (`app_pin_hash`), exponential recovery lockouts, and optional WebAuthn biometrics (`src/utils/biometricAuth.ts`).
 
 ## 3. Domain Grading & SBA Engine
