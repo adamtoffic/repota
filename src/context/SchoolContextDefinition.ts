@@ -3,6 +3,7 @@ import type {
   AcademicPeriod,
   ClassWorkspaceMeta,
   ExamType,
+  LevelGroup,
   ProcessedStudent,
   SchoolLevel,
   SchoolSettings,
@@ -42,6 +43,14 @@ export interface ImportClassBackupOptions {
   mode: SingleClassImportMode;
   targetClassId?: string;
   newClassName?: string;
+}
+
+export interface SaveLevelGroupInput {
+  id?: string;
+  name: string;
+  level: SchoolLevel;
+  classIds: string[];
+  subjectOverrides?: Record<string, string>;
 }
 
 export interface SchoolWorkspaceType {
@@ -151,6 +160,16 @@ export interface SchoolActionsType {
     ok: boolean;
     removedStudentsCount: number;
     removedClassesCount: number;
+  }>;
+  /** Creates or updates a `LevelGroup` in `ges_v2_workspace_index` after validating level/exam compatibility. */
+  saveLevelGroup?: (input: SaveLevelGroupInput) => Promise<LevelGroup | null>;
+  /** Deletes a `LevelGroup` from `ges_v2_workspace_index` without modifying its member classes. */
+  deleteLevelGroup?: (groupId: string) => Promise<boolean>;
+  /** Seeds a 3-stream JHS 1 demo workspace (`JHS 1A`, `JHS 1B`, `JHS 1C`) grouped under `"JHS 1"`. */
+  loadMultiClassDemo?: () => Promise<{
+    ok: boolean;
+    groupId?: string;
+    classIds?: string[];
   }>;
   /** Registers a synchronous form-draft flusher (e.g., `SettingsFormProvider`) invoked immediately before class switching. */
   registerBeforeClassSwitchFlush?: (flusher: () => void) => () => void;

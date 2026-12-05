@@ -7,17 +7,21 @@ import {
 } from "../../schemas/workspaceSchema";
 import type {
   ClassWorkspaceMeta,
+  LevelGroup,
   SchoolSettings,
   StudentRecord,
   WorkspaceIndex,
 } from "../../types";
+import { captureEvent } from "../../utils/analytics";
 import { createBackupHeartbeat } from "../../utils/dataProtection";
+import { createMultiClassDemoPreset } from "../../utils/demoData";
 import * as idbStorageApi from "../../utils/idbStorage";
 import {
   loadFromStorageResult,
   saveEntriesToStorage,
   saveToStorage,
 } from "../../utils/idbStorage";
+import { validateLevelGroupCandidate } from "../../utils/levelRanking";
 import { setUnsavedChanges } from "../../utils/preloadErrorHandler";
 import { isDemoStudent } from "../../utils/reportAnalytics";
 import { stripDerivedStudentFields } from "../../utils/studentSanitizer";
@@ -25,6 +29,7 @@ import type {
   ApplySettingsScope,
   CreateClassOptions,
   ImportClassBackupOptions,
+  SaveLevelGroupInput,
 } from "../SchoolContextDefinition";
 import {
   type LoadStatus,
@@ -53,6 +58,29 @@ function generateWorkspaceClassId(): string {
       ? crypto.randomUUID().replace(/-/g, "").slice(0, 16)
       : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   return `cls-${raw}`;
+}
+
+function generateLevelGroupId(): string {
+  const raw =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 16)
+      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  return `grp-${raw}`;
+}
+
+function sanitizeSubjectOverrides(
+  overrides: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (!overrides) return undefined;
+  const cleaned: Record<string, string> = {};
+  for (const [rawKey, rawVal] of Object.entries(overrides)) {
+    const key = rawKey.trim();
+    const val = rawVal.trim();
+    if (key && val) {
+      cleaned[key] = val;
+    }
+  }
+  return Object.keys(cleaned).length > 0 ? cleaned : undefined;
 }
 
 export async function deleteClassStorageEntries(classId: string): Promise<void> {
@@ -1102,7 +1130,12 @@ export function useSchoolWorkspaceActions({
       );
       const updatesById = new Map(classStudentUpdates.map((u) => [u.classId, u]));
 
-      let nextLevelGroups = currentIndex.levelGroups;
+      const demoClassIds = new Set(
+        currentIndex.classes.filter((cls) => cls.isDemo).map((cls) => cls.id),
+      );
+      let nextLevelGroups = currentIndex.levelGroups.filter(
+        (group) => !group.classIds.every((id) => demoClassIds.has(id)),
+      );
       for (const deletedId of deletedClassIds) {
         nextLevelGroups = pruneDeletedClassFromLevelGroups(nextLevelGroups, deletedId);
       }
@@ -1208,6 +1241,396 @@ export function useSchoolWorkspaceActions({
     workspaceIndexRef,
   ]);
 
+  const saveLevelGroup = useCallback(
+    async (input: SaveLevelGroupInput): Promise<LevelGroup | null> => {
+      if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
+        return null;
+      }
+      if (isSwitchingClassRef.current) {
+        return null;
+      }
+
+      isSwitchingClassRef.current = true;
+      setIsSwitchingClass(true);
+
+      try {
+        runBeforeClassSwitchFlushers();
+        const flushed = await flushPendingWrites();
+        if (!flushed) {
+          showToastRef.current("Could not save pending changes before updating level group.", "error");
+          return null;
+        }
+
+        const nowIso = new Date().toISOString();
+        const currentIndex = workspaceIndexRef.current;
+        const syncedClasses = currentIndex.classes.map((cls) =>
+          cls.id === activeClassIdRef.current
+            ? syncClassMetaFromData(cls, settingsRef.current, studentsRef.current.length, nowIso)
+            : cls,
+        );
+
+        const uniqueClassIds = Array.from(new Set(input.classIds));
+        const validation = validateLevelGroupCandidate({
+          id: input.id,
+          name: input.name,
+          classIds: uniqueClassIds,
+          classes: syncedClasses,
+          existingGroups: currentIndex.levelGroups,
+        });
+
+        if (!validation.isValid) {
+          showToastRef.current(
+            validation.hardBlocks[0]?.message ?? "Invalid level group configuration.",
+            "error",
+          );
+          return null;
+        }
+
+        const existingGroup = input.id
+          ? currentIndex.levelGroups.find((g) => g.id === input.id)
+          : undefined;
+        const resolvedOverrides = sanitizeSubjectOverrides(input.subjectOverrides);
+
+        const savedGroup: LevelGroup = {
+          id: existingGroup?.id ?? generateLevelGroupId(),
+          name: input.name.trim(),
+          level: validation.resolvedLevel ?? input.level,
+          classIds: uniqueClassIds,
+          ...(resolvedOverrides ? { subjectOverrides: resolvedOverrides } : {}),
+          createdAt: existingGroup?.createdAt ?? nowIso,
+          updatedAt: nowIso,
+        };
+
+        const nextLevelGroups = existingGroup
+          ? currentIndex.levelGroups.map((g) => (g.id === existingGroup.id ? savedGroup : g))
+          : [...currentIndex.levelGroups, savedGroup];
+
+        const nextIndex = workspaceIndexSchema.parse({
+          ...currentIndex,
+          classes: syncedClasses,
+          levelGroups: nextLevelGroups,
+          updatedAt: nowIso,
+        });
+
+        const entries: Array<{ key: string; value: unknown }> = [
+          { key: getWorkspaceIndexStorageKey(), value: nextIndex },
+        ];
+        if (!hasPersistedWorkspaceIndexRef.current && activeClassIdRef.current === DEFAULT_CLASS_ID) {
+          entries.push(
+            {
+              key: resolveClassStudentsStorageKey(DEFAULT_CLASS_ID),
+              value: studentsRef.current,
+            },
+            {
+              key: resolveClassSettingsStorageKey(DEFAULT_CLASS_ID),
+              value: settingsRef.current,
+            },
+          );
+        }
+
+        const saved =
+          entries.length === 1
+            ? await saveToStorage(entries[0].key, entries[0].value)
+            : await saveEntriesToStorage(entries);
+
+        if (!saved) {
+          showToastRef.current("Could not save level group. Check device storage.", "error");
+          return null;
+        }
+
+        hasPersistedWorkspaceIndexRef.current = true;
+        lastPersistedWorkspaceIndexRef.current = nextIndex;
+        workspaceIndexRef.current = nextIndex;
+        setWorkspaceIndex(nextIndex);
+        return savedGroup;
+      } catch (err) {
+        if (err instanceof Error && err.name === "StorageBatchRollbackError") {
+          markIncompleteRollback();
+        }
+        console.error("saveLevelGroup failed:", err);
+        showToastRef.current("Could not save level group. Please try again.", "error");
+        return null;
+      } finally {
+        isSwitchingClassRef.current = false;
+        setIsSwitchingClass(false);
+      }
+    },
+    [
+      activeClassIdRef,
+      flushPendingWrites,
+      hasPersistedWorkspaceIndexRef,
+      isDataLoaded,
+      isLockedRef,
+      isSwitchingClassRef,
+      lastPersistedWorkspaceIndexRef,
+      markIncompleteRollback,
+      persistenceSuspendedRef,
+      runBeforeClassSwitchFlushers,
+      setIsSwitchingClass,
+      setWorkspaceIndex,
+      settingsRef,
+      showToastRef,
+      studentsRef,
+      workspaceIndexRef,
+    ],
+  );
+
+  const deleteLevelGroup = useCallback(
+    async (groupId: string): Promise<boolean> => {
+      if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
+        return false;
+      }
+      if (isSwitchingClassRef.current) {
+        return false;
+      }
+
+      const currentIndex = workspaceIndexRef.current;
+      if (!currentIndex.levelGroups.some((g) => g.id === groupId)) {
+        return false;
+      }
+
+      isSwitchingClassRef.current = true;
+      setIsSwitchingClass(true);
+
+      try {
+        runBeforeClassSwitchFlushers();
+        const flushed = await flushPendingWrites();
+        if (!flushed) {
+          showToastRef.current("Could not save pending changes before deleting level group.", "error");
+          return false;
+        }
+
+        const nowIso = new Date().toISOString();
+        const nextIndex = workspaceIndexSchema.parse({
+          ...workspaceIndexRef.current,
+          levelGroups: workspaceIndexRef.current.levelGroups.filter((g) => g.id !== groupId),
+          updatedAt: nowIso,
+        });
+
+        const saved = await saveToStorage(getWorkspaceIndexStorageKey(), nextIndex);
+        if (!saved) {
+          showToastRef.current("Could not delete level group. Check device storage.", "error");
+          return false;
+        }
+
+        hasPersistedWorkspaceIndexRef.current = true;
+        lastPersistedWorkspaceIndexRef.current = nextIndex;
+        workspaceIndexRef.current = nextIndex;
+        setWorkspaceIndex(nextIndex);
+        return true;
+      } catch (err) {
+        console.error("deleteLevelGroup failed:", err);
+        showToastRef.current("Could not delete level group. Please try again.", "error");
+        return false;
+      } finally {
+        isSwitchingClassRef.current = false;
+        setIsSwitchingClass(false);
+      }
+    },
+    [
+      flushPendingWrites,
+      hasPersistedWorkspaceIndexRef,
+      isDataLoaded,
+      isLockedRef,
+      isSwitchingClassRef,
+      lastPersistedWorkspaceIndexRef,
+      persistenceSuspendedRef,
+      runBeforeClassSwitchFlushers,
+      setIsSwitchingClass,
+      setWorkspaceIndex,
+      showToastRef,
+      workspaceIndexRef,
+    ],
+  );
+
+  const loadMultiClassDemo = useCallback(async (): Promise<{
+    ok: boolean;
+    groupId?: string;
+    classIds?: string[];
+  }> => {
+    if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
+      return { ok: false };
+    }
+    if (isSwitchingClassRef.current) {
+      return { ok: false };
+    }
+
+    const existingClassesById = new Map(
+      workspaceIndexRef.current.classes.map((cls) => [cls.id, cls]),
+    );
+    const existingDemoGroup = workspaceIndexRef.current.levelGroups.find(
+      (group) =>
+        group.level === "JHS" &&
+        group.classIds.length >= 2 &&
+        group.classIds.every((id) => Boolean(existingClassesById.get(id)?.isDemo)),
+    );
+
+    if (existingDemoGroup) {
+      const targetClassId = existingDemoGroup.classIds[0];
+      if (targetClassId && targetClassId !== activeClassIdRef.current) {
+        const switched = await switchClass(targetClassId);
+        if (!switched) return { ok: false };
+      }
+      showToastRef.current("Multi-Class Demo (JHS 1A–C) is already loaded.", "info");
+      return {
+        ok: true,
+        groupId: existingDemoGroup.id,
+        classIds: existingDemoGroup.classIds,
+      };
+    }
+
+    isSwitchingClassRef.current = true;
+    setIsSwitchingClass(true);
+
+    try {
+      runBeforeClassSwitchFlushers();
+      const flushed = await flushPendingWrites();
+      if (!flushed) {
+        showToastRef.current("Could not save pending changes before loading demo.", "error");
+        return { ok: false };
+      }
+
+      const currentIndex = workspaceIndexRef.current;
+      const existingCount = studentsRef.current.length;
+      const preset = createMultiClassDemoPreset(settingsRef.current);
+      const nowIso = new Date().toISOString();
+
+      const isPristineEmptyDefault =
+        currentIndex.classes.length === 1 &&
+        currentIndex.classes[0].id === DEFAULT_CLASS_ID &&
+        studentsRef.current.length === 0 &&
+        !hasPersistedWorkspaceIndexRef.current &&
+        settingsRef.current.schoolName === DEFAULT_FACTORY_SETTINGS.schoolName &&
+        (!settingsRef.current.className ||
+          settingsRef.current.className === DEFAULT_FACTORY_SETTINGS.className);
+
+      const classIds = [
+        isPristineEmptyDefault ? DEFAULT_CLASS_ID : generateWorkspaceClassId(),
+        generateWorkspaceClassId(),
+        generateWorkspaceClassId(),
+      ];
+
+      const newMetas: ClassWorkspaceMeta[] = preset.streams.map((stream, index) => ({
+        id: classIds[index],
+        name: stream.className,
+        level: stream.settings.level,
+        academicYear: stream.settings.academicYear,
+        term: stream.settings.term,
+        examType: stream.settings.examType ?? "TERMLY",
+        studentCount: stream.students.length,
+        isDemo: true,
+        createdAt: index === 0 && isPristineEmptyDefault ? currentIndex.classes[0].createdAt : nowIso,
+        updatedAt: nowIso,
+      }));
+
+      const syncedExisting = currentIndex.classes.map((cls) =>
+        cls.id === activeClassIdRef.current
+          ? syncClassMetaFromData(cls, settingsRef.current, studentsRef.current.length, nowIso)
+          : cls,
+      );
+
+      const groupId = generateLevelGroupId();
+      const newGroup: LevelGroup = {
+        id: groupId,
+        name: preset.groupName,
+        level: preset.level,
+        classIds,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const nextIndex = workspaceIndexSchema.parse({
+        ...currentIndex,
+        activeClassId: classIds[0],
+        classes: isPristineEmptyDefault ? newMetas : [...syncedExisting, ...newMetas],
+        levelGroups: [...currentIndex.levelGroups, newGroup],
+        updatedAt: nowIso,
+      });
+
+      const entries: Array<{ key: string; value: unknown }> = [];
+      preset.streams.forEach((stream, index) => {
+        entries.push(
+          { key: resolveClassStudentsStorageKey(classIds[index]), value: stream.students },
+          { key: resolveClassSettingsStorageKey(classIds[index]), value: stream.settings },
+        );
+      });
+      entries.push({ key: getWorkspaceIndexStorageKey(), value: nextIndex });
+
+      if (
+        !isPristineEmptyDefault &&
+        !hasPersistedWorkspaceIndexRef.current &&
+        activeClassIdRef.current === DEFAULT_CLASS_ID
+      ) {
+        entries.push(
+          {
+            key: resolveClassStudentsStorageKey(DEFAULT_CLASS_ID),
+            value: studentsRef.current,
+          },
+          {
+            key: resolveClassSettingsStorageKey(DEFAULT_CLASS_ID),
+            value: settingsRef.current,
+          },
+        );
+      }
+
+      const saved = await saveEntriesToStorage(entries);
+      if (!saved) {
+        showToastRef.current("Could not load Multi-Class Demo. Check device storage.", "error");
+        return { ok: false };
+      }
+
+      const firstStream = preset.streams[0];
+      applyActiveClassState(classIds[0], firstStream.students, firstStream.settings, nextIndex);
+      createBackupHeartbeat();
+      setLastSaved(new Date());
+
+      const totalDemoStudents = preset.streams.reduce((sum, s) => sum + s.students.length, 0);
+      captureEvent("Loaded_Demo_Data", {
+        school_level: "JHS",
+        school_type: firstStream.settings.schoolType || "unknown",
+        demo_students_count: totalDemoStudents,
+        existing_students_count: existingCount,
+        is_empty_workspace: existingCount === 0,
+        is_multi_class_demo: true,
+      });
+
+      showToastRef.current(
+        `Loaded Multi-Class Demo: JHS 1A, 1B & 1C grouped as ${preset.groupName} (${totalDemoStudents} students)`,
+        "success",
+      );
+
+      return { ok: true, groupId, classIds };
+    } catch (err) {
+      if (err instanceof Error && err.name === "StorageBatchRollbackError") {
+        markIncompleteRollback();
+      }
+      console.error("loadMultiClassDemo failed:", err);
+      showToastRef.current("Could not load Multi-Class Demo. Please try again.", "error");
+      return { ok: false };
+    } finally {
+      isSwitchingClassRef.current = false;
+      setIsSwitchingClass(false);
+    }
+  }, [
+    activeClassIdRef,
+    applyActiveClassState,
+    flushPendingWrites,
+    hasPersistedWorkspaceIndexRef,
+    isDataLoaded,
+    isLockedRef,
+    isSwitchingClassRef,
+    markIncompleteRollback,
+    persistenceSuspendedRef,
+    runBeforeClassSwitchFlushers,
+    setIsSwitchingClass,
+    setLastSaved,
+    settingsRef,
+    showToastRef,
+    studentsRef,
+    switchClass,
+    workspaceIndexRef,
+  ]);
+
   return {
     applyActiveClassState,
     switchClass,
@@ -1217,5 +1640,8 @@ export function useSchoolWorkspaceActions({
     applySettingsToClasses,
     importClassBackup,
     clearAllDemoData,
+    saveLevelGroup,
+    deleteLevelGroup,
+    loadMultiClassDemo,
   };
 }
