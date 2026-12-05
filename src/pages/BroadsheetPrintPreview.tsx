@@ -310,8 +310,14 @@ export function BroadsheetPrintPreview() {
     };
   }, [emitBroadsheetAnalytics]);
 
-  const backTarget = effectiveSource === "combined" ? "/combine" : "/";
-  const backLabel = effectiveSource === "combined" ? "Back to Combine Classes" : "Back to Home";
+  const backTarget =
+    effectiveSource === "combined" ? (combinedPayload?.returnTo ?? "/combine") : "/";
+  const backLabel =
+    backTarget === "/analytics"
+      ? "Back to Analytics"
+      : backTarget === "/combine"
+        ? "Back to Combine Classes"
+        : "Back to Home";
 
   if (!model || model.rows.length === 0) {
     const isMissingCombinedSession = effectiveSource === "combined" && !combinedPayload;

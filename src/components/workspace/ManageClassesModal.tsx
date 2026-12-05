@@ -1,5 +1,5 @@
-import { useEffect, useId, useState } from "react";
-import { AlertTriangle, Copy, Edit3, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { AlertTriangle, Copy, Edit3, Layers, Plus, Sparkles, Trash2, X } from "lucide-react";
 import {
   useSchoolActions,
   useSchoolSettings,
@@ -17,6 +17,7 @@ import { suggestDuplicateClassName } from "../../utils/workspaceImportMatcher";
 import { Modal } from "../ui/Modal";
 import { CreateClassFormView, type CreateClassDraft } from "./CreateClassFormView";
 import { DeleteClassConfirmView } from "./DeleteClassConfirmView";
+import { LevelGroupModal } from "./LevelGroupModal";
 
 interface ManageClassesModalProps {
   isOpen: boolean;
@@ -44,7 +45,7 @@ function ManageClassesModalContent({
   const { workspaceIndex, activeClassId, isSwitchingClass } = useSchoolWorkspace();
   const activeSettings = useSchoolSettings();
   const activeStudents = useSchoolStudents();
-  const { switchClass, createClass, renameClass, deleteClass, clearAllDemoData } =
+  const { switchClass, createClass, renameClass, deleteClass, clearAllDemoData, loadMultiClassDemo } =
     useSchoolActions();
   const { showToast } = useToast();
 
@@ -52,6 +53,25 @@ function ManageClassesModalContent({
   const existingNames = classes.map((cls) => cls.name);
   const hasAnyDemoData =
     classes.some((cls) => cls.isDemo) || activeStudents.some((student) => isDemoStudent(student));
+  const classToGroupName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const group of workspaceIndex.levelGroups) {
+      for (const classId of group.classIds) {
+        map.set(classId, group.name);
+      }
+    }
+    return map;
+  }, [workspaceIndex.levelGroups]);
+  const hasMultiClassDemo = useMemo(
+    () =>
+      workspaceIndex.levelGroups.some(
+        (group) =>
+          group.level === "JHS" &&
+          group.classIds.length >= 2 &&
+          group.classIds.every((id) => Boolean(classes.find((c) => c.id === id)?.isDemo)),
+      ),
+    [classes, workspaceIndex.levelGroups],
+  );
 
   const buildBlankDraft = (): CreateClassDraft => ({
     mode: "blank",
@@ -75,6 +95,7 @@ function ManageClassesModalContent({
   // Delete & demo confirmation state
   const [deleteTarget, setDeleteTarget] = useState<ClassWorkspaceMeta | null>(null);
   const [confirmClearDemo, setConfirmClearDemo] = useState(false);
+  const [showLevelGroups, setShowLevelGroups] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -175,6 +196,28 @@ function ManageClassesModalContent({
       setIsSubmitting(false);
     }
   };
+
+  const handleLoadMultiClassDemo = async () => {
+    if (!loadMultiClassDemo || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      const res = await loadMultiClassDemo();
+      if (res.ok) {
+        onClose();
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  if (showLevelGroups) {
+    return (
+      <LevelGroupModal
+        isOpen={true}
+        onClose={() => setShowLevelGroups(false)}
+      />
+    );
+  }
 
   return (
     <Modal
@@ -303,6 +346,11 @@ function ManageClassesModalContent({
                                 Active
                               </span>
                             )}
+                            {classToGroupName.has(cls.id) && (
+                              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+                                {classToGroupName.get(cls.id)}
+                              </span>
+                            )}
                             {cls.isDemo && (
                               <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                                 Demo
@@ -417,16 +465,50 @@ function ManageClassesModalContent({
               </div>
             )}
 
+            {!hasMultiClassDemo && loadMultiClassDemo && (
+              <div className="border-border bg-subtle/50 flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-main text-xs font-bold" data-record="true">
+                    Try Multi-Class Demo (JHS 1A–C)
+                  </p>
+                  <p className="text-muted text-[11px]" data-record="true">
+                    Adds 3 distinct JHS 1 streams grouped for combined ranking &amp; analytics.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => void handleLoadMultiClassDemo()}
+                  className="border-border-strong bg-surface text-main hover:bg-subtle inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+                  data-record="true"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                  <span>Load JHS 1A–C Demo</span>
+                </button>
+              </div>
+            )}
+
             <div className="border-border flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-              <button
-                type="button"
-                onClick={openCreateBlank}
-                className="bg-primary hover:bg-primary/90 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm"
-                data-record="true"
-              >
-                <Plus className="h-4 w-4" />
-                <span>New Class</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={openCreateBlank}
+                  className="bg-primary hover:bg-primary/90 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm"
+                  data-record="true"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>New Class</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowLevelGroups(true)}
+                  className="border-border-strong bg-surface text-secondary hover:bg-subtle inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold"
+                  data-record="true"
+                >
+                  <Layers className="h-4 w-4 text-primary-text" />
+                  <span>Level Groups</span>
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={onClose}

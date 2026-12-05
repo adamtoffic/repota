@@ -1,6 +1,12 @@
-import { BarChart3, BookOpen, Brain, GitCompareArrows, Users } from "lucide-react";
+import { BarChart3, BookOpen, Brain, GitCompareArrows, Layers, Users } from "lucide-react";
 
-export type AnalyticsViewId = "overview" | "subjects" | "demographics" | "insights" | "compare";
+export type AnalyticsViewId =
+  | "overview"
+  | "subjects"
+  | "demographics"
+  | "insights"
+  | "compare"
+  | "streams";
 
 export const ANALYTICS_VIEWS: ReadonlyArray<{
   id: AnalyticsViewId;
@@ -12,6 +18,18 @@ export const ANALYTICS_VIEWS: ReadonlyArray<{
   { id: "demographics", label: "Demographics", icon: Users },
   { id: "insights", label: "AI Insights", icon: Brain },
   { id: "compare", label: "Compare", icon: GitCompareArrows },
+];
+
+export const LEVEL_ANALYTICS_VIEWS: ReadonlyArray<{
+  id: AnalyticsViewId;
+  label: string;
+  icon: typeof BarChart3;
+}> = [
+  { id: "streams", label: "Stream Comparison", icon: Layers },
+  { id: "overview", label: "Overview", icon: BarChart3 },
+  { id: "subjects", label: "Subjects", icon: BookOpen },
+  { id: "demographics", label: "Demographics", icon: Users },
+  { id: "insights", label: "AI Insights", icon: Brain },
 ];
 
 export const GRADE_COLORS: Record<string, string> = {

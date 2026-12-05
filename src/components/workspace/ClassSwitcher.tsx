@@ -1,12 +1,15 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronDown, FolderCog, Plus } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, Download, FolderCog, Layers, Plus, Printer } from "lucide-react";
 import type { SchoolWorkspaceType } from "../../context/SchoolContextDefinition";
+import { useLevelGroupActions } from "../../hooks/useLevelGroupActions";
 import {
   useOptionalSchoolWorkspace,
   useSchoolActions,
   useSchoolSettings,
   useSchoolStudents,
 } from "../../hooks/useSchoolData";
+import { ConfirmModal } from "../ConfirmModal";
+import { LevelGroupModal } from "./LevelGroupModal";
 import { ManageClassesModal } from "./ManageClassesModal";
 
 interface ClassSwitcherProps {
@@ -51,6 +54,18 @@ function ClassSwitcherInner({
     open: boolean;
     view: "list" | "create";
   }>({ open: false, view: "list" });
+  const [showLevelGroupModal, setShowLevelGroupModal] = useState(false);
+
+  const {
+    activeLevelGroup,
+    hasActionableLevelGroup,
+    isRunningCombinedAction,
+    pendingWarningConfirm,
+    exportLevelGroupCsv,
+    printLevelGroupBroadsheet,
+    confirmPendingWarningAction,
+    dismissPendingWarningAction,
+  } = useLevelGroupActions();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
@@ -79,6 +94,15 @@ function ClassSwitcherInner({
 
   const { workspaceIndex, activeClassId, activeClassMeta, isSwitchingClass } = workspace;
   const classes = workspaceIndex.classes;
+  const classToGroupName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const group of workspaceIndex.levelGroups) {
+      for (const classId of group.classIds) {
+        map.set(classId, group.name);
+      }
+    }
+    return map;
+  }, [workspaceIndex.levelGroups]);
   const activeDisplayName =
     settings.className?.trim() || activeClassMeta?.name || "Default Class";
   const activeSublabel = `${settings.academicYear || activeClassMeta.academicYear} · ${settings.term || activeClassMeta.term}`;
@@ -151,6 +175,7 @@ function ClassSwitcherInner({
                 ? activeSublabel
                 : `${cls.academicYear} · ${cls.term}`;
               const count = isSelected ? students.length : (cls.studentCount ?? 0);
+              const groupName = classToGroupName.get(cls.id);
 
               return (
                 <button
@@ -168,6 +193,11 @@ function ClassSwitcherInner({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className="truncate text-xs font-bold">{displayName}</span>
+                      {groupName && (
+                        <span className="rounded bg-blue-100 px-1 py-0.5 text-[9px] font-bold text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+                          {groupName}
+                        </span>
+                      )}
                       {cls.isDemo && (
                         <span className="rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                           Demo
@@ -183,6 +213,40 @@ function ClassSwitcherInner({
               );
             })}
           </div>
+
+          {hasActionableLevelGroup && activeLevelGroup && (
+            <div className="border-border bg-subtle/30 space-y-0.5 border-t p-1">
+              <p className="text-muted truncate px-2.5 pt-1 pb-0.5 text-[10px] font-bold tracking-wider uppercase">
+                Level: {activeLevelGroup.name}
+              </p>
+              <button
+                type="button"
+                disabled={isRunningCombinedAction}
+                onClick={() => {
+                  setIsOpen(false);
+                  void exportLevelGroupCsv(activeLevelGroup, "summary");
+                }}
+                className="text-secondary hover:bg-subtle hover:text-main flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+                data-record="true"
+              >
+                <Download className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                <span>Export Combined CSV</span>
+              </button>
+              <button
+                type="button"
+                disabled={isRunningCombinedAction}
+                onClick={() => {
+                  setIsOpen(false);
+                  void printLevelGroupBroadsheet(activeLevelGroup, { returnTo: "/" });
+                }}
+                className="text-secondary hover:bg-subtle hover:text-main flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+                data-record="true"
+              >
+                <Printer className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span>Print Combined Broadsheet</span>
+              </button>
+            </div>
+          )}
 
           <div className="border-border bg-subtle/50 space-y-0.5 border-t p-1">
             <button
@@ -209,6 +273,18 @@ function ClassSwitcherInner({
               <FolderCog className="h-3.5 w-3.5 shrink-0" />
               <span>Manage Classes</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false);
+                setShowLevelGroupModal(true);
+              }}
+              className="text-secondary hover:bg-subtle hover:text-main flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+              data-record="true"
+            >
+              <Layers className="h-3.5 w-3.5 shrink-0" />
+              <span>Level Groups</span>
+            </button>
           </div>
         </div>
       )}
@@ -217,6 +293,25 @@ function ClassSwitcherInner({
         isOpen={manageModalState.open}
         initialView={manageModalState.view}
         onClose={() => setManageModalState((prev) => ({ ...prev, open: false }))}
+      />
+
+      <LevelGroupModal
+        isOpen={showLevelGroupModal}
+        onClose={() => setShowLevelGroupModal(false)}
+        initialGroupId={activeLevelGroup?.id}
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(pendingWarningConfirm)}
+        title={`Combine ${pendingWarningConfirm?.group.name ?? "Level Group"} with Differences?`}
+        message={
+          pendingWarningConfirm
+            ? pendingWarningConfirm.warnings.map((w) => w.message).join(" ")
+            : ""
+        }
+        confirmText="Proceed Anyway"
+        onConfirm={confirmPendingWarningAction}
+        onClose={dismissPendingWarningAction}
       />
     </div>
   );
