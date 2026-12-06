@@ -206,7 +206,7 @@ Cross-term comparison supports two distinct analytical modes:
 
 ---
 
-### Release v2.3 — Native Level Groups, Combined Report Ranking & Teacher Collaboration *(Priority 3)*
+### Release v2.3 — Native Level Groups, Combined Report Ranking & Teacher Collaboration *(Priority 3 · Shipped in v2.3.0)*
 
 #### Batch 3A: `LevelGroup` Management & Combined Analytics Scope Switcher
 **Goal:** Group workspace streams (e.g., `JHS 1` = `[JHS 1A, JHS 1B, JHS 1C]`) once and unlock one-click Combined CSV, Combined Landscape Broadsheet, and Combined Analytics across the whole level.
