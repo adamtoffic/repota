@@ -38,6 +38,8 @@ export const ExecutiveTemplate = memo(function ExecutiveTemplate({
   const formattedClassSize = formatReportClassSize(student, settings);
   const formattedPosition = formatReportPosition(student, settings);
   const isLevelRankDisplayed = hasActiveLevelRankingDisplay(student, settings);
+  const isLongRoll = formattedClassSize.length > 15;
+  const isLongPos = formattedPosition.length > 17;
   const showAggregate = !isKG && student.aggregate !== null;
   const headmasterRemark = generateHeadmasterRemark(
     student.averageScore,
@@ -175,10 +177,10 @@ export const ExecutiveTemplate = memo(function ExecutiveTemplate({
             className={`grid ${
               showClassPositionHeader
                 ? isLevelRankDisplayed
-                  ? "grid-cols-[1fr_86px_122px_138px]"
+                  ? "grid-cols-[1fr_82px_130px_154px]"
                   : "grid-cols-[1fr_95px_75px_75px]"
                 : isLevelRankDisplayed
-                  ? "grid-cols-[1fr_100px_134px]"
+                  ? "grid-cols-[1fr_96px_140px]"
                   : "grid-cols-[1fr_105px_85px]"
             } divide-x-2 border-b-2`}
             style={borderStyle}
@@ -201,12 +203,15 @@ export const ExecutiveTemplate = memo(function ExecutiveTemplate({
                 {settings.className || student.className || settings.level}
               </span>
             </div>
-            <div className="px-2 py-1.5 text-center" style={borderStyle}>
+            <div
+              className={`${isLevelRankDisplayed ? "px-1.5 py-1.5" : "px-2 py-1.5"} text-center`}
+              style={borderStyle}
+            >
               <span className="block text-[8px] font-black text-gray-500 uppercase">Roll</span>
               <span
                 className={
                   isLevelRankDisplayed
-                    ? "block truncate text-[11px] leading-tight font-black"
+                    ? `block truncate ${isLongRoll ? "text-[10px]" : "text-[11px]"} leading-tight font-black`
                     : "block text-sm leading-tight font-black"
                 }
               >
@@ -215,14 +220,14 @@ export const ExecutiveTemplate = memo(function ExecutiveTemplate({
             </div>
             {showClassPositionHeader && (
               <div
-                className={`px-2 py-1.5 text-center ${isBW ? "border-l border-black" : ""}`}
+                className={`${isLevelRankDisplayed ? "px-1.5 py-1.5" : "px-2 py-1.5"} text-center ${isBW ? "border-l border-black" : ""}`}
                 style={{ backgroundColor: palette.highlightBg, color: palette.highlightText }}
               >
                 <span className="block text-[8px] font-black uppercase opacity-90">Position</span>
                 <span
                   className={
                     isLevelRankDisplayed
-                      ? "block truncate text-[11px] leading-tight font-black"
+                      ? `block truncate ${isLongPos ? "text-[10px]" : "text-[11px]"} leading-tight font-black`
                       : "block text-base leading-tight font-black"
                   }
                 >

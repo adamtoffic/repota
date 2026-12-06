@@ -3,6 +3,7 @@ import { DEFAULT_FACTORY_SETTINGS } from "../constants/defaultSettings";
 import { schoolSettingsSchema } from "../schemas/settingsSchema";
 import type { LevelGroup, ProcessedStudent, SchoolSettings, StudentRecord } from "../types";
 import { createBackupPayload, validateBackup } from "../utils/backupValidation";
+import { createMultiClassDemoPreset } from "../utils/demoData";
 import { assignPositions, assignSubjectPositions, processStudent } from "../utils/gradeCalculator";
 import { enrichStudentsWithLevelRanking, type CombineStreamInput } from "../utils/levelRanking";
 import { stripDerivedStudentFields } from "../utils/studentSanitizer";
@@ -321,5 +322,82 @@ describe("Batch 3B core level ranking & sanitization", () => {
     expect(validatedWithRanking.settings.rankingScope).toBe("both");
     expect(validatedWithRanking.settings.useLevelSubjectPosition).toBe(true);
     expect(validatedWithRanking.warningCount).toBe(0);
+  });
+
+  it("blocks soft term/year/weight mismatches until proceedWithWarnings is confirmed", () => {
+    const settingsA = makeJhsSettings("JHS 1A", ["Mathematics"], { term: "First Term" });
+    const settingsB = makeJhsSettings("JHS 1B", ["Mathematics"], { term: "Second Term" });
+
+    const stuA = makeStudentRecord("a1", "Ama", "JHS 1A", [
+      { name: "Mathematics", classScore: 40, examScore: 40 },
+    ]);
+    const stuB = makeStudentRecord("b1", "Esi", "JHS 1B", [
+      { name: "Mathematics", classScore: 42, examScore: 42 },
+    ]);
+
+    const processedA = assignPositions(
+      assignSubjectPositions([processStudent(stuA, "JHS")]),
+      settingsA,
+    );
+
+    const group: LevelGroup = {
+      id: "grp-warn",
+      name: "JHS 1",
+      level: "JHS",
+      classIds: ["cls-a", "cls-b"],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    const streams: CombineStreamInput[] = [
+      {
+        streamId: "cls-a",
+        streamName: "JHS 1A",
+        students: [stuA],
+        settings: settingsA,
+        source: "workspace",
+      },
+      {
+        streamId: "cls-b",
+        streamName: "JHS 1B",
+        students: [stuB],
+        settings: settingsB,
+        source: "workspace",
+      },
+    ];
+
+    const unconfirmed = enrichStudentsWithLevelRanking({
+      classId: "cls-a",
+      classStudents: processedA,
+      streams,
+      levelGroup: group,
+      proceedWithWarnings: false,
+    });
+
+    expect(unconfirmed.isBlocked).toBe(true);
+    expect(unconfirmed.requiresConfirmation).toBe(true);
+    expect(unconfirmed.warnings.some((w) => w.code === "MIXED_TERM")).toBe(true);
+    expect(unconfirmed.students).toBe(processedA);
+
+    const confirmed = enrichStudentsWithLevelRanking({
+      classId: "cls-a",
+      classStudents: processedA,
+      streams,
+      levelGroup: group,
+      proceedWithWarnings: true,
+    });
+
+    expect(confirmed.isBlocked).toBe(false);
+    expect(confirmed.levelSize).toBe(2);
+    expect(confirmed.students[0].levelPosition).toBe("2nd");
+  });
+
+  it("sets Multi-Class Demo stream classSize to match each stream's student count (10)", () => {
+    const preset = createMultiClassDemoPreset(DEFAULT_FACTORY_SETTINGS);
+    expect(preset.streams).toHaveLength(3);
+    for (const stream of preset.streams) {
+      expect(stream.students).toHaveLength(10);
+      expect(stream.settings.classSize).toBe(10);
+    }
   });
 });

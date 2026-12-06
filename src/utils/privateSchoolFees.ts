@@ -176,16 +176,35 @@ function isPendingRankValue(value: string | undefined): boolean {
   return Boolean(value && value.trim().toLowerCase().startsWith("pending"));
 }
 
+function areAllPositionsHidden(
+  settings: Partial<Pick<SchoolSettings, "level" | "showClassPosition" | "showSubjectPosition">>,
+): boolean {
+  if (
+    settings.level === undefined &&
+    settings.showClassPosition === undefined &&
+    settings.showSubjectPosition === undefined
+  ) {
+    return false;
+  }
+  const vis = resolvePositionVisibility({
+    level: settings.level ?? "PRIMARY",
+    showClassPosition: settings.showClassPosition,
+    showSubjectPosition: settings.showSubjectPosition,
+  });
+  return !vis.showClassPositionHeader && !vis.showClassPositionSummary && !vis.showSubjectPosition;
+}
+
 /**
- * Returns `true` when `rankingScope` is `"level"` or `"both"` and the student carries
- * resolved level-group rank or roll metadata (falling back to `"class"` display otherwise).
+ * Returns `true` when `rankingScope` is `"level"` or `"both"`, at least one position display
+ * toggle is enabled, and the student carries resolved level-group rank or roll metadata.
  */
 export function hasActiveLevelRankingDisplay(
   student: Pick<ProcessedStudent, "levelPosition" | "levelSize">,
-  settings: Pick<SchoolSettings, "rankingScope">,
+  settings: Pick<SchoolSettings, "rankingScope"> &
+    Partial<Pick<SchoolSettings, "level" | "showClassPosition" | "showSubjectPosition">>,
 ): boolean {
   const scope = settings.rankingScope ?? "class";
-  if (scope === "class") return false;
+  if (scope === "class" || areAllPositionsHidden(settings)) return false;
   return Boolean(
     student.levelPosition?.trim() ||
       (typeof student.levelSize === "number" && student.levelSize > 0),
@@ -235,14 +254,15 @@ export function formatReportPosition(
  */
 export function formatReportClassSize(
   student: Pick<ProcessedStudent, "levelSize" | "levelGroupName">,
-  settings: Pick<SchoolSettings, "classSize" | "rankingScope">,
+  settings: Pick<SchoolSettings, "classSize" | "rankingScope"> &
+    Partial<Pick<SchoolSettings, "level" | "showClassPosition" | "showSubjectPosition">>,
 ): string {
   const scope = settings.rankingScope ?? "class";
   const classSizeText = settings.classSize ? String(settings.classSize) : "-";
   const hasLevelSize = typeof student.levelSize === "number" && student.levelSize > 0;
   const groupName = student.levelGroupName?.trim();
 
-  if (scope === "class" || !hasLevelSize) {
+  if (scope === "class" || !hasLevelSize || areAllPositionsHidden(settings)) {
     return classSizeText;
   }
 

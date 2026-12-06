@@ -186,6 +186,11 @@ export function PrintPreview() {
     [effectivePinnedClassId, workspace?.workspaceIndex],
   );
   const hasLevelGroup = Boolean(memberLevelGroup && memberLevelGroup.classIds.length >= 2);
+  const { showClassPositionHeader, showClassPositionSummary, showSubjectPosition } =
+    resolvePositionVisibility(settings);
+  const hasAnyPositionVisible =
+    showClassPositionHeader || showClassPositionSummary || showSubjectPosition;
+  const showRankDisplayControl = hasLevelGroup && hasAnyPositionVisible;
 
   const [rankingScopeOverride, setRankingScopeOverride] = useState<{
     classId: string;
@@ -196,7 +201,7 @@ export function PrintPreview() {
     value: boolean;
   } | null>(null);
 
-  const effectiveRankingScope: RankingScope = hasLevelGroup
+  const effectiveRankingScope: RankingScope = showRankDisplayControl
     ? (rankingScopeOverride?.classId === effectivePinnedClassId
         ? rankingScopeOverride.value
         : undefined) ??
@@ -216,8 +221,6 @@ export function PrintPreview() {
     }),
     [effectiveRankingScope, effectiveUseLevelSubjectPosition, settings],
   );
-
-  const { showSubjectPosition } = resolvePositionVisibility(effectiveSettings);
 
   const handleRankingScopeChange = useCallback(
     (nextScope: RankingScope) => {
@@ -250,12 +253,21 @@ export function PrintPreview() {
     streams: CombineStreamInput[];
     failedClassNames: string[];
   } | null>(null);
+  const [proceedWithLevelWarnings, setProceedWithLevelWarnings] = useState<{
+    key: string;
+    confirmed: boolean;
+  } | null>(null);
 
-  const needsLevelStreams = hasLevelGroup && effectiveRankingScope !== "class";
+  const needsLevelStreams = showRankDisplayControl && effectiveRankingScope !== "class";
   const streamsCacheKey =
-    memberLevelGroup && hasLevelGroup
+    memberLevelGroup && showRankDisplayControl
       ? `${memberLevelGroup.id}|${memberLevelGroup.updatedAt}|${effectivePinnedClassId}|${workspace?.workspaceIndex.updatedAt ?? ""}`
       : null;
+  const isLevelWarningsConfirmed = Boolean(
+    streamsCacheKey &&
+      proceedWithLevelWarnings?.key === streamsCacheKey &&
+      proceedWithLevelWarnings.confirmed,
+  );
 
   useEffect(() => {
     if (!needsLevelStreams || !memberLevelGroup || !streamsCacheKey) return;
@@ -337,9 +349,11 @@ export function PrintPreview() {
       classStudents: students,
       streams: mergedStreams,
       levelGroup: memberLevelGroup,
+      proceedWithWarnings: isLevelWarningsConfirmed,
     });
   }, [
     effectivePinnedClassId,
+    isLevelWarningsConfirmed,
     matchingLoadedStreams,
     memberLevelGroup,
     needsLevelStreams,
@@ -348,10 +362,17 @@ export function PrintPreview() {
   ]);
 
   const levelLoadFailedNames = matchingLoadedStreams?.failedClassNames ?? [];
+  const hasLevelHardBlock = Boolean(
+    levelLoadFailedNames.length > 0 || (levelEnrichment && levelEnrichment.hardBlocks.length > 0),
+  );
+  const needsLevelWarningConfirm = Boolean(
+    levelEnrichment &&
+      levelEnrichment.hardBlocks.length === 0 &&
+      levelEnrichment.requiresConfirmation &&
+      !isLevelWarningsConfirmed,
+  );
   const hasLevelFallbackError =
-    needsLevelStreams &&
-    !isLoadingLevelStreams &&
-    (levelLoadFailedNames.length > 0 || Boolean(levelEnrichment?.isBlocked));
+    needsLevelStreams && !isLoadingLevelStreams && (hasLevelHardBlock || needsLevelWarningConfirm);
 
   const displayStudents =
     needsLevelStreams &&
@@ -661,7 +682,11 @@ export function PrintPreview() {
 
   const handlePrint = () => {
     const now = Date.now();
-    if (isGenerating || now - lastButtonClickAtRef.current < PRINT_TRIGGER_COOLDOWN_MS) {
+    if (
+      isGenerating ||
+      isLoadingLevelStreams ||
+      now - lastButtonClickAtRef.current < PRINT_TRIGGER_COOLDOWN_MS
+    ) {
       return;
     }
     lastButtonClickAtRef.current = now;
@@ -844,7 +869,7 @@ export function PrintPreview() {
             <button
               type="button"
               onClick={handlePrint}
-              disabled={isGenerating}
+              disabled={isGenerating || isLoadingLevelStreams}
               className="bg-primary hover:bg-primary/90 flex min-h-10 items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold text-white shadow-sm transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-60 sm:h-9 sm:min-h-0 sm:gap-2 sm:px-5 sm:text-sm"
             >
               <Printer className="h-4 w-4 shrink-0" />
@@ -853,7 +878,7 @@ export function PrintPreview() {
           </div>
 
           {/* FILTER & INK MODE STRIP */}
-          <div className="border-border-subtle flex w-full items-center justify-between gap-2 border-t pt-2 sm:order-2 sm:w-auto sm:justify-start sm:gap-3 sm:border-t-0 sm:pt-0">
+          <div className="border-border-subtle flex w-full flex-wrap items-center justify-between gap-2 border-t pt-2 sm:order-2 sm:w-auto sm:justify-start sm:gap-3 sm:border-t-0 sm:pt-0">
             {!id && students.length > 0 && (
               <div className="flex flex-col items-start gap-0.5 sm:items-center">
                 <p className="text-muted hidden text-[11px] font-black tracking-widest uppercase sm:block">
@@ -893,7 +918,7 @@ export function PrintPreview() {
             )}
 
             {/* ── INK MODE TOGGLE ───────────────────────────────────── */}
-            {hasLevelGroup && (
+            {showRankDisplayControl && (
               <div className="flex flex-col items-start gap-0.5 sm:items-center">
                 <p className="text-muted hidden text-[11px] font-black tracking-widest uppercase sm:block">
                   Rank Display
@@ -1028,7 +1053,7 @@ export function PrintPreview() {
         </div>
       )}
 
-      {hasLevelGroup && effectiveRankingScope !== "class" && memberLevelGroup && (
+      {showRankDisplayControl && effectiveRankingScope !== "class" && memberLevelGroup && (
         <div className="mx-auto max-w-5xl px-3 pt-3 sm:px-4 print:hidden">
           <div
             role="status"
@@ -1038,12 +1063,12 @@ export function PrintPreview() {
                 : "border-indigo-200 bg-indigo-50/85 text-indigo-950 dark:border-indigo-800/70 dark:bg-indigo-950/45 dark:text-indigo-100"
             }`}
           >
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 space-y-1.5">
               {isLoadingLevelStreams ? (
                 <p className="font-semibold">
                   Calculating combined ranks across {memberLevelGroup.name}...
                 </p>
-              ) : hasLevelFallbackError ? (
+              ) : hasLevelHardBlock ? (
                 <p>
                   <strong className="font-bold">Showing Class Rank only:</strong>{" "}
                   {levelEnrichment?.hardBlocks[0]?.message ||
@@ -1051,6 +1076,37 @@ export function PrintPreview() {
                       ? `Could not load ${levelLoadFailedNames.join(", ")} from storage.`
                       : `Combined ranking is unavailable for ${memberLevelGroup.name}.`)}
                 </p>
+              ) : needsLevelWarningConfirm && levelEnrichment ? (
+                <>
+                  <p className="font-bold">
+                    Showing Class Rank only until confirmed — streams in {memberLevelGroup.name}{" "}
+                    differ:
+                  </p>
+                  {levelEnrichment.warnings.map((warning) => (
+                    <p key={warning.code} className="text-[11px] opacity-90">
+                      {warning.message}{" "}
+                      {warning.affectedStreams.length > 0 && (
+                        <span>({warning.affectedStreams.join(" • ")})</span>
+                      )}
+                    </p>
+                  ))}
+                  {streamsCacheKey && (
+                    <label className="flex cursor-pointer items-center gap-2 border-t border-amber-300/60 pt-1.5 font-bold dark:border-amber-700/60">
+                      <input
+                        type="checkbox"
+                        checked={isLevelWarningsConfirmed}
+                        onChange={(e) =>
+                          setProceedWithLevelWarnings({
+                            key: streamsCacheKey,
+                            confirmed: e.target.checked,
+                          })
+                        }
+                        className="accent-primary h-4 w-4 rounded"
+                      />
+                      <span>Proceed anyway — include level ranks despite stream differences</span>
+                    </label>
+                  )}
+                </>
               ) : (
                 <p>
                   <strong className="font-bold">{memberLevelGroup.name}</strong>:{" "}

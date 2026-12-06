@@ -38,6 +38,8 @@ export const HeritageTemplate = memo(function HeritageTemplate({
   const formattedClassSize = formatReportClassSize(student, settings);
   const formattedPosition = formatReportPosition(student, settings);
   const isLevelRankDisplayed = hasActiveLevelRankingDisplay(student, settings);
+  const isLongRoll = formattedClassSize.length > 16;
+  const isLongPos = formattedPosition.length > 18;
   const showAggregate = !isKG && student.aggregate !== null;
   const headmasterRemark = generateHeadmasterRemark(
     student.averageScore,
@@ -226,14 +228,14 @@ export const HeritageTemplate = memo(function HeritageTemplate({
                 </span>
               </div>
               <div
-                className={`${isLevelRankDisplayed ? "col-span-3" : "col-span-2"} border-b px-2 py-1.5 text-center`}
+                className={`${isLevelRankDisplayed ? "col-span-3 px-1.5" : "col-span-2 px-2"} border-b py-1.5 text-center`}
                 style={{ borderColor: palette.primaryBorder }}
               >
                 <span className="block text-[9px] font-bold text-gray-500 uppercase">No. Roll</span>
                 <span
                   className={
                     isLevelRankDisplayed
-                      ? "block truncate text-[10px] font-bold text-gray-900"
+                      ? `block truncate ${isLongRoll ? "text-[9.5px]" : "text-[10px]"} font-bold text-gray-900`
                       : "font-bold text-gray-900"
                   }
                 >
@@ -280,7 +282,7 @@ export const HeritageTemplate = memo(function HeritageTemplate({
               </div>
               {showClassPositionHeader && (
                 <div
-                  className={`${isLevelRankDisplayed ? "col-span-3" : "col-span-2"} flex flex-col items-center justify-center px-2 py-1 text-center ${
+                  className={`${isLevelRankDisplayed ? "col-span-3 px-1.5" : "col-span-2 px-2"} flex flex-col items-center justify-center py-1 text-center ${
                     isBW ? "border-l border-black" : ""
                   }`}
                   style={{
@@ -292,7 +294,7 @@ export const HeritageTemplate = memo(function HeritageTemplate({
                   <span
                     className={
                       isLevelRankDisplayed
-                        ? "block w-full truncate text-[10px] leading-tight font-black"
+                        ? `block w-full truncate ${isLongPos ? "text-[9.5px]" : "text-[10px]"} leading-tight font-black`
                         : "text-sm leading-tight font-black"
                     }
                   >

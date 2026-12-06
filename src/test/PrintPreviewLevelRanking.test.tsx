@@ -398,4 +398,151 @@ describe("Batch 3B PrintPreview, LevelGroupModal & ReportTemplateSection level r
       expect.objectContaining({ useLevelSubjectPosition: true }),
     );
   });
+
+  it("gates D3 soft stream mismatches in PrintPreview behind an explicit Proceed anyway checkbox", async () => {
+    storageMock.loadClassesDataReadOnly.mockResolvedValueOnce([
+      {
+        classId: "cls-1b",
+        students: { status: "found", value: [rawB1, rawB2] },
+        settings: { status: "found", value: { ...settingsB, term: "Second Term" } },
+      },
+    ]);
+
+    const ctx = makeWorkspaceContext(
+      processedA,
+      { ...settingsA, rankingScope: "both" },
+      baseWorkspaceIndex,
+    );
+
+    render(
+      <SchoolContext.Provider value={ctx}>
+        <PrintPreview />
+      </SchoolContext.Provider>,
+    );
+
+    const proceedCheckbox = await screen.findByRole("checkbox", {
+      name: /Proceed anyway/i,
+    });
+    expect(
+      screen.getByText(/Showing Class Rank only until confirmed/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/3rd in JHS 1/)).not.toBeInTheDocument();
+
+    fireEvent.click(proceedCheckbox);
+
+    await waitFor(() => {
+      expect(screen.getAllByText("2nd (3rd in JHS 1)").length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  it("disables Print while sibling streams are loading and hides Rank Display when all position toggles are off", async () => {
+    let resolveLoad!: (value: unknown) => void;
+    storageMock.loadClassesDataReadOnly.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+
+    const ctxLoading = makeWorkspaceContext(
+      processedA,
+      { ...settingsA, rankingScope: "both" },
+      baseWorkspaceIndex,
+    );
+
+    const { unmount } = render(
+      <SchoolContext.Provider value={ctxLoading}>
+        <PrintPreview />
+      </SchoolContext.Provider>,
+    );
+
+    const printBtn = screen.getByRole("button", { name: "Print" });
+    expect(printBtn).toBeDisabled();
+
+    await act(async () => {
+      resolveLoad([
+        {
+          classId: "cls-1b",
+          students: { status: "found", value: [rawB1, rawB2] },
+          settings: { status: "found", value: settingsB },
+        },
+      ]);
+    });
+
+    await waitFor(() => {
+      expect(printBtn).not.toBeDisabled();
+    });
+    unmount();
+
+    const ctxHiddenPositions = makeWorkspaceContext(
+      processedA,
+      {
+        ...settingsA,
+        rankingScope: "both",
+        showClassPosition: false,
+        showSubjectPosition: false,
+      },
+      baseWorkspaceIndex,
+    );
+
+    render(
+      <SchoolContext.Provider value={ctxHiddenPositions}>
+        <PrintPreview />
+      </SchoolContext.Provider>,
+    );
+
+    expect(screen.queryByRole("group", { name: "Rank display" })).not.toBeInTheDocument();
+    expect(storageMock.loadClassesDataReadOnly).toHaveBeenCalledTimes(1);
+  });
+
+  it("hydrates displayed rankingScope from member streams when editing a group from a non-member class", async () => {
+    const nonMemberActiveIndex: WorkspaceIndex = {
+      ...baseWorkspaceIndex,
+      activeClassId: "cls-other",
+      classes: [
+        ...baseWorkspaceIndex.classes,
+        {
+          id: "cls-other",
+          name: "JHS 2A",
+          level: "JHS",
+          academicYear: "2025/2026",
+          term: "First Term",
+          examType: "TERMLY",
+          studentCount: 0,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    };
+
+    storageMock.loadClassesDataReadOnly.mockResolvedValueOnce([
+      {
+        classId: DEFAULT_CLASS_ID,
+        students: { status: "found", value: [rawA1, rawA2] },
+        settings: { status: "found", value: { ...settingsA, rankingScope: "both" } },
+      },
+      {
+        classId: "cls-1b",
+        students: { status: "found", value: [rawB1, rawB2] },
+        settings: { status: "found", value: { ...settingsB, rankingScope: "both" } },
+      },
+    ]);
+
+    const ctx = makeWorkspaceContext([], makeJhsSettings("JHS 2A"), nonMemberActiveIndex);
+
+    render(
+      <SchoolContext.Provider value={ctx}>
+        <LevelGroupModal
+          isOpen={true}
+          onClose={vi.fn()}
+          initialGroupId={levelGroup.id}
+          initialView="edit"
+        />
+      </SchoolContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Both" })).toHaveAttribute("aria-pressed", "true");
+    });
+  });
 });

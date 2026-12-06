@@ -679,6 +679,13 @@ export function ReportTemplateSection() {
               })}
             </div>
 
+            {!showClassPositionHeader && !showSubjectPosition && (
+              <p className="text-muted text-xs" data-record="true">
+                Overall and subject position display are currently turned off above &mdash; enable at
+                least one to show class or level ranks on report cards.
+              </p>
+            )}
+
             {!activeLevelGroup && (
               <p className="text-muted text-xs" data-record="true">
                 This class is not in a Level Group yet. &ldquo;Level overall&rdquo; and

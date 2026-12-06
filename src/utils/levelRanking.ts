@@ -1197,6 +1197,7 @@ export interface EnrichedLevelRankingResult {
   levelGroupName: string;
   levelSize: number;
   isBlocked: boolean;
+  requiresConfirmation: boolean;
   hardBlocks: CombineIssue[];
   warnings: CombineIssue[];
   autoExcludedDemoCount: number;
@@ -1213,13 +1214,15 @@ export function enrichStudentsWithLevelRanking(params: {
   streams: CombineStreamInput[];
   levelGroup: LevelGroup;
   rankBy?: CombinedRankCriterion;
+  /** Must be `true` to compute combined ranks when soft stream mismatches (year/term/weights) exist. */
+  proceedWithWarnings?: boolean;
 }): EnrichedLevelRankingResult {
-  const { classId, classStudents, streams, levelGroup, rankBy } = params;
+  const { classId, classStudents, streams, levelGroup, rankBy, proceedWithWarnings } = params;
   const levelGroupName = levelGroup.name.trim();
 
   const combined = combineClassDatasets(streams, {
     rankBy,
-    proceedWithWarnings: true,
+    proceedWithWarnings: Boolean(proceedWithWarnings),
     subjectOverrides: levelGroup.subjectOverrides,
     autoExcludeDemoWhenMixed: true,
   });
@@ -1230,6 +1233,7 @@ export function enrichStudentsWithLevelRanking(params: {
       levelGroupName,
       levelSize: 0,
       isBlocked: true,
+      requiresConfirmation: combined.requiresConfirmation,
       hardBlocks: combined.hardBlocks,
       warnings: combined.warnings,
       autoExcludedDemoCount: combined.autoExcludedDemoCount,
@@ -1307,6 +1311,7 @@ export function enrichStudentsWithLevelRanking(params: {
     levelGroupName,
     levelSize,
     isBlocked: false,
+    requiresConfirmation: combined.requiresConfirmation,
     hardBlocks: combined.hardBlocks,
     warnings: combined.warnings,
     autoExcludedDemoCount: combined.autoExcludedDemoCount,

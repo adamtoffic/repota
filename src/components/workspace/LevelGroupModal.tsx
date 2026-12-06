@@ -376,6 +376,14 @@ function LevelGroupModalContent({
       Object.keys(subjectOverrides).length > 0);
   const canonicalChoices = subjectAlignment?.canonicalOrder ?? [];
 
+  const displayedRankingScope: RankingScope =
+    !rankingScopeChanged &&
+    editingGroupId &&
+    !selectedClassIds.includes(activeClassId) &&
+    loadedStreams.length > 0
+      ? (loadedStreams[0].settings.rankingScope ?? "class")
+      : rankingScope;
+
   const canSave =
     validation.isValid &&
     (!validation.requiresConfirmation || proceedWithWarnings) &&
@@ -626,7 +634,7 @@ function LevelGroupModalContent({
                     { value: "both", label: "Both" },
                   ] as const
                 ).map((option) => {
-                  const isActive = rankingScope === option.value;
+                  const isActive = displayedRankingScope === option.value;
                   return (
                     <button
                       key={option.value}
@@ -649,16 +657,16 @@ function LevelGroupModalContent({
                 })}
               </div>
               <p className="text-muted text-[11px]">
-                {rankingScope === "class" && (
+                {displayedRankingScope === "class" && (
                   <>Example: Roll 42 &middot; Position 3rd</>
                 )}
-                {rankingScope === "level" && (
+                {displayedRankingScope === "level" && (
                   <>
                     Example: Roll 125 ({groupName.trim() || "JHS 1"}) &middot; Position 7th (
                     {groupName.trim() || "JHS 1"})
                   </>
                 )}
-                {rankingScope === "both" && (
+                {displayedRankingScope === "both" && (
                   <>
                     Example: Roll 42 (125 in {groupName.trim() || "JHS 1"}) &middot; Position 3rd
                     (7th in {groupName.trim() || "JHS 1"})
@@ -953,7 +961,7 @@ function LevelGroupModalContent({
                     { value: "both", label: "Both" },
                   ] as const
                 ).map((option) => {
-                  const isActive = rankingScope === option.value;
+                  const isActive = displayedRankingScope === option.value;
                   return (
                     <button
                       key={option.value}
@@ -976,16 +984,16 @@ function LevelGroupModalContent({
                 })}
               </div>
               <p className="text-muted text-[11px]">
-                {rankingScope === "class" && (
+                {displayedRankingScope === "class" && (
                   <>Example: Roll 42 &middot; Position 3rd</>
                 )}
-                {rankingScope === "level" && (
+                {displayedRankingScope === "level" && (
                   <>
                     Example: Roll 125 ({groupName.trim() || "JHS 1"}) &middot; Position 7th (
                     {groupName.trim() || "JHS 1"})
                   </>
                 )}
-                {rankingScope === "both" && (
+                {displayedRankingScope === "both" && (
                   <>
                     Example: Roll 42 (125 in {groupName.trim() || "JHS 1"}) &middot; Position 3rd
                     (7th in {groupName.trim() || "JHS 1"})

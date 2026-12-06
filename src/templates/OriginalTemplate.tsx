@@ -35,6 +35,8 @@ export const OriginalTemplate = memo(function OriginalTemplate({
   const formattedClassSize = formatReportClassSize(student, settings);
   const formattedPosition = formatReportPosition(student, settings);
   const isLevelRankDisplayed = hasActiveLevelRankingDisplay(student, settings);
+  const isLongRoll = formattedClassSize.length > 15;
+  const isLongPos = formattedPosition.length > 17;
   const headmasterRemark = generateHeadmasterRemark(
     student.averageScore,
     settings.term,
@@ -209,10 +211,10 @@ export const OriginalTemplate = memo(function OriginalTemplate({
             className={`grid ${
               showClassPositionHeader
                 ? isLevelRankDisplayed
-                  ? "grid-cols-[1fr_90px_126px_142px]"
+                  ? "grid-cols-[1fr_84px_134px_156px]"
                   : "grid-cols-[1fr_100px_80px_80px]"
                 : isLevelRankDisplayed
-                  ? "grid-cols-[1fr_100px_136px]"
+                  ? "grid-cols-[1fr_96px_142px]"
                   : "grid-cols-[1fr_100px_90px]"
             } divide-x-2 ${divideColor} border-b-2 ${borderColor}`}
             style={customBorderStyle}
@@ -231,14 +233,17 @@ export const OriginalTemplate = memo(function OriginalTemplate({
                 {settings.className || student.className || settings.level}
               </span>
             </div>
-            <div className="p-2 text-center" style={customBorderStyle}>
+            <div
+              className={`${isLevelRankDisplayed ? "px-1.5 py-2" : "p-2"} text-center`}
+              style={customBorderStyle}
+            >
               <span className="block text-[9px] font-black text-gray-500 uppercase">
                 No. On Roll
               </span>
               <span
                 className={
                   isLevelRankDisplayed
-                    ? "block truncate text-[11px] leading-tight font-black"
+                    ? `block truncate ${isLongRoll ? "text-[10px]" : "text-[11px]"} leading-tight font-black`
                     : "block text-lg leading-tight font-black"
                 }
               >
@@ -246,12 +251,15 @@ export const OriginalTemplate = memo(function OriginalTemplate({
               </span>
             </div>
             {showClassPositionHeader && (
-              <div className={`${primaryBg} p-2 text-center text-white`} style={customPrimaryBgStyle}>
+              <div
+                className={`${primaryBg} ${isLevelRankDisplayed ? "px-1.5 py-2" : "p-2"} text-center text-white`}
+                style={customPrimaryBgStyle}
+              >
                 <span className="block text-[9px] font-black uppercase opacity-90">Pos.</span>
                 <span
                   className={
                     isLevelRankDisplayed
-                      ? "block truncate text-[11px] leading-tight font-black"
+                      ? `block truncate ${isLongPos ? "text-[10px]" : "text-[11px]"} leading-tight font-black`
                       : "block text-xl leading-tight font-black"
                   }
                 >

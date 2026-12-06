@@ -268,6 +268,7 @@ export function createMultiClassDemoPreset(baseSettings: SchoolSettings): {
     };
 
     const students = createDemoStudents(streamSettings, { streamIndex: spec.streamIndex });
+    streamSettings.classSize = students.length;
     return {
       className: spec.className,
       settings: streamSettings,

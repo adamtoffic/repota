@@ -198,6 +198,57 @@ describe("privateSchoolFees", () => {
       ),
     ).toBe("-");
   });
+
+  it("keeps Roll as class size and disables level ranking display when all position toggles are off", () => {
+    const student = {
+      levelPosition: "7th",
+      levelSize: 125,
+      levelGroupName: "JHS 1",
+    };
+
+    expect(
+      hasActiveLevelRankingDisplay(student, {
+        rankingScope: "both",
+        level: "JHS",
+        showClassPosition: false,
+        showSubjectPosition: false,
+      }),
+    ).toBe(false);
+    expect(
+      formatReportClassSize(student, {
+        classSize: 42,
+        rankingScope: "both",
+        level: "JHS",
+        showClassPosition: false,
+        showSubjectPosition: false,
+      }),
+    ).toBe("42");
+
+    // KG default hides both overall and subject positions
+    expect(
+      hasActiveLevelRankingDisplay(student, {
+        rankingScope: "level",
+        level: "KG",
+      }),
+    ).toBe(false);
+    expect(
+      formatReportClassSize(student, {
+        classSize: 28,
+        rankingScope: "level",
+        level: "KG",
+      }),
+    ).toBe("28");
+
+    // Enabling subject positions alone keeps level ranking active
+    expect(
+      hasActiveLevelRankingDisplay(student, {
+        rankingScope: "both",
+        level: "JHS",
+        showClassPosition: false,
+        showSubjectPosition: true,
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("reportTheme", () => {
