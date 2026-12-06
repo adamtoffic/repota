@@ -1,5 +1,6 @@
 export {
   buildDefaultSubjectsForStudent,
+  buildDetailedStudentLookup,
   cleanTaskNameFromHeader,
   downloadCsvFile,
   escapeCsvCell,
@@ -8,6 +9,10 @@ export {
   normalizeComponentNameKey,
   normalizeStudentNameKey,
   parseTabularText,
+  resolveStudentIdentity,
+  type DetailedStudentLookup,
+  type StudentIdentityMatch,
+  type StudentMatchMethod,
 } from "./csv/tabularParser";
 export { buildRosterTemplateCsv, parseRosterImport, type ParsedRosterRow } from "./csv/rosterCsv";
 export {
@@ -17,7 +22,12 @@ export {
   buildSingleComponentTemplateCsv,
   buildSubjectQuickExportCsv,
   buildSubjectSbaExportCsv,
+  buildSubjectScorePackEntries,
+  buildSubjectScorePackFilename,
+  buildSubjectScorePackZip,
   resolveSubjectSbaTasks,
+  type SbaTemplateCsvOptions,
+  type SubjectScorePackEntry,
 } from "./csv/sbaCsvTemplates";
 export {
   inspectUploadedScoreCsv,
@@ -31,3 +41,20 @@ export {
   type SbaImportParseResult,
   type UploadedScoreCsvInspection,
 } from "./csv/sbaCsvParser";
+export {
+  MAX_MULTI_SUBJECT_FILES,
+  buildMultiSubjectMergePlan,
+  detectSubjectForScoreCsv,
+  evaluateMultiSubjectBatch,
+  parseMultiSubjectFile,
+  type AmbiguousHomonymCandidate,
+  type DuplicateSubjectConflict,
+  type MultiSubjectBatchEvaluation,
+  type MultiSubjectDetectionResult,
+  type MultiSubjectFileParseResult,
+  type MultiSubjectMergePlan,
+  type MultiSubjectParsedRow,
+  type SbaFlattenWarningInfo,
+  type SubjectDetectionSource,
+  type UnmatchedScoreColumn,
+} from "./csv/multiSubjectMerge";

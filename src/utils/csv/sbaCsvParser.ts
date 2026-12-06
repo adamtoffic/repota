@@ -5,6 +5,7 @@ import type {
   SchoolSettings,
   StudentRecord,
 } from "../../types";
+import { normalizeSubjectAlias } from "../classLevelNormalizer";
 import {
   clampDirectClassScore,
   convertExamRawToWeighted,
@@ -13,17 +14,20 @@ import {
 } from "../scoreConversion";
 import { resolveSubjectSbaTasks } from "./sbaCsvTemplates";
 import {
+  ADMISSION_NO_HEADERS,
   DERIVED_EXPORT_HEADERS,
-  buildStudentLookup,
+  IGNORED_SCORE_METADATA_HEADERS,
+  STUDENT_REF_HEADERS,
+  buildDetailedStudentLookup,
   cleanTaskNameFromHeader,
   extractHeaderMaxScore,
-  findMatchingStudent,
   inferAssessmentCategory,
   normalizeComponentNameKey,
   normalizeHeader,
   normalizeStudentNameKey,
   parseOptionalNumber,
   parseTabularText,
+  resolveStudentIdentity,
   stripNameListPrefix,
 } from "./tabularParser";
 
@@ -152,6 +156,43 @@ export function inspectUploadedScoreCsv(
         break;
       }
     }
+
+    if (!detectedSubject) {
+      for (const sub of sortedSubjects) {
+        const subNorm = sub.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+        const escaped = subNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        if (subNorm && new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`).test(fileBase)) {
+          detectedSubject = sub;
+          break;
+        }
+      }
+    }
+
+    if (!detectedSubject) {
+      const tokens = fileBase.split(" ").filter(Boolean);
+      const aliasMatchedSubjects = new Set<string>();
+      const availableByAliasKey = new Map<string, string[]>();
+      for (const sub of availableSubjects) {
+        const match = normalizeSubjectAlias(sub);
+        const list = availableByAliasKey.get(match.key) ?? [];
+        list.push(sub);
+        availableByAliasKey.set(match.key, list);
+      }
+      for (let len = Math.min(4, tokens.length); len >= 1; len--) {
+        for (let i = 0; i <= tokens.length - len; i++) {
+          const phrase = tokens.slice(i, i + len).join(" ");
+          const match = normalizeSubjectAlias(phrase);
+          if (match.isKnownAlias) {
+            for (const sub of availableByAliasKey.get(match.key) ?? []) {
+              aliasMatchedSubjects.add(sub);
+            }
+          }
+        }
+      }
+      if (aliasMatchedSubjects.size === 1) {
+        detectedSubject = Array.from(aliasMatchedSubjects)[0];
+      }
+    }
   }
 
   const table = parseTabularText(rawText);
@@ -172,6 +213,9 @@ export function inspectUploadedScoreCsv(
       (col) =>
         col.idx !== effectiveNameCol &&
         col.norm.length > 0 &&
+        !STUDENT_REF_HEADERS.has(col.norm) &&
+        !ADMISSION_NO_HEADERS.has(col.norm) &&
+        !IGNORED_SCORE_METADATA_HEADERS.has(col.norm) &&
         !DERIVED_EXPORT_HEADERS.has(col.norm),
     );
 
@@ -274,12 +318,23 @@ export function parseSbaScoreImport({
   const rawHeaders = table[0];
   const normalizedHeaders = rawHeaders.map(normalizeHeader);
 
-  const studentByName = buildStudentLookup(existingStudents);
+  const studentLookup = buildDetailedStudentLookup(existingStudents);
 
   const nameColIdx = normalizedHeaders.findIndex((h) =>
     ["name", "studentname", "fullname", "student"].includes(h),
   );
   const effectiveNameCol = nameColIdx >= 0 ? nameColIdx : 0;
+  const studentRefCol = normalizedHeaders.findIndex(
+    (h, idx) => idx !== effectiveNameCol && STUDENT_REF_HEADERS.has(h),
+  );
+  const admissionNoCol = normalizedHeaders.findIndex(
+    (h, idx) => idx !== effectiveNameCol && idx !== studentRefCol && ADMISSION_NO_HEADERS.has(h),
+  );
+  const isIdentityOrMetadataCol = (idx: number): boolean => {
+    if (idx === effectiveNameCol || idx === studentRefCol || idx === admissionNoCol) return true;
+    const norm = normalizedHeaders[idx];
+    return Boolean(norm && IGNORED_SCORE_METADATA_HEADERS.has(norm));
+  };
 
   const taskColMap = new Map<number, ClassScoreComponentConfig & { isNewTask: boolean }>();
   let directClassCol = -1;
@@ -292,7 +347,7 @@ export function parseSbaScoreImport({
 
   if (importMode === "EXAM_ONLY") {
     rawHeaders.forEach((rawHeader, idx) => {
-      if (idx === effectiveNameCol) return;
+      if (isIdentityOrMetadataCol(idx)) return;
       const norm = normalizedHeaders[idx];
       if (!norm) return;
       if (DERIVED_EXPORT_HEADERS.has(norm)) {
@@ -322,12 +377,12 @@ export function parseSbaScoreImport({
     const targetNorm = normalizeHeader(targetTask.name);
     const alreadyExists = existingTasks.some((t) => normalizeHeader(t.name) === targetNorm);
     let mappedIdx = rawHeaders.findIndex(
-      (_, idx) => idx !== effectiveNameCol && normalizedHeaders[idx] === targetNorm,
+      (_, idx) => !isIdentityOrMetadataCol(idx) && normalizedHeaders[idx] === targetNorm,
     );
     if (mappedIdx === -1) {
       mappedIdx = rawHeaders.findIndex(
         (_, idx) =>
-          idx !== effectiveNameCol && GENERIC_SINGLE_TASK_HEADERS.has(normalizedHeaders[idx]),
+          !isIdentityOrMetadataCol(idx) && GENERIC_SINGLE_TASK_HEADERS.has(normalizedHeaders[idx]),
       );
     }
     if (mappedIdx === -1 && rawHeaders.length === 2) {
@@ -349,11 +404,11 @@ export function parseSbaScoreImport({
       );
     }
     rawHeaders.forEach((h, idx) => {
-      if (idx !== effectiveNameCol && idx !== mappedIdx && h.trim()) unmatchedHeaders.push(h);
+      if (!isIdentityOrMetadataCol(idx) && idx !== mappedIdx && h.trim()) unmatchedHeaders.push(h);
     });
   } else {
     rawHeaders.forEach((rawHeader, idx) => {
-      if (idx === effectiveNameCol) return;
+      if (isIdentityOrMetadataCol(idx)) return;
       const norm = normalizedHeaders[idx];
       if (!norm) return;
 
@@ -459,12 +514,20 @@ export function parseSbaScoreImport({
 
   for (const cells of dataRows) {
     const rawName = (cells[effectiveNameCol] ?? "").replace(/\s+/g, " ").trim();
-    if (!rawName) continue;
+    const studentRef = studentRefCol >= 0 ? (cells[studentRefCol] ?? "").trim() : undefined;
+    const admissionNo = admissionNoCol >= 0 ? (cells[admissionNoCol] ?? "").trim() : undefined;
+    if (!rawName && !studentRef && !admissionNo) continue;
 
-    const matchedStudent = findMatchingStudent(rawName, studentByName);
+    const identityMatch = resolveStudentIdentity({
+      studentRef,
+      admissionNo,
+      rawName,
+      lookup: studentLookup,
+    });
+    const matchedStudent = identityMatch.status === "matched" ? identityMatch.student : undefined;
     const nameKey = matchedStudent
-      ? normalizeStudentNameKey(matchedStudent.name)
-      : normalizeStudentNameKey(rawName);
+      ? matchedStudent.id
+      : normalizeStudentNameKey(rawName || admissionNo || studentRef || "");
     const isDuplicateInImport = seenNames.has(nameKey);
     if (isDuplicateInImport) duplicateRowCount++;
     seenNames.add(nameKey);
@@ -472,7 +535,9 @@ export function parseSbaScoreImport({
     if (matchedStudent) matchedStudentCount++;
     else unmatchedStudentCount++;
 
-    const existingSubject = matchedStudent?.subjects.find((s) => s.name === subjectName);
+    const existingSubject = matchedStudent?.subjects.find(
+      (s) => s.name === subjectName || s.name.trim().toLowerCase() === subjectName.trim().toLowerCase(),
+    );
 
     let hasWarnings = false;
     let hasOverMaxError = false;
