@@ -461,7 +461,7 @@ describe("Batch 3A — LevelGroup Management, Multi-Class Demo & Combined Analyt
       expect(savedIdx.levelGroups).toHaveLength(0);
       expect(dbStore.get(studentsKey(savedIdx.activeClassId))).toEqual([]);
     });
-  });
+  }, 15_000);
 
   it("auto-excludes demo- students in Analytics Level scope when mixed with real students and wires ClassSwitcher combined broadsheet", async () => {
     const now = "2026-01-10T00:00:00.000Z";

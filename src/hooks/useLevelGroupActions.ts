@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import * as TanStackRouter from "@tanstack/react-router";
 import {
   useOptionalSchoolWorkspace,
   useSchoolSettings,
@@ -38,6 +38,42 @@ function sanitizeFilenamePart(value: string): string {
     .replace(/^_+|_+$/g, "");
 }
 
+type BroadsheetNavigateFn = (opts: {
+  to: "/print-broadsheet";
+  search: { source: "combined" };
+}) => unknown;
+
+const NOOP_NAVIGATE: BroadsheetNavigateFn = () => undefined;
+
+const useOptionalBroadsheetNavigate: () => BroadsheetNavigateFn = (() => {
+  if (
+    Object.prototype.hasOwnProperty.call(TanStackRouter, "useRouter") &&
+    typeof TanStackRouter.useRouter === "function"
+  ) {
+    return function useSafeRouterNavigate(): BroadsheetNavigateFn {
+      const router = TanStackRouter.useRouter({ warn: false }) as unknown as
+        | { navigate?: BroadsheetNavigateFn }
+        | undefined;
+      return useCallback(
+        (opts) => (typeof router?.navigate === "function" ? router.navigate(opts) : undefined),
+        [router],
+      );
+    };
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(TanStackRouter, "useNavigate") &&
+    typeof TanStackRouter.useNavigate === "function"
+  ) {
+    return function useSafeNavigate(): BroadsheetNavigateFn {
+      const navigate = TanStackRouter.useNavigate();
+      return useCallback((opts) => navigate(opts), [navigate]);
+    };
+  }
+  return function useNoopNavigate(): BroadsheetNavigateFn {
+    return NOOP_NAVIGATE;
+  };
+})();
+
 /**
  * Provides one-click Combined CSV and Combined Landscape Broadsheet actions for the active
  * class's `LevelGroup`, loading sibling streams read-only without hydrating `media-blobs`,
@@ -47,7 +83,7 @@ export function useLevelGroupActions() {
   const workspace = useOptionalSchoolWorkspace();
   const activeStudents = useSchoolStudents();
   const activeSettings = useSchoolSettings();
-  const navigate = useNavigate();
+  const navigate = useOptionalBroadsheetNavigate();
   const { showToast } = useToast();
 
   const [isRunningCombinedAction, setIsRunningCombinedAction] = useState(false);
