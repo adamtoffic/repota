@@ -7,12 +7,29 @@ import type {
 import { calculateGrade } from "../gradeCalculator";
 import { calculateSbaPaceStats, normalizeTaskKey } from "../sbaReconciliation";
 import { getExamRawDisplayValue } from "../scoreConversion";
+import { buildZipBlob } from "../zipBuilder";
 import {
   escapeCsvCell,
   formatTemplateHeaderCell,
   normalizeComponentNameKey,
   normalizeHeader,
 } from "./tabularParser";
+
+export interface SbaTemplateCsvOptions {
+  /** Include a Repota `Student Ref` (`student.id`) column so homonyms match unambiguously on merge. */
+  includeStudentRef?: boolean;
+  /** Include an `Admission No` column for school-register matching and human readability. */
+  includeAdmissionNo?: boolean;
+  /** Prepend a UTF-8 BOM (`\uFEFF`) so Windows Excel renders Ghanaian characters cleanly. */
+  includeUtf8Bom?: boolean;
+}
+
+export interface SubjectScorePackEntry {
+  subjectName: string;
+  filename: string;
+  csvContent: string;
+  taskCount: number;
+}
 
 /**
  * Generates a clean 2-column CSV template for a single SBA component (e.g. "English Summary Group Work").
@@ -251,20 +268,29 @@ export function buildSubjectSbaExportCsv(
 
 /**
  * Generates a pre-filled downloadable CSV template for entering SBA components & Exam scores
- * for a specific subject.
+ * for a specific subject. Preserves `Name`-only headers when `options` omits identity columns.
  */
 export function buildSbaScoreTemplateCsv(
   subjectName: string,
-  students: Pick<StudentRecord, "name" | "subjects">[],
+  students: Array<
+    Pick<StudentRecord, "name" | "subjects"> & Partial<Pick<StudentRecord, "id" | "admissionNumber">>
+  >,
   settings: Pick<
     SchoolSettings,
     "examType" | "classScoreMax" | "examScoreMax" | "subjectComponentMap"
   >,
+  options?: SbaTemplateCsvOptions,
 ): string {
   const isMock = settings.examType === "MOCK";
   const tasks = resolveSubjectSbaTasks(subjectName, students, settings);
+  const includeStudentRef = Boolean(options?.includeStudentRef);
+  const includeAdmissionNo = Boolean(options?.includeAdmissionNo);
 
-  const headers = ["Name"];
+  const headers: string[] = [];
+  if (includeStudentRef) headers.push("Student Ref");
+  if (includeAdmissionNo) headers.push("Admission No");
+  headers.push("Name");
+
   if (!isMock) {
     if (tasks.length > 0) {
       tasks.forEach((t) => headers.push(`${t.name} (/${t.maxScore})`));
@@ -274,11 +300,19 @@ export function buildSbaScoreTemplateCsv(
   }
   headers.push(isMock ? "Score (/100)" : "Exam (/100)");
 
+  const normalizedSubject = subjectName.trim().toLowerCase();
+
   const rows =
     students.length > 0
       ? students.map((student) => {
-          const subject = student.subjects.find((s) => s.name === subjectName);
-          const cells = [escapeCsvCell(student.name)];
+          const subject = student.subjects.find(
+            (s) => s.name === subjectName || s.name.trim().toLowerCase() === normalizedSubject,
+          );
+          const cells: string[] = [];
+          if (includeStudentRef) cells.push(escapeCsvCell(student.id ?? ""));
+          if (includeAdmissionNo) cells.push(escapeCsvCell(student.admissionNumber ?? ""));
+          cells.push(escapeCsvCell(student.name));
+
           if (!isMock) {
             if (tasks.length > 0) {
               tasks.forEach((task) => {
@@ -300,6 +334,8 @@ export function buildSbaScoreTemplateCsv(
         })
       : [
           [
+            ...(includeStudentRef ? [escapeCsvCell("stu-sample-1")] : []),
+            ...(includeAdmissionNo ? [escapeCsvCell("ADM-001")] : []),
             escapeCsvCell("Kwame Mensah"),
             ...(!isMock
               ? tasks.length > 0
@@ -310,7 +346,96 @@ export function buildSbaScoreTemplateCsv(
           ],
         ];
 
-  return [headers.map(formatTemplateHeaderCell).join(","), ...rows.map((r) => r.join(","))].join(
-    "\n",
+  const csvBody = [
+    headers.map(formatTemplateHeaderCell).join(","),
+    ...rows.map((r) => r.join(",")),
+  ].join("\n");
+  return options?.includeUtf8Bom ? `\uFEFF${csvBody}` : csvBody;
+}
+
+function toFilenameSlug(value: string): string {
+  return value
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+/**
+ * Formats a subject-first CSV filename for Subject Score Packs so alphabetized file lists and
+ * multi-file auto-detection identify the target subject immediately.
+ */
+export function buildSubjectScorePackFilename(subjectName: string, className?: string): string {
+  const subjectSlug = toFilenameSlug(subjectName) || "Subject";
+  const classSlug = className ? toFilenameSlug(className) : "";
+  return classSlug
+    ? `${subjectSlug}_${classSlug}_Score_Sheet.csv`
+    : `${subjectSlug}_Score_Sheet.csv`;
+}
+
+/**
+ * Generates pre-filled per-subject CSV templates for distribution to subject teachers.
+ * Defaults to including `Student Ref` for homonym safety and `Admission No` when populated.
+ */
+export function buildSubjectScorePackEntries(
+  subjects: string[],
+  students: Array<
+    Pick<StudentRecord, "name" | "subjects"> & Partial<Pick<StudentRecord, "id" | "admissionNumber">>
+  >,
+  settings: Pick<
+    SchoolSettings,
+    "examType" | "classScoreMax" | "examScoreMax" | "subjectComponentMap" | "className"
+  >,
+  options?: SbaTemplateCsvOptions,
+): SubjectScorePackEntry[] {
+  const uniqueSubjects: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of subjects) {
+    const trimmed = raw.trim();
+    const key = trimmed.toLowerCase();
+    if (!trimmed || seen.has(key)) continue;
+    seen.add(key);
+    uniqueSubjects.push(trimmed);
+  }
+
+  const effectiveOptions: SbaTemplateCsvOptions = {
+    includeStudentRef: options?.includeStudentRef ?? true,
+    includeAdmissionNo:
+      options?.includeAdmissionNo ?? students.some((s) => Boolean(s.admissionNumber?.trim())),
+    includeUtf8Bom: options?.includeUtf8Bom ?? true,
+  };
+
+  return uniqueSubjects.map((subjectName) => ({
+    subjectName,
+    filename: buildSubjectScorePackFilename(subjectName, settings.className),
+    csvContent: buildSbaScoreTemplateCsv(subjectName, students, settings, effectiveOptions),
+    taskCount: resolveSubjectSbaTasks(subjectName, students, settings).length,
+  }));
+}
+
+/**
+ * Packages selected Subject Score Pack CSVs (CSV files only, no extra README files) into an
+ * uncompressed `.zip` archive ready for download or sharing.
+ */
+export function buildSubjectScorePackZip(
+  subjects: string[],
+  students: Array<
+    Pick<StudentRecord, "name" | "subjects"> & Partial<Pick<StudentRecord, "id" | "admissionNumber">>
+  >,
+  settings: Pick<
+    SchoolSettings,
+    "examType" | "classScoreMax" | "examScoreMax" | "subjectComponentMap" | "className"
+  >,
+  options?: SbaTemplateCsvOptions,
+): { blob: Blob; filename: string; entries: SubjectScorePackEntry[] } {
+  const entries = buildSubjectScorePackEntries(subjects, students, settings, options);
+  const dateStamp = new Date().toISOString().split("T")[0];
+  const classSlug = toFilenameSlug(settings.className || "") || "Class";
+  const filename = `${classSlug}_Subject_Score_Pack_${dateStamp}.zip`;
+  const blob = buildZipBlob(
+    entries.map((entry) => ({
+      filename: entry.filename,
+      content: entry.csvContent,
+    })),
   );
+  return { blob, filename, entries };
 }

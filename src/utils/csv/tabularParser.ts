@@ -135,6 +135,168 @@ export function stripNameListPrefix(name: string): string {
     .trim();
 }
 
+export type StudentMatchMethod = "student_ref" | "admission_no" | "name";
+
+export interface DetailedStudentLookup {
+  byId: Map<string, StudentRecord>;
+  byAdmissionNo: Map<string, StudentRecord[]>;
+  byNameKey: Map<string, StudentRecord[]>;
+  byReversedNameKey: Map<string, StudentRecord[]>;
+}
+
+export type StudentIdentityMatch =
+  | { status: "matched"; student: StudentRecord; method: StudentMatchMethod }
+  | {
+      status: "ambiguous_homonym";
+      candidates: StudentRecord[];
+      reason: "duplicate_name" | "duplicate_admission_no";
+    }
+  | { status: "unmatched"; reason?: "unknown_student_ref" | "not_found" };
+
+function appendUniqueStudent(
+  map: Map<string, StudentRecord[]>,
+  key: string,
+  student: StudentRecord,
+): void {
+  if (!key) return;
+  const list = map.get(key) ?? [];
+  if (!list.some((item) => item.id === student.id)) {
+    list.push(student);
+    map.set(key, list);
+  }
+}
+
+/**
+ * Indexes students by Repota `id`, normalized `admissionNumber`, normalized full name, and
+ * reversed-token name so score imports can distinguish homonyms without silent collisions.
+ */
+export function buildDetailedStudentLookup(
+  existingStudents: StudentRecord[],
+): DetailedStudentLookup {
+  const byId = new Map<string, StudentRecord>();
+  const byAdmissionNo = new Map<string, StudentRecord[]>();
+  const byNameKey = new Map<string, StudentRecord[]>();
+  const byReversedNameKey = new Map<string, StudentRecord[]>();
+
+  existingStudents.forEach((student) => {
+    const idKey = student.id.trim().toLowerCase();
+    if (idKey && !byId.has(idKey)) {
+      byId.set(idKey, student);
+    }
+
+    const admKey = student.admissionNumber?.trim().toUpperCase();
+    if (admKey) {
+      appendUniqueStudent(byAdmissionNo, admKey, student);
+    }
+
+    const exactKey = normalizeStudentNameKey(student.name);
+    appendUniqueStudent(byNameKey, exactKey, student);
+
+    const stripped = normalizeStudentNameKey(stripNameListPrefix(student.name));
+    if (stripped && stripped !== exactKey) {
+      appendUniqueStudent(byNameKey, stripped, student);
+    }
+
+    const parts = exactKey.split(" ").filter(Boolean);
+    if (parts.length >= 2) {
+      const reversed = `${parts[parts.length - 1]} ${parts.slice(0, -1).join(" ")}`;
+      appendUniqueStudent(byReversedNameKey, reversed, student);
+    }
+  });
+
+  return { byId, byAdmissionNo, byNameKey, byReversedNameKey };
+}
+
+/**
+ * Resolves a CSV row to a single student in deterministic priority order:
+ * `Student Ref` (UUID) -> `Admission No` -> normalized `Name`.
+ * Ambiguous homonyms return `ambiguous_homonym` instead of guessing the first match.
+ */
+export function resolveStudentIdentity({
+  studentRef,
+  admissionNo,
+  rawName,
+  lookup,
+}: {
+  studentRef?: string;
+  admissionNo?: string;
+  rawName: string;
+  lookup: DetailedStudentLookup;
+}): StudentIdentityMatch {
+  const refKey = studentRef?.trim().toLowerCase();
+  if (refKey) {
+    if (lookup.byId.has(refKey)) {
+      return { status: "matched", student: lookup.byId.get(refKey)!, method: "student_ref" };
+    }
+    return { status: "unmatched", reason: "unknown_student_ref" };
+  }
+
+  const admKey = admissionNo?.trim().toUpperCase();
+  if (admKey) {
+    const admMatches = lookup.byAdmissionNo.get(admKey);
+    if (admMatches && admMatches.length === 1) {
+      return { status: "matched", student: admMatches[0], method: "admission_no" };
+    }
+    if (admMatches && admMatches.length > 1) {
+      return {
+        status: "ambiguous_homonym",
+        candidates: admMatches,
+        reason: "duplicate_admission_no",
+      };
+    }
+  }
+
+  const candidateKeys: string[] = [];
+  const exact = normalizeStudentNameKey(rawName);
+  if (exact) candidateKeys.push(exact);
+
+  const stripped = normalizeStudentNameKey(stripNameListPrefix(rawName));
+  if (stripped && !candidateKeys.includes(stripped)) candidateKeys.push(stripped);
+
+  if (rawName.includes(",")) {
+    const commaParts = rawName
+      .split(",")
+      .map((p) => p.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    if (commaParts.length === 2) {
+      const reordered = `${commaParts[1]} ${commaParts[0]}`.toLowerCase();
+      if (reordered && !candidateKeys.includes(reordered)) {
+        candidateKeys.push(reordered);
+      }
+    }
+  }
+
+  for (const key of candidateKeys) {
+    const nameMatches = lookup.byNameKey.get(key);
+    if (nameMatches && nameMatches.length === 1) {
+      return { status: "matched", student: nameMatches[0], method: "name" };
+    }
+    if (nameMatches && nameMatches.length > 1) {
+      return {
+        status: "ambiguous_homonym",
+        candidates: nameMatches,
+        reason: "duplicate_name",
+      };
+    }
+  }
+
+  for (const key of candidateKeys) {
+    const reversedMatches = lookup.byReversedNameKey.get(key);
+    if (reversedMatches && reversedMatches.length === 1) {
+      return { status: "matched", student: reversedMatches[0], method: "name" };
+    }
+    if (reversedMatches && reversedMatches.length > 1) {
+      return {
+        status: "ambiguous_homonym",
+        candidates: reversedMatches,
+        reason: "duplicate_name",
+      };
+    }
+  }
+
+  return { status: "unmatched", reason: "not_found" };
+}
+
 export function buildStudentLookup(existingStudents: StudentRecord[]): Map<string, StudentRecord> {
   const byKey = new Map<string, StudentRecord>();
   const reversedCandidates = new Map<string, StudentRecord[]>();
@@ -233,6 +395,80 @@ export function normalizeComponentNameKey(name: string): string {
 export function normalizeHeader(header: string): string {
   return normalizeComponentNameKey(header);
 }
+
+export const NAME_COLUMN_HEADERS = new Set([
+  "name",
+  "names",
+  "studentname",
+  "studentnames",
+  "fullname",
+  "fullnames",
+  "student",
+  "pupil",
+  "pupilname",
+  "candidate",
+  "candidatename",
+  "learner",
+  "learnername",
+]);
+
+export const STUDENT_REF_HEADERS = new Set([
+  "studentref",
+  "ref",
+  "repotaref",
+  "studentuid",
+  "uid",
+]);
+
+/**
+ * Resolves `Student Ref`, `Admission No`, and `Name` column indices in priority order so an
+ * unlabelled or renamed Name column never hijacks `Student Ref` / `Admission No` at index `0`.
+ */
+export function resolveScoreIdentityColumns(normalizedHeaders: string[]): {
+  nameCol: number;
+  studentRefCol: number;
+  admissionNoCol: number;
+} {
+  const studentRefCol = normalizedHeaders.findIndex((h) => STUDENT_REF_HEADERS.has(h));
+  const admissionNoCol = normalizedHeaders.findIndex(
+    (h, idx) => idx !== studentRefCol && ADMISSION_NO_HEADERS.has(h),
+  );
+  const explicitNameCol = normalizedHeaders.findIndex(
+    (h, idx) => idx !== studentRefCol && idx !== admissionNoCol && NAME_COLUMN_HEADERS.has(h),
+  );
+  const nameCol =
+    explicitNameCol >= 0
+      ? explicitNameCol
+      : studentRefCol === -1 && admissionNoCol === -1 && normalizedHeaders.length > 0
+        ? 0
+        : -1;
+
+  return { nameCol, studentRefCol, admissionNoCol };
+}
+
+export const ADMISSION_NO_HEADERS = new Set([
+  "admissionno",
+  "admissionnumber",
+  "admno",
+  "studentid",
+  "indexno",
+  "indexnumber",
+]);
+
+export const IGNORED_SCORE_METADATA_HEADERS = new Set([
+  "sn",
+  "no",
+  "serial",
+  "serialno",
+  "serialnumber",
+  "gender",
+  "sex",
+  "class",
+  "classname",
+  "stream",
+  "dob",
+  "dateofbirth",
+]);
 
 export const DERIVED_EXPORT_HEADERS = new Set([
   "taskscore",

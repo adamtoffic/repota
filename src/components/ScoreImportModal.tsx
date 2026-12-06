@@ -17,10 +17,12 @@ import {
   inspectUploadedScoreCsv,
   parseSbaScoreImport,
   resolveSubjectSbaTasks,
+  type MultiSubjectMergePlan,
   type NewSbaColumnOverride,
   type SbaConflictPolicy,
   type SbaImportMode,
 } from "../utils/csvImport";
+import { MultiSubjectMergePanel } from "./import/MultiSubjectMergePanel";
 import {
   CREATE_NEW_TASK_VALUE,
   ScoreImportConfigAndInput,
@@ -39,6 +41,7 @@ interface Props {
   initialSubject?: string;
   initialMode?: SbaImportMode;
   initialTaskName?: string;
+  initialWorkflow?: "SINGLE" | "MULTI_SUBJECT";
   onSettingsUpdated?: (nextSettings: SchoolSettings) => void;
 }
 
@@ -53,6 +56,7 @@ function ScoreImportModalContent({
   initialSubject,
   initialMode,
   initialTaskName,
+  initialWorkflow,
   onSettingsUpdated,
 }: Props) {
   const settings = useSchoolSettings();
@@ -60,6 +64,9 @@ function ScoreImportModalContent({
   const { addStudent, updateStudent, batchUpdateStudents, setSettings } = useSchoolActions();
   const { showToast } = useToast();
 
+  const [workflow, setWorkflow] = useState<"SINGLE" | "MULTI_SUBJECT">(
+    initialWorkflow ?? "SINGLE",
+  );
   const isMock = settings.examType === "MOCK";
 
   const availableSubjects = useMemo(() => {
@@ -358,6 +365,43 @@ function ScoreImportModalContent({
     onClose();
   };
 
+  const handleApplyMultiSubject = (plan: MultiSubjectMergePlan) => {
+    if (plan.updatedRecords.size > 0) {
+      if (batchUpdateStudents) {
+        batchUpdateStudents(
+          (prev) => prev.map((student) => plan.updatedRecords.get(student.id) ?? student),
+          { silent: true },
+        );
+      } else {
+        plan.updatedRecords.forEach((rec) => updateStudent(rec, true));
+      }
+    }
+
+    showToast(
+      plan.updatedStudentCount > 0
+        ? `Merged ${plan.mergedSubjects.length} subject${
+            plan.mergedSubjects.length === 1 ? "" : "s"
+          } for ${plan.updatedStudentCount} student${plan.updatedStudentCount === 1 ? "" : "s"}!`
+        : "No scores were applied.",
+      plan.updatedStudentCount > 0 ? "success" : "info",
+    );
+
+    if (plan.updatedStudentCount > 0) {
+      captureEvent("Scores_Imported", {
+        mode: "MULTI_SUBJECT",
+        files_count: plan.appliedFileCount,
+        subjects_count: plan.mergedSubjects.length,
+        students_updated: plan.updatedStudentCount,
+        students_created: 0,
+        new_tasks_created: 0,
+        school_level: settings.level || "unknown",
+        exam_type: (settings.examType || "TERMLY").trim().toUpperCase(),
+      });
+    }
+
+    resetAndClose();
+  };
+
   const modeTabs: Array<{ id: SbaImportMode; label: string; hint: string }> = isMock
     ? [{ id: "EXAM_ONLY", label: "Mock Exam (/100)", hint: "Final mock scores only" }]
     : [
@@ -413,71 +457,116 @@ function ScoreImportModalContent({
             </div>
           ) : (
             <>
-              <ScoreImportConfigAndInput
-                availableSubjects={availableSubjects}
-                activeSubject={activeSubject}
-                onSelectSubject={(subject) => {
-                  setSelectedSubject(subject);
-                  setNewColumnOverrides({});
-                  setIsPreviewing(false);
-                }}
-                modeTabs={modeTabs}
-                activeMode={activeMode}
-                onSelectMode={(mode) => {
-                  setModeState(mode);
-                  setIsPreviewing(false);
-                }}
-                isMock={isMock}
-                activeTasks={activeTasks}
-                classScoreMax={settings.classScoreMax}
-                examScoreMax={settings.examScoreMax}
-                effectiveTaskOption={effectiveTaskOption}
-                onSelectTaskOption={(option) => {
-                  setSelectedTaskOption(option);
-                  setIsPreviewing(false);
-                }}
-                isCreatingSingleTask={isCreatingSingleTask}
-                activeSingleTask={activeSingleTask}
-                studentCount={students.length}
-                newSingleTaskName={newSingleTaskName}
-                newSingleTaskMax={newSingleTaskMax}
-                newSingleTaskCategory={newSingleTaskCategory}
-                isSingleTaskMaxValid={isSingleTaskMaxValid}
-                onNewSingleTaskNameChange={setNewSingleTaskName}
-                onNewSingleTaskMaxChange={setNewSingleTaskMax}
-                onNewSingleTaskCategoryChange={setNewSingleTaskCategory}
-                onDownloadTemplate={handleDownloadTemplate}
-                onExportSingleComponent={handleExportSingleComponent}
-                onFileUpload={handleFileUpload}
-                isPreviewing={isPreviewing}
-                rawText={rawText}
-                onRawTextChange={setRawText}
-                onStartPreview={() => {
-                  setAllowClampExceeding(false);
-                  setIsPreviewing(true);
-                }}
-              />
+              <div
+                role="group"
+                aria-label="Score import workflow"
+                className="border-border bg-subtle grid grid-cols-2 gap-1 rounded-xl border p-1"
+              >
+                <button
+                  type="button"
+                  aria-pressed={workflow === "SINGLE"}
+                  onClick={() => setWorkflow("SINGLE")}
+                  data-record="true"
+                  className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                    workflow === "SINGLE"
+                      ? "bg-surface text-main shadow-xs"
+                      : "text-secondary hover:text-main"
+                  }`}
+                >
+                  Single Subject
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={workflow === "MULTI_SUBJECT"}
+                  onClick={() => setWorkflow("MULTI_SUBJECT")}
+                  data-record="true"
+                  className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                    workflow === "MULTI_SUBJECT"
+                      ? "bg-surface text-main shadow-xs"
+                      : "text-secondary hover:text-main"
+                  }`}
+                >
+                  Collect &amp; Merge (Multi-Subject)
+                </button>
+              </div>
 
-              {isPreviewing && (
-                <ScoreImportPreviewStep
-                  parsedResult={parsedResult}
-                  activeSubject={activeSubject}
-                  classScoreMax={settings.classScoreMax}
-                  examScoreMax={settings.examScoreMax}
-                  createUnmatched={createUnmatched}
-                  onCreateUnmatchedChange={setCreateUnmatched}
-                  getOverrideForDetected={getOverrideForDetected}
-                  onUpdateNewColOverride={updateNewColOverride}
-                  conflictPolicy={conflictPolicy}
-                  onConflictPolicyChange={setConflictPolicy}
-                  allowClampExceeding={allowClampExceeding}
-                  onAllowClampExceedingChange={setAllowClampExceeding}
-                  onBack={() => {
-                    setAllowClampExceeding(false);
-                    setIsPreviewing(false);
-                  }}
-                  onApplyScores={handleApplyScores}
+              {workflow === "MULTI_SUBJECT" ? (
+                <MultiSubjectMergePanel
+                  availableSubjects={availableSubjects}
+                  students={students}
+                  settings={settings}
+                  onApplyMergedBatch={handleApplyMultiSubject}
+                  onClose={resetAndClose}
                 />
+              ) : (
+                <>
+                  <ScoreImportConfigAndInput
+                    availableSubjects={availableSubjects}
+                    activeSubject={activeSubject}
+                    onSelectSubject={(subject) => {
+                      setSelectedSubject(subject);
+                      setNewColumnOverrides({});
+                      setIsPreviewing(false);
+                    }}
+                    modeTabs={modeTabs}
+                    activeMode={activeMode}
+                    onSelectMode={(mode) => {
+                      setModeState(mode);
+                      setIsPreviewing(false);
+                    }}
+                    isMock={isMock}
+                    activeTasks={activeTasks}
+                    classScoreMax={settings.classScoreMax}
+                    examScoreMax={settings.examScoreMax}
+                    effectiveTaskOption={effectiveTaskOption}
+                    onSelectTaskOption={(option) => {
+                      setSelectedTaskOption(option);
+                      setIsPreviewing(false);
+                    }}
+                    isCreatingSingleTask={isCreatingSingleTask}
+                    activeSingleTask={activeSingleTask}
+                    studentCount={students.length}
+                    newSingleTaskName={newSingleTaskName}
+                    newSingleTaskMax={newSingleTaskMax}
+                    newSingleTaskCategory={newSingleTaskCategory}
+                    isSingleTaskMaxValid={isSingleTaskMaxValid}
+                    onNewSingleTaskNameChange={setNewSingleTaskName}
+                    onNewSingleTaskMaxChange={setNewSingleTaskMax}
+                    onNewSingleTaskCategoryChange={setNewSingleTaskCategory}
+                    onDownloadTemplate={handleDownloadTemplate}
+                    onExportSingleComponent={handleExportSingleComponent}
+                    onFileUpload={handleFileUpload}
+                    isPreviewing={isPreviewing}
+                    rawText={rawText}
+                    onRawTextChange={setRawText}
+                    onStartPreview={() => {
+                      setAllowClampExceeding(false);
+                      setIsPreviewing(true);
+                    }}
+                  />
+
+                  {isPreviewing && (
+                    <ScoreImportPreviewStep
+                      parsedResult={parsedResult}
+                      activeSubject={activeSubject}
+                      classScoreMax={settings.classScoreMax}
+                      examScoreMax={settings.examScoreMax}
+                      createUnmatched={createUnmatched}
+                      onCreateUnmatchedChange={setCreateUnmatched}
+                      getOverrideForDetected={getOverrideForDetected}
+                      onUpdateNewColOverride={updateNewColOverride}
+                      conflictPolicy={conflictPolicy}
+                      onConflictPolicyChange={setConflictPolicy}
+                      allowClampExceeding={allowClampExceeding}
+                      onAllowClampExceedingChange={setAllowClampExceeding}
+                      onBack={() => {
+                        setAllowClampExceeding(false);
+                        setIsPreviewing(false);
+                      }}
+                      onApplyScores={handleApplyScores}
+                    />
+                  )}
+                </>
               )}
             </>
           )}

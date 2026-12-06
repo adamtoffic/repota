@@ -129,7 +129,7 @@ Cross-term comparison supports two distinct analytical modes:
 | Status | High-Impact Feature | Priority Tier | Scheduled Batch |
 | :---: | :--- | :--- | :--- |
 | `[x]` | **#1 — Print-Ready A4 Landscape Broadsheet (Master Mark Sheet PDF)** | Priority 1 (Now) | `Release v2.1 → Batch 1C` |
-| `[ ]` | **#2 — Multi-Subject Teacher Sheet Merger ("Collect & Merge")** | Priority 2 (Core Collab) | `Release v2.3 → Batch 3C` |
+| `[x]` | **#2 — Multi-Subject Teacher Sheet Merger ("Collect & Merge")** | Priority 2 (Core Collab) | `Release v2.3 → Batch 3C` |
 | `[ ]` | **#3 — End-of-Term Rollover Wizard** | Priority 3 (Term Continuity) | `Release v2.4 → Batch 4B` |
 | `[ ]` | **#4 — One-Tap WhatsApp Parent Sharing & 2-Up Ink-Saver Slips** | Backlog | `Release v2.5+ → Batch 5A` |
 | `[ ]` | **#5 — BECE / WASSCE Mock Readiness Tracker (JHS 3 & SHS 3)** | Backlog | `Release v2.5+ → Batch 5B` |
@@ -233,11 +233,11 @@ Cross-term comparison supports two distinct analytical modes:
 
 #### Batch 3C: Multi-Subject Teacher Sheet Merger ("Collect & Merge") *(High-Impact Pick #2)*
 **Goal:** Let Form Masters distribute per-subject CSV templates to subject teachers (via WhatsApp/flash drive) and merge all returned files into the class in one batch.
-- **Target Files:** `src/utils/csv/sbaCsvTemplates.ts`, `src/utils/csv/multiSubjectMerge.ts` (new), `src/components/ScoreImportModal.tsx`.
+- **Target Files:** `src/utils/zipBuilder.ts` (new), `src/utils/csv/tabularParser.ts`, `src/utils/csv/sbaCsvTemplates.ts`, `src/utils/csv/sbaCsvParser.ts`, `src/utils/csv/multiSubjectMerge.ts` (new), `src/components/import/MultiSubjectMergePanel.tsx` (new), `src/components/ScoreImportModal.tsx`.
 - **Tasks:**
-  - [ ] Add **"Export Subject Score Pack"** action generating per-subject pre-filled roster CSVs (including optional `Student Ref` / `Admission No` column for homonym safety while keeping `Name`-only CSVs backward-compatible, plus current SBA components/exam headers).
-  - [ ] Add multi-file drop mode in `ScoreImportModal.tsx` that parses 2–15 subject CSVs simultaneously, detects target subject per file, matches students (`Student Ref`/`Admission No` → `Name`), highlights renamed/unmatched Excel columns instead of silently creating new SBA tasks, warns explicitly before a flat direct `Class Score` overwrites existing SBA component breakdowns, and applies all matched scores in one atomic `batchUpdateStudents` call.
-  - [ ] Add unit tests for multi-file subject detection, homonym matching, SBA-overwrite warnings, and weighted exam conversion + verify `lint`, `tsc -b`, `test`.
+  - [x] Add **"Export Subject Score Pack"** action generating per-subject pre-filled roster CSVs (including optional `Student Ref` / `Admission No` column for homonym safety while keeping `Name`-only CSVs backward-compatible, plus current SBA components/exam headers).
+  - [x] Add multi-file drop mode in `ScoreImportModal.tsx` that parses 2–15 subject CSVs simultaneously, detects target subject per file, matches students (`Student Ref`/`Admission No` → `Name`), highlights renamed/unmatched Excel columns instead of silently creating new SBA tasks, warns explicitly before a flat direct `Class Score` overwrites existing SBA component breakdowns, and applies all matched scores in one atomic `batchUpdateStudents` call.
+  - [x] Add unit tests for multi-file subject detection, homonym matching, SBA-overwrite warnings, and weighted exam conversion + verify `lint`, `tsc -b`, `test`.
 
 ---
 

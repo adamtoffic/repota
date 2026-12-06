@@ -65,6 +65,36 @@ export function ScoreImportPreviewStep({
             </label>
           </div>
 
+          {(parsedResult.ambiguousHomonymCount ?? 0) > 0 && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                <strong>{parsedResult.ambiguousHomonymCount}</strong> row
+                {parsedResult.ambiguousHomonymCount === 1 ? "" : "s"} matched multiple students
+                with the same name and will be skipped safely. Use a Subject Score Pack (with{" "}
+                <code>Student Ref</code>) or <strong>Admission No</strong> to import homonyms.
+              </span>
+            </div>
+          )}
+
+          {(parsedResult.unknownStudentRefCount ?? 0) > 0 && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-2.5 text-xs text-red-950 dark:border-red-800/60 dark:bg-red-950/40 dark:text-red-200"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+              <span>
+                <strong>{parsedResult.unknownStudentRefCount}</strong> row
+                {parsedResult.unknownStudentRefCount === 1 ? " has" : "s have"} a{" "}
+                <code>Student Ref</code> not found in this class (wrong class sheet?) and will be
+                skipped.
+              </span>
+            </div>
+          )}
+
           {parsedResult.unmatchedStudentCount > 0 && (
             <div
               role="alert"
@@ -282,7 +312,15 @@ export function ScoreImportPreviewStep({
                         )}
                       </td>
                       <td className="px-3 py-2">
-                        {row.isNewStudent ? (
+                        {row.isAmbiguousHomonym ? (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                            Homonym
+                          </span>
+                        ) : row.isUnknownStudentRef ? (
+                          <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-800 dark:bg-red-950/60 dark:text-red-300">
+                            Wrong Ref
+                          </span>
+                        ) : row.isNewStudent ? (
                           <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                             {createUnmatched ? "New Student" : "Skipped"}
                           </span>

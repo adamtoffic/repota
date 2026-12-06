@@ -428,4 +428,87 @@ test.describe("Repota Real-Browser Core Flows", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("10. Batch 3C Collect & Merge -> Score Pack ZIP download -> multi-subject CSV merge with guardrails & mobile 390px check", async ({
+    page,
+  }) => {
+    const errors = attachErrorCollector(page);
+    await page.goto("/");
+
+    const multiDemoBtn = page.getByRole("button", {
+      name: /Try Multi-Class Demo JHS 1A to 1C/i,
+    });
+    await expect(multiDemoBtn).toBeVisible({ timeout: 10000 });
+    await multiDemoBtn.click();
+
+    await expect(page.getByRole("button", { name: "Import Scores" })).toBeVisible({
+      timeout: 10000,
+    });
+    await page.getByRole("button", { name: "Import Scores" }).click();
+
+    await expect(page.getByRole("dialog", { name: /Import & Export Subject Scores/i })).toBeVisible(
+      { timeout: 10000 },
+    );
+    await page.getByRole("button", { name: /Collect & Merge \(Multi-Subject\)/i }).click();
+
+    // 1. Export Subject Score Pack (.zip)
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: /^Export Subject Score Pack \(\.zip\)$/i }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/_Subject_Score_Pack_\d{4}-\d{2}-\d{2}\.zip$/);
+
+    // 2. Upload 2 subject CSVs simultaneously (alias filename + renamed header + unmatched footer row)
+    const fileInput = page.locator('input[type="file"][multiple]');
+    await fileInput.setInputFiles([
+      {
+        name: "Maths_JHS1A.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(
+          [
+            "Name,Class Test 1 (/15),Exam (/100)",
+            "Kwame Mensah,14,88",
+            "Ama Asante,15,94",
+          ].join("\n"),
+        ),
+      },
+      {
+        name: "R.M.E._JHS1A.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(
+          [
+            "Name,Exam (/100)",
+            "Kwame Mensah,82",
+            "Class Average,999",
+          ].join("\n"),
+        ),
+      },
+    ]);
+
+    await expect(page.getByLabel("Target subject for Maths_JHS1A.csv")).toHaveValue("Mathematics");
+    await expect(page.getByLabel("Target subject for R.M.E._JHS1A.csv")).toHaveValue("RME");
+    await expect(
+      page.getByText(/unrecognized\/renamed column ignored \(no new SBA tasks auto-created\)/i),
+    ).toBeVisible();
+
+    // Unmatched "Class Average, 999" row must NOT falsely trigger a blocking over-max error
+    const applyBtn = page.getByRole("button", { name: /Apply All Matched Scores/i });
+    await expect(applyBtn).toBeEnabled();
+
+    // Verify 390x844 mobile viewport has zero horizontal overflow inside the modal
+    await page.setViewportSize({ width: 390, height: 844 });
+    const hasOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    );
+    expect(hasOverflow).toBe(false);
+
+    await applyBtn.click();
+    await expect(
+      page.getByRole("dialog", { name: /Import & Export Subject Scores/i }),
+    ).toBeHidden();
+    await expect(page.getByText(/Merged 2 subjects for 2 students!/i)).toBeVisible({
+      timeout: 5000,
+    });
+
+    expect(errors).toEqual([]);
+  });
 });

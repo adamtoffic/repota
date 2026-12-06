@@ -80,8 +80,8 @@ This repo uses PostHog via `posthog-js`, lazy-loaded from `src/main.tsx` alongsi
 - Properties: `students_count`, `real_students_count`, `ready_count`, `missing_photos_count`, `print_scope`, `is_demo`, `template_id`, `school_level`, `school_type`.
 
 #### 10) Scores_Imported
-- Trigger: `ScoreImportModal` (`src/components/ScoreImportModal.tsx`) when `students_updated + students_created > 0`.
-- Properties: `mode`, `students_updated`, `students_created`, `new_tasks_created`, `school_level`, `exam_type`.
+- Trigger: `ScoreImportModal` (`src/components/ScoreImportModal.tsx`) when `students_updated + students_created > 0` (single-subject import or multi-subject Collect & Merge batch).
+- Properties: `mode` (`"SINGLE_COMPONENT" | "EXAM_ONLY" | "FULL_SUBJECT" | "MULTI_SUBJECT"`), `students_updated`, `students_created`, `new_tasks_created`, `school_level`, `exam_type`, plus optional multi-subject properties: `files_count`, `subjects_count`.
 
 #### 11) Score_Entry_Session
 - Trigger: session-deduped (`trackScoreEntrySessionOnce` in `src/utils/analytics.ts`) on first edit per mode + paste style in `src/components/QuickGradebook.tsx`, `src/components/ScoreEntryModal.tsx`, and `src/components/sba/SbaMarkbookGrid.tsx`.
@@ -120,8 +120,8 @@ This repo uses PostHog via `posthog-js`, lazy-loaded from `src/main.tsx` alongsi
 - Properties: `outcome` (`"accepted" | "dismissed"`), `platform` (`"chromium" | "ios_instructions"`).
 
 #### 19) Class_Tool_Used
-- Trigger: unified event across class management & export utilities (`BulkAttendanceModal.tsx`, `BulkPromotionModal.tsx`, `Dashboard.tsx`, `SbaPage.tsx`, `QuickGradebook.tsx`, `Analytics.tsx`, `AnalyticsCompareTab.tsx`, `CombineClasses.tsx`, `BroadsheetPrintPreview.tsx`, `useLevelGroupActions.ts`).
-- Properties: `tool` (`"bulk_attendance" | "bulk_promotion" | "broadsheet_csv_export" | "detailed_broadsheet_csv_export" | "combined_broadsheet_csv_export" | "combined_detailed_broadsheet_csv_export" | "broadsheet_print" | "broadsheet_pdf_export" | "gradebook_csv_export" | "sba_sheet_csv_export" | "analytics_csv_export" | "analytics_pdf_export" | "term_comparison_csv_export" | "class_story_copied"`), `students_count`, `school_level`, and optional `streams_count` (on combined CSV/broadsheet exports) plus `broadsheet_scope` (`"class" | "combined"`), `print_mode` (`"color" | "bw"`), `rank_by` (`"average" | "aggregate"`), and `pages_count` (on broadsheet print/PDF exports).
+- Trigger: unified event across class management & export utilities (`BulkAttendanceModal.tsx`, `BulkPromotionModal.tsx`, `Dashboard.tsx`, `SbaPage.tsx`, `QuickGradebook.tsx`, `Analytics.tsx`, `AnalyticsCompareTab.tsx`, `CombineClasses.tsx`, `BroadsheetPrintPreview.tsx`, `useLevelGroupActions.ts`, `MultiSubjectMergePanel.tsx`).
+- Properties: `tool` (`"bulk_attendance" | "bulk_promotion" | "broadsheet_csv_export" | "detailed_broadsheet_csv_export" | "combined_broadsheet_csv_export" | "combined_detailed_broadsheet_csv_export" | "broadsheet_print" | "broadsheet_pdf_export" | "gradebook_csv_export" | "sba_sheet_csv_export" | "subject_score_pack_export" | "analytics_csv_export" | "analytics_pdf_export" | "term_comparison_csv_export" | "class_story_copied"`), `students_count`, `school_level`, and optional `subjects_count` (on Subject Score Pack ZIP exports), `streams_count` (on combined CSV/broadsheet exports) plus `broadsheet_scope` (`"class" | "combined"`), `print_mode` (`"color" | "bw"`), `rank_by` (`"average" | "aggregate"`), and `pages_count` (on broadsheet print/PDF exports).
 
 #### 20) Pin_Lock_Configured
 - Trigger: `PinSetup` (`src/components/PinSetup.tsx`) when `setupPin` succeeds.
