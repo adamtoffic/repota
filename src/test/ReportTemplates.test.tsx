@@ -27,6 +27,9 @@ const baseStudent: ProcessedStudent = {
   totalScore: 245,
   averageScore: 81.7,
   classPosition: "2nd",
+  levelPosition: "7th",
+  levelSize: 125,
+  levelGroupName: "Primary 5",
   aggregate: 7,
   subjects: [
     {
@@ -38,6 +41,7 @@ const baseStudent: ProcessedStudent = {
       grade: 1,
       remark: "Advance",
       subjectPosition: "1st",
+      levelSubjectPosition: "4th",
     },
     {
       id: "sub-2",
@@ -48,6 +52,7 @@ const baseStudent: ProcessedStudent = {
       grade: 2,
       remark: "Proficient",
       subjectPosition: "3rd",
+      levelSubjectPosition: "9th",
     },
     {
       id: "sub-3",
@@ -58,6 +63,7 @@ const baseStudent: ProcessedStudent = {
       grade: 1,
       remark: "Advance",
       subjectPosition: "2nd",
+      levelSubjectPosition: "6th",
     },
   ],
 };
@@ -217,4 +223,85 @@ describe("Report Templates — Position Toggles, Private Fee Slots & Custom Colo
     expect(screen.queryByText(/Class \(30\)/i)).not.toBeInTheDocument();
     expect(screen.getByText(/Score & Mastery/i)).toBeInTheDocument();
   });
+
+  it.each(TEMPLATES)(
+    "$name renders combined 'both' rank and roll format cleanly in Color and B&W without breaking single-ordinal subject Pos.",
+    ({ Component }) => {
+      const bothSettings: SchoolSettings = {
+        ...baseSettings,
+        classSize: 42,
+        rankingScope: "both",
+        useLevelSubjectPosition: false,
+      };
+
+      const { unmount } = render(
+        <Component student={baseStudent} settings={bothSettings} printMode="color" />,
+      );
+
+      expect(screen.getAllByText("2nd (7th in Primary 5)").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/42 \(125 in Primary 5\)/).length).toBeGreaterThanOrEqual(1);
+      // Within-class subject positions remain single ordinals by default under "both"
+      expect(screen.getByText("1st")).toBeInTheDocument();
+      expect(screen.queryByText("4th")).not.toBeInTheDocument();
+      unmount();
+
+      render(
+        <Component
+          student={baseStudent}
+          settings={{ ...bothSettings, useLevelSubjectPosition: true }}
+          printMode="bw"
+        />,
+      );
+      expect(screen.getAllByText("2nd (7th in Primary 5)").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText("4th")).toBeInTheDocument();
+      expect(screen.queryByText("1st")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(TEMPLATES)(
+    "$name renders 'level' overall rank, roll, and level-wide subject Pos. cleanly",
+    ({ Component }) => {
+      const levelSettings: SchoolSettings = {
+        ...baseSettings,
+        classSize: 42,
+        rankingScope: "level",
+      };
+
+      render(<Component student={baseStudent} settings={levelSettings} printMode="color" />);
+
+      expect(screen.getAllByText("7th (Primary 5)").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/125 \(Primary 5\)/).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText("4th")).toBeInTheDocument();
+      expect(screen.getByText("9th")).toBeInTheDocument();
+      expect(screen.queryByText("1st")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(TEMPLATES)(
+    "$name falls back to class rank and classSize when level fields are absent",
+    ({ Component }) => {
+      const ungroupedStudent: ProcessedStudent = {
+        ...baseStudent,
+        levelPosition: undefined,
+        levelSize: undefined,
+        levelGroupName: undefined,
+        subjects: baseStudent.subjects.map((sub) => ({
+          ...sub,
+          levelSubjectPosition: undefined,
+        })),
+      };
+
+      render(
+        <Component
+          student={ungroupedStudent}
+          settings={{ ...baseSettings, classSize: 38, rankingScope: "both" }}
+          printMode="color"
+        />,
+      );
+
+      expect(screen.getAllByText("2nd").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/38/).length).toBeGreaterThanOrEqual(1);
+      expect(screen.queryByText(/Primary 5/)).not.toBeInTheDocument();
+    },
+  );
 });

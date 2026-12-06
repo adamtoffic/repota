@@ -2,8 +2,12 @@ import { memo } from "react";
 import type { ReportTemplateProps } from "../types";
 import {
   DEFAULT_PAYMENT_NOTE,
+  formatReportClassSize,
   formatReportDate,
+  formatReportPosition,
+  formatReportSubjectPosition,
   getActivePrivateFeeItems,
+  hasActiveLevelRankingDisplay,
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
 import { generateHeadmasterRemark } from "../utils/remarkGenerator";
@@ -31,6 +35,9 @@ export const ScholarTemplate = memo(function ScholarTemplate({
 
   const { showClassPositionHeader, showClassPositionSummary, showSubjectPosition } =
     resolvePositionVisibility(settings);
+  const formattedClassSize = formatReportClassSize(student, settings);
+  const formattedPosition = formatReportPosition(student, settings);
+  const isLevelRankDisplayed = hasActiveLevelRankingDisplay(student, settings);
   const showAggregate = !isKG && student.aggregate !== null;
   const headmasterRemark = generateHeadmasterRemark(
     student.averageScore,
@@ -164,8 +171,10 @@ export const ScholarTemplate = memo(function ScholarTemplate({
           </div>
           <div className="flex shrink-0 items-center gap-4 text-[11px]">
             <div>
-              <span className="block text-[9px] font-bold text-gray-500 uppercase">Class Size</span>
-              <span className="font-bold text-gray-900">{settings.classSize || "-"}</span>
+              <span className="block text-[9px] font-bold text-gray-500 uppercase">
+                {isLevelRankDisplayed ? "No. on Roll" : "Class Size"}
+              </span>
+              <span className="font-bold whitespace-nowrap text-gray-900">{formattedClassSize}</span>
             </div>
             <div>
               <span className="block text-[9px] font-bold text-gray-500 uppercase">Next Term</span>
@@ -229,7 +238,15 @@ export const ScholarTemplate = memo(function ScholarTemplate({
               <span className="block text-[9px] font-bold tracking-wider uppercase opacity-85">
                 Position
               </span>
-              <span className="text-base font-black">{student.classPosition || "-"}</span>
+              <span
+                className={
+                  isLevelRankDisplayed
+                    ? "block truncate text-xs font-black"
+                    : "text-base font-black"
+                }
+              >
+                {formattedPosition}
+              </span>
             </div>
           )}
 
@@ -359,9 +376,9 @@ export const ScholarTemplate = memo(function ScholarTemplate({
                     </td>
                     {showSubjectPosition && (
                       <td
-                        className={`px-1.5 ${density.rowPy} text-center font-semibold text-gray-700`}
+                        className={`px-1.5 ${density.rowPy} text-center font-semibold whitespace-nowrap text-gray-700`}
                       >
-                        {sub.subjectPosition || "-"}
+                        {formatReportSubjectPosition(sub, settings)}
                       </td>
                     )}
                     <td className={`px-2 ${density.rowPy} font-medium text-gray-700`}>
@@ -390,8 +407,10 @@ export const ScholarTemplate = memo(function ScholarTemplate({
             </span>
             {showClassPositionSummary && (
               <span>
-                <strong className="text-[10px] text-gray-500 uppercase">Position in Class:</strong>{" "}
-                <strong className="text-gray-900">{student.classPosition || "-"}</strong>
+                <strong className="text-[10px] text-gray-500 uppercase">
+                  {isLevelRankDisplayed ? "Position:" : "Position in Class:"}
+                </strong>{" "}
+                <strong className="whitespace-nowrap text-gray-900">{formattedPosition}</strong>
               </span>
             )}
             <span>

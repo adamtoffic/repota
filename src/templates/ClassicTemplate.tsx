@@ -2,8 +2,12 @@ import { memo } from "react";
 import type { ReportTemplateProps } from "../types";
 import {
   DEFAULT_PAYMENT_NOTE,
+  formatReportClassSize,
   formatReportDate,
+  formatReportPosition,
+  formatReportSubjectPosition,
   getActivePrivateFeeItems,
+  hasActiveLevelRankingDisplay,
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
 import { generateHeadmasterRemark } from "../utils/remarkGenerator";
@@ -29,6 +33,9 @@ export const ClassicTemplate = memo(function ClassicTemplate({
   const paymentNote = settings.feePaymentNote?.trim() || DEFAULT_PAYMENT_NOTE;
   const { showClassPositionHeader, showClassPositionSummary, showSubjectPosition } =
     resolvePositionVisibility(settings);
+  const formattedClassSize = formatReportClassSize(student, settings);
+  const formattedPosition = formatReportPosition(student, settings);
+  const isLevelRankDisplayed = hasActiveLevelRankingDisplay(student, settings);
   const headmasterRemark = generateHeadmasterRemark(
     student.averageScore,
     settings.term,
@@ -183,12 +190,18 @@ export const ClassicTemplate = memo(function ClassicTemplate({
             style={showClassPositionHeader ? customInfoBorder : undefined}
           >
             <span className="font-semibold text-gray-600">Number on Roll:</span>
-            <span className="font-bold">{settings.classSize || "-"}</span>
+            <span className={`font-bold whitespace-nowrap ${isLevelRankDisplayed ? "text-xs" : ""}`}>
+              {formattedClassSize}
+            </span>
           </div>
           {showClassPositionHeader && (
             <div className="flex justify-between">
-              <span className="font-semibold text-gray-600">Position in Class:</span>
-              <span className="font-bold">{student.classPosition || "-"}</span>
+              <span className="font-semibold text-gray-600">
+                {isLevelRankDisplayed ? "Position:" : "Position in Class:"}
+              </span>
+              <span className={`font-bold whitespace-nowrap ${isLevelRankDisplayed ? "text-xs" : ""}`}>
+                {formattedPosition}
+              </span>
             </div>
           )}
         </div>
@@ -266,8 +279,8 @@ export const ClassicTemplate = memo(function ClassicTemplate({
                   {sub.grade}
                 </td>
                 {showSubjectPosition && (
-                  <td className={`border ${borderColor} px-2 ${density.rowPy} text-center text-xs`} style={customBorder}>
-                    {sub.subjectPosition || "-"}
+                  <td className={`border ${borderColor} px-2 ${density.rowPy} text-center text-xs whitespace-nowrap`} style={customBorder}>
+                    {formatReportSubjectPosition(sub, settings)}
                   </td>
                 )}
                 <td className={`border ${borderColor} px-2 ${density.rowPy} text-left text-xs italic`} style={customBorder}>
@@ -297,8 +310,11 @@ export const ClassicTemplate = memo(function ClassicTemplate({
           {showClassPositionSummary && (
             <div className="flex items-center gap-2">
               <span className="font-semibold text-gray-600">Position:</span>
-              <span className={`rounded border-2 ${borderColor} ${summaryBg} px-1 py-1 font-black`} style={{ ...customBorder, ...customSoftBg }}>
-                {student.classPosition || "-"}
+              <span
+                className={`rounded border-2 ${borderColor} ${summaryBg} px-1 py-1 font-black whitespace-nowrap ${isLevelRankDisplayed ? "text-xs" : ""}`}
+                style={{ ...customBorder, ...customSoftBg }}
+              >
+                {formattedPosition}
               </span>
             </div>
           )}

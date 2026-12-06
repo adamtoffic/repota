@@ -2,8 +2,12 @@ import { memo } from "react";
 import type { ReportTemplateProps } from "../types";
 import {
   DEFAULT_PAYMENT_NOTE,
+  formatReportClassSize,
   formatReportDate,
+  formatReportPosition,
+  formatReportSubjectPosition,
   getActivePrivateFeeItems,
+  hasActiveLevelRankingDisplay,
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
 import { generateHeadmasterRemark } from "../utils/remarkGenerator";
@@ -28,6 +32,9 @@ export const ModernTemplate = memo(function ModernTemplate({
     student.feeArrears > 0;
   const paymentNote = settings.feePaymentNote?.trim() || DEFAULT_PAYMENT_NOTE;
   const { showClassPositionSummary, showSubjectPosition } = resolvePositionVisibility(settings);
+  const formattedClassSize = formatReportClassSize(student, settings);
+  const formattedPosition = formatReportPosition(student, settings);
+  const isLevelRankDisplayed = hasActiveLevelRankingDisplay(student, settings);
   const headmasterRemark = generateHeadmasterRemark(
     student.averageScore,
     settings.term,
@@ -282,8 +289,8 @@ export const ModernTemplate = memo(function ModernTemplate({
                       {sub.grade}
                     </td>
                     {showSubjectPosition && (
-                      <td className={`px-2 ${density.rowPy} text-center text-xs text-gray-500`}>
-                        {sub.subjectPosition || "-"}
+                      <td className={`px-2 ${density.rowPy} text-center text-xs whitespace-nowrap text-gray-500`}>
+                        {formatReportSubjectPosition(sub, settings)}
                       </td>
                     )}
                   </tr>
@@ -338,7 +345,9 @@ export const ModernTemplate = memo(function ModernTemplate({
             <p className={`mt-1 text-sm font-semibold ${brandTextAccent}`} style={customTextAccent}>
               {settings.className || student.className || settings.level}
             </p>
-            <p className="mt-0.5 text-xs text-gray-500">Roll Size: {settings.classSize || "-"}</p>
+            <p className={isLevelRankDisplayed ? "mt-0.5 text-[11px] text-gray-500" : "mt-0.5 text-xs text-gray-500"}>
+              Roll Size: {formattedClassSize}
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -358,10 +367,12 @@ export const ModernTemplate = memo(function ModernTemplate({
               style={customBorder}
             >
               <span className={`mb-0.5 block text-[9px] font-black uppercase ${brandTextLabel}`} style={customTextAccent}>
-                {showClassPositionSummary ? "Position" : "Total Score"}
+                {showClassPositionSummary && !isLevelRankDisplayed ? "Position" : "Total Score"}
               </span>
               <span className={`text-lg font-black ${brandTextDark}`} style={customTextDark}>
-                {showClassPositionSummary ? student.classPosition || "-" : student.totalScore}
+                {showClassPositionSummary && !isLevelRankDisplayed
+                  ? formattedPosition
+                  : student.totalScore}
               </span>
             </div>
             {showClassPositionSummary && (
@@ -370,10 +381,13 @@ export const ModernTemplate = memo(function ModernTemplate({
                 style={customBorder}
               >
                 <span className={`text-[9px] font-black uppercase ${brandTextLabel}`} style={customTextAccent}>
-                  Total Marks
+                  {isLevelRankDisplayed ? "Position" : "Total Marks"}
                 </span>
-                <span className={`text-base font-black ${brandTextDark}`} style={customTextDark}>
-                  {student.totalScore}
+                <span
+                  className={`${isLevelRankDisplayed ? "text-xs" : "text-base"} font-black whitespace-nowrap ${brandTextDark}`}
+                  style={customTextDark}
+                >
+                  {isLevelRankDisplayed ? formattedPosition : student.totalScore}
                 </span>
               </div>
             )}

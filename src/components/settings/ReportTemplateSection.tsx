@@ -2,11 +2,18 @@ import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "re
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, Award, LayoutTemplate, Palette, Printer, RotateCcw } from "lucide-react";
 import type { ComponentType } from "react";
-import type { ProcessedStudent, PrintMode, ReportTemplateProps, SchoolSettings } from "../../types";
+import type {
+  ProcessedStudent,
+  PrintMode,
+  RankingScope,
+  ReportTemplateProps,
+  SchoolSettings,
+} from "../../types";
 import { captureEvent } from "../../utils/analytics";
 import { TEMPLATE_REGISTRY } from "../../templates/registry";
 import { useOptionalSchoolWorkspace } from "../../hooks/useSchoolData";
 import { useSettingsForm } from "../../hooks/useSettingsForm";
+import { findLevelGroupForClass } from "../../utils/levelGroupData";
 import { getPrintRouteSearch } from "../../utils/printRouteSearch";
 import { resolvePositionVisibility } from "../../utils/privateSchoolFees";
 import { ApplyToOtherClassesCard } from "../workspace/ApplyToOtherClassesModal";
@@ -105,6 +112,13 @@ export function ReportTemplateSection() {
   }, []);
 
   const { showClassPositionHeader, showSubjectPosition } = resolvePositionVisibility(formData);
+  const activeLevelGroup = findLevelGroupForClass(
+    workspace?.workspaceIndex,
+    workspace?.activeClassId,
+  );
+  const activeRankingScope: RankingScope = formData.rankingScope ?? "class";
+  const useLevelSubjectPosition = Boolean(formData.useLevelSubjectPosition);
+  const sampleGroupLabel = activeLevelGroup?.name || "JHS 1";
   const useCustomColor = Boolean(formData.useCustomTemplateColor);
   const activePrimary = isValidHexColor(formData.primaryColor)
     ? formData.primaryColor
@@ -123,6 +137,8 @@ export function ReportTemplateSection() {
       formData.accentColor,
       formData.showClassPosition,
       formData.showSubjectPosition,
+      formData.rankingScope,
+      formData.useLevelSubjectPosition,
       formData.examType,
       formData.level,
       formData.schoolType,
@@ -143,8 +159,8 @@ export function ReportTemplateSection() {
     ],
   );
   const previewStudent = useMemo(
-    () => buildTemplatePreviewStudent(previewSettings),
-    [previewSettings],
+    () => buildTemplatePreviewStudent(previewSettings, { levelGroupName: activeLevelGroup?.name }),
+    [activeLevelGroup?.name, previewSettings],
   );
   const deferredPreviewSettings = useDeferredValue(previewSettings);
   const deferredPreviewStudent = useDeferredValue(previewStudent);
@@ -611,6 +627,88 @@ export function ReportTemplateSection() {
               className="border-border-strong h-5 w-5 shrink-0 rounded text-indigo-600 focus:ring-indigo-500"
             />
           </label>
+
+          <div className="border-border space-y-2.5 rounded-xl border p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-main text-sm font-bold" data-record="true">
+                  Report Card Rank Scope
+                </p>
+                <p className="text-muted text-xs">
+                  Choose whether report cards show class rank, level-group rank, or both.
+                </p>
+              </div>
+              <span className="border-border bg-subtle text-secondary rounded-md border px-2 py-0.5 text-[11px] font-semibold">
+                {activeRankingScope === "class" && "Roll 34 · Pos: 2nd"}
+                {activeRankingScope === "level" &&
+                  `Roll 102 (${sampleGroupLabel}) · Pos: 5th (${sampleGroupLabel})`}
+                {activeRankingScope === "both" &&
+                  `Roll 34 (102 in ${sampleGroupLabel}) · Pos: 2nd (5th in ${sampleGroupLabel})`}
+              </span>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Report card rank scope"
+              className="border-border bg-subtle grid grid-cols-3 rounded-xl border p-0.5 shadow-inner"
+            >
+              {(
+                [
+                  { value: "class", label: "Class only" },
+                  { value: "level", label: "Level overall" },
+                  { value: "both", label: "Both" },
+                ] as const
+              ).map((option) => {
+                const isActive = activeRankingScope === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setFormData({ ...formData, rankingScope: option.value })}
+                    data-record="true"
+                    className={`rounded-[10px] px-2.5 py-2 text-xs font-bold transition-colors ${
+                      isActive
+                        ? "bg-elevated text-primary-text shadow-sm"
+                        : "text-muted hover:text-main"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {!activeLevelGroup && (
+              <p className="text-muted text-xs" data-record="true">
+                This class is not in a Level Group yet. &ldquo;Level overall&rdquo; and
+                &ldquo;Both&rdquo; automatically fall back to Class only until grouped.
+              </p>
+            )}
+
+            {activeRankingScope === "both" && showSubjectPosition && (
+              <label className="border-border bg-subtle/60 flex cursor-pointer items-center justify-between gap-4 rounded-lg border p-3">
+                <div>
+                  <p className="text-main text-xs font-bold" data-record="true">
+                    Use Level-Wide Subject Positions (Pos. Column)
+                  </p>
+                  <p className="text-muted text-[11px]">
+                    Shows each student&apos;s rank across all streams in the subject Pos. column
+                    instead of within-class rank.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  aria-label="Use Level-Wide Subject Positions"
+                  checked={useLevelSubjectPosition}
+                  onChange={(e) =>
+                    setFormData({ ...formData, useLevelSubjectPosition: e.target.checked })
+                  }
+                  className="border-border-strong h-4 w-4 shrink-0 rounded text-indigo-600 focus:ring-indigo-500"
+                />
+              </label>
+            )}
+          </div>
         </div>
       </div>
       </fieldset>

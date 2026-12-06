@@ -1326,17 +1326,48 @@ export function useSchoolWorkspaceActions({
         const entries: Array<{ key: string; value: unknown }> = [
           { key: getWorkspaceIndexStorageKey(), value: nextIndex },
         ];
+        let nextActiveSettings: SchoolSettings | null = null;
+
+        if (input.rankingScope !== undefined) {
+          for (const memberId of uniqueClassIds) {
+            const settingsKey = resolveClassSettingsStorageKey(memberId);
+            if (memberId === activeClassIdRef.current) {
+              nextActiveSettings = {
+                ...settingsRef.current,
+                rankingScope: input.rankingScope,
+              };
+              entries.push({ key: settingsKey, value: nextActiveSettings });
+            } else {
+              // Must load full hydrated settings (never read-only) so member signatures/logos stay intact
+              const cfgRes = await loadFromStorageResult<SchoolSettings>(settingsKey);
+              if (cfgRes.status === "error") continue;
+              const existingMemberSettings =
+                cfgRes.status === "found"
+                  ? parseHydratedSettingsValue(cfgRes.value, "level group rankingScope")
+                  : DEFAULT_FACTORY_SETTINGS;
+              if (!existingMemberSettings) continue;
+              entries.push({
+                key: settingsKey,
+                value: {
+                  ...existingMemberSettings,
+                  rankingScope: input.rankingScope,
+                },
+              });
+            }
+          }
+        }
+
         if (!hasPersistedWorkspaceIndexRef.current && activeClassIdRef.current === DEFAULT_CLASS_ID) {
-          entries.push(
-            {
-              key: resolveClassStudentsStorageKey(DEFAULT_CLASS_ID),
-              value: studentsRef.current,
-            },
-            {
+          entries.push({
+            key: resolveClassStudentsStorageKey(DEFAULT_CLASS_ID),
+            value: studentsRef.current,
+          });
+          if (!nextActiveSettings) {
+            entries.push({
               key: resolveClassSettingsStorageKey(DEFAULT_CLASS_ID),
               value: settingsRef.current,
-            },
-          );
+            });
+          }
         }
 
         const saved =
@@ -1347,6 +1378,13 @@ export function useSchoolWorkspaceActions({
         if (!saved) {
           showToastRef.current("Could not save level group. Check device storage.", "error");
           return null;
+        }
+
+        if (nextActiveSettings) {
+          ++settingsWriteSeqRef.current;
+          settingsRef.current = nextActiveSettings;
+          lastPersistedSettingsRef.current = nextActiveSettings;
+          setSettings(nextActiveSettings);
         }
 
         hasPersistedWorkspaceIndexRef.current = true;
@@ -1373,13 +1411,16 @@ export function useSchoolWorkspaceActions({
       isDataLoaded,
       isLockedRef,
       isSwitchingClassRef,
+      lastPersistedSettingsRef,
       lastPersistedWorkspaceIndexRef,
       markIncompleteRollback,
       persistenceSuspendedRef,
       runBeforeClassSwitchFlushers,
       setIsSwitchingClass,
+      setSettings,
       setWorkspaceIndex,
       settingsRef,
+      settingsWriteSeqRef,
       showToastRef,
       studentsRef,
       workspaceIndexRef,

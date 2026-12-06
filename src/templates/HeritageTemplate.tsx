@@ -2,8 +2,12 @@ import { memo } from "react";
 import type { ReportTemplateProps } from "../types";
 import {
   DEFAULT_PAYMENT_NOTE,
+  formatReportClassSize,
   formatReportDate,
+  formatReportPosition,
+  formatReportSubjectPosition,
   getActivePrivateFeeItems,
+  hasActiveLevelRankingDisplay,
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
 import { generateHeadmasterRemark } from "../utils/remarkGenerator";
@@ -31,6 +35,9 @@ export const HeritageTemplate = memo(function HeritageTemplate({
 
   const { showClassPositionHeader, showClassPositionSummary, showSubjectPosition } =
     resolvePositionVisibility(settings);
+  const formattedClassSize = formatReportClassSize(student, settings);
+  const formattedPosition = formatReportPosition(student, settings);
+  const isLevelRankDisplayed = hasActiveLevelRankingDisplay(student, settings);
   const showAggregate = !isKG && student.aggregate !== null;
   const headmasterRemark = generateHeadmasterRemark(
     student.averageScore,
@@ -197,7 +204,7 @@ export const HeritageTemplate = memo(function HeritageTemplate({
               style={{ borderColor: palette.primaryBorder }}
             >
               <div
-                className="col-span-7 border-r border-b px-2.5 py-1.5"
+                className={`${isLevelRankDisplayed ? "col-span-6" : "col-span-7"} border-r border-b px-2.5 py-1.5`}
                 style={{ borderColor: palette.primaryBorder }}
               >
                 <span className="block text-[9px] font-bold text-gray-500 uppercase">
@@ -219,11 +226,19 @@ export const HeritageTemplate = memo(function HeritageTemplate({
                 </span>
               </div>
               <div
-                className="col-span-2 border-b px-2 py-1.5 text-center"
+                className={`${isLevelRankDisplayed ? "col-span-3" : "col-span-2"} border-b px-2 py-1.5 text-center`}
                 style={{ borderColor: palette.primaryBorder }}
               >
                 <span className="block text-[9px] font-bold text-gray-500 uppercase">No. Roll</span>
-                <span className="font-bold text-gray-900">{settings.classSize || "-"}</span>
+                <span
+                  className={
+                    isLevelRankDisplayed
+                      ? "block truncate text-[10px] font-bold text-gray-900"
+                      : "font-bold text-gray-900"
+                  }
+                >
+                  {formattedClassSize}
+                </span>
               </div>
 
               <div
@@ -238,7 +253,13 @@ export const HeritageTemplate = memo(function HeritageTemplate({
                 </span>
               </div>
               <div
-                className={`${showClassPositionHeader ? "col-span-3" : "col-span-4"} border-r px-2.5 py-1.5`}
+                className={`${
+                  showClassPositionHeader
+                    ? isLevelRankDisplayed
+                      ? "col-span-2"
+                      : "col-span-3"
+                    : "col-span-4"
+                } border-r px-2.5 py-1.5`}
                 style={{ borderColor: palette.primaryBorder }}
               >
                 <span className="block text-[9px] font-bold text-gray-500 uppercase">
@@ -259,7 +280,7 @@ export const HeritageTemplate = memo(function HeritageTemplate({
               </div>
               {showClassPositionHeader && (
                 <div
-                  className={`col-span-2 flex flex-col items-center justify-center px-2 py-1 text-center ${
+                  className={`${isLevelRankDisplayed ? "col-span-3" : "col-span-2"} flex flex-col items-center justify-center px-2 py-1 text-center ${
                     isBW ? "border-l border-black" : ""
                   }`}
                   style={{
@@ -268,8 +289,14 @@ export const HeritageTemplate = memo(function HeritageTemplate({
                   }}
                 >
                   <span className="block text-[8px] font-black uppercase opacity-85">Position</span>
-                  <span className="text-sm leading-tight font-black">
-                    {student.classPosition || "-"}
+                  <span
+                    className={
+                      isLevelRankDisplayed
+                        ? "block w-full truncate text-[10px] leading-tight font-black"
+                        : "text-sm leading-tight font-black"
+                    }
+                  >
+                    {formattedPosition}
                   </span>
                 </div>
               )}
@@ -416,10 +443,10 @@ export const HeritageTemplate = memo(function HeritageTemplate({
                       </td>
                       {showSubjectPosition && (
                         <td
-                          className={`border-r px-1.5 ${density.rowPy} text-center font-semibold text-gray-700`}
+                          className={`border-r px-1.5 ${density.rowPy} text-center font-semibold whitespace-nowrap text-gray-700`}
                           style={{ borderColor: palette.primaryBorder }}
                         >
-                          {sub.subjectPosition || "-"}
+                          {formatReportSubjectPosition(sub, settings)}
                         </td>
                       )}
                       <td className={`px-2 ${density.rowPy} font-medium text-gray-700`}>
@@ -462,10 +489,10 @@ export const HeritageTemplate = memo(function HeritageTemplate({
                 {showClassPositionSummary && (
                   <div>
                     <span className="text-[10px] font-bold text-gray-600 uppercase">
-                      Position in Class:{" "}
+                      {isLevelRankDisplayed ? "Position: " : "Position in Class: "}
                     </span>
-                    <span className="font-black text-gray-900">
-                      {student.classPosition || "-"}
+                    <span className="font-black whitespace-nowrap text-gray-900">
+                      {formattedPosition}
                     </span>
                   </div>
                 )}

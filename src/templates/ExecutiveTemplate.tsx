@@ -2,8 +2,12 @@ import { memo } from "react";
 import type { ReportTemplateProps } from "../types";
 import {
   DEFAULT_PAYMENT_NOTE,
+  formatReportClassSize,
   formatReportDate,
+  formatReportPosition,
+  formatReportSubjectPosition,
   getActivePrivateFeeItems,
+  hasActiveLevelRankingDisplay,
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
 import { generateHeadmasterRemark } from "../utils/remarkGenerator";
@@ -31,6 +35,9 @@ export const ExecutiveTemplate = memo(function ExecutiveTemplate({
 
   const { showClassPositionHeader, showClassPositionSummary, showSubjectPosition } =
     resolvePositionVisibility(settings);
+  const formattedClassSize = formatReportClassSize(student, settings);
+  const formattedPosition = formatReportPosition(student, settings);
+  const isLevelRankDisplayed = hasActiveLevelRankingDisplay(student, settings);
   const showAggregate = !isKG && student.aggregate !== null;
   const headmasterRemark = generateHeadmasterRemark(
     student.averageScore,
@@ -167,8 +174,12 @@ export const ExecutiveTemplate = memo(function ExecutiveTemplate({
           <div
             className={`grid ${
               showClassPositionHeader
-                ? "grid-cols-[1fr_95px_75px_75px]"
-                : "grid-cols-[1fr_105px_85px]"
+                ? isLevelRankDisplayed
+                  ? "grid-cols-[1fr_86px_122px_138px]"
+                  : "grid-cols-[1fr_95px_75px_75px]"
+                : isLevelRankDisplayed
+                  ? "grid-cols-[1fr_100px_134px]"
+                  : "grid-cols-[1fr_105px_85px]"
             } divide-x-2 border-b-2`}
             style={borderStyle}
           >
@@ -192,8 +203,14 @@ export const ExecutiveTemplate = memo(function ExecutiveTemplate({
             </div>
             <div className="px-2 py-1.5 text-center" style={borderStyle}>
               <span className="block text-[8px] font-black text-gray-500 uppercase">Roll</span>
-              <span className="block text-sm leading-tight font-black">
-                {settings.classSize || "-"}
+              <span
+                className={
+                  isLevelRankDisplayed
+                    ? "block truncate text-[11px] leading-tight font-black"
+                    : "block text-sm leading-tight font-black"
+                }
+              >
+                {formattedClassSize}
               </span>
             </div>
             {showClassPositionHeader && (
@@ -202,8 +219,14 @@ export const ExecutiveTemplate = memo(function ExecutiveTemplate({
                 style={{ backgroundColor: palette.highlightBg, color: palette.highlightText }}
               >
                 <span className="block text-[8px] font-black uppercase opacity-90">Position</span>
-                <span className="block text-base leading-tight font-black">
-                  {student.classPosition || "-"}
+                <span
+                  className={
+                    isLevelRankDisplayed
+                      ? "block truncate text-[11px] leading-tight font-black"
+                      : "block text-base leading-tight font-black"
+                  }
+                >
+                  {formattedPosition}
                 </span>
               </div>
             )}
@@ -338,10 +361,10 @@ export const ExecutiveTemplate = memo(function ExecutiveTemplate({
                   </td>
                   {showSubjectPosition && (
                     <td
-                      className={`border-l text-center font-mono font-bold ${density.rowPy} ${density.text}`}
+                      className={`border-l text-center font-mono font-bold whitespace-nowrap ${density.rowPy} ${density.text}`}
                       style={softBorderStyle}
                     >
-                      {sub.subjectPosition || "-"}
+                      {formatReportSubjectPosition(sub, settings)}
                     </td>
                   )}
                   <td
@@ -376,10 +399,16 @@ export const ExecutiveTemplate = memo(function ExecutiveTemplate({
           {showClassPositionSummary && (
             <div className="px-4 py-1.5" style={borderStyle}>
               <span className="block text-[8px] font-black text-gray-500 uppercase">
-                Class Position
+                {isLevelRankDisplayed ? "Position" : "Class Position"}
               </span>
-              <span className="text-lg leading-none font-black">
-                {student.classPosition || "-"}
+              <span
+                className={
+                  isLevelRankDisplayed
+                    ? "text-xs leading-tight font-black whitespace-nowrap"
+                    : "text-lg leading-none font-black"
+                }
+              >
+                {formattedPosition}
               </span>
             </div>
           )}

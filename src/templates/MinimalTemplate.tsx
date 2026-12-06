@@ -2,7 +2,10 @@ import { Fragment, memo } from "react";
 import type { ReportTemplateProps } from "../types";
 import {
   DEFAULT_PAYMENT_NOTE,
+  formatReportClassSize,
   formatReportDate,
+  formatReportPosition,
+  formatReportSubjectPosition,
   getActivePrivateFeeItems,
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
@@ -28,6 +31,8 @@ export const MinimalTemplate = memo(function MinimalTemplate({
     student.feeArrears > 0;
   const paymentNote = settings.feePaymentNote?.trim() || DEFAULT_PAYMENT_NOTE;
   const { showClassPositionSummary, showSubjectPosition } = resolvePositionVisibility(settings);
+  const formattedClassSize = formatReportClassSize(student, settings);
+  const formattedPosition = formatReportPosition(student, settings);
   const headmasterRemark = generateHeadmasterRemark(
     student.averageScore,
     settings.term,
@@ -205,14 +210,14 @@ export const MinimalTemplate = memo(function MinimalTemplate({
               <span className="mr-2 text-xs font-bold tracking-wider text-gray-500 uppercase">
                 Total Roll:
               </span>{" "}
-              <span>{settings.classSize || "-"}</span>
+              <span className="whitespace-nowrap">{formattedClassSize}</span>
             </p>
             {showClassPositionSummary && (
               <p>
                 <span className="mr-2 text-xs font-bold tracking-wider text-gray-500 uppercase">
                   Position:
                 </span>{" "}
-                <span className="font-bold">{student.classPosition}</span>
+                <span className="font-bold whitespace-nowrap">{formattedPosition}</span>
               </p>
             )}
           </div>
@@ -261,7 +266,9 @@ export const MinimalTemplate = memo(function MinimalTemplate({
                   {sub.grade}
                 </td>
                 {showSubjectPosition && (
-                  <td className={`px-1 ${density.rowPy} text-center text-xs`}>{sub.subjectPosition || "-"}</td>
+                  <td className={`px-1 ${density.rowPy} text-center text-xs whitespace-nowrap`}>
+                    {formatReportSubjectPosition(sub, settings)}
+                  </td>
                 )}
                 <td className={`px-1 ${density.rowPy} text-left text-xs italic`}>{sub.remark}</td>
               </tr>
@@ -281,7 +288,7 @@ export const MinimalTemplate = memo(function MinimalTemplate({
           {showClassPositionSummary && (
             <p>
               <span className={`mr-2 text-xs font-bold uppercase ${labelColor}`}>Position:</span>{" "}
-              <strong className={summaryStrong}>{student.classPosition || "-"}</strong>
+              <strong className={`${summaryStrong} whitespace-nowrap`}>{formattedPosition}</strong>
             </p>
           )}
           {!isKG && student.aggregate !== null && (

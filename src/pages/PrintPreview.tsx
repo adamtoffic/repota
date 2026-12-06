@@ -20,18 +20,22 @@ import {
 import { usePdfShareFlow } from "../hooks/usePdfShareFlow";
 import { DEFAULT_CLASS_ID } from "../schemas/workspaceSchema";
 import { getTemplateById } from "../templates/registry";
-import type { PrintMode, ProcessedStudent, SchoolSettings } from "../types";
+import type { PrintMode, ProcessedStudent, RankingScope, SchoolSettings } from "../types";
 import { assignPositions, assignSubjectPositions, processStudent } from "../utils/gradeCalculator";
 import { loadFromStorageResult } from "../utils/idbStorage";
+import { findLevelGroupForClass, loadWorkspaceStreamsReadOnly } from "../utils/levelGroupData";
+import { enrichStudentsWithLevelRanking, type CombineStreamInput } from "../utils/levelRanking";
 import { buildPdfFilename, generateReportsPdfFile } from "../utils/pdfPrint";
 import { captureEvent } from "../utils/analytics";
 import { markPrintStarted } from "../utils/printHandler";
+import { resolvePositionVisibility } from "../utils/privateSchoolFees";
 import {
   isDemoStudent,
   trackReportPrint,
   type PrintChannel,
   type PrintScope,
 } from "../utils/reportAnalytics";
+import { stripDerivedStudentFields } from "../utils/studentSanitizer";
 import { isStudentPending } from "../utils/studentValidation";
 
 const PRINT_TRIGGER_COOLDOWN_MS = 1500;
@@ -43,7 +47,7 @@ export function PrintPreview() {
   const activeStudents = useSchoolStudents();
   const activeSettings = useSchoolSettings();
   const workspace = useOptionalSchoolWorkspace();
-  const { switchClass } = useSchoolActions();
+  const { switchClass, setSettings } = useSchoolActions();
   const activeClassId = workspace?.activeClassId ?? DEFAULT_CLASS_ID;
   const { id, classId: searchClassId } = useSearch({ from: "/print" });
 
@@ -177,22 +181,202 @@ export function PrintPreview() {
   const [activeCardIndex, setActiveCardIndex] = useState(1);
   const printAreaRef = useRef<HTMLElement>(null);
 
+  const memberLevelGroup = useMemo(
+    () => findLevelGroupForClass(workspace?.workspaceIndex, effectivePinnedClassId),
+    [effectivePinnedClassId, workspace?.workspaceIndex],
+  );
+  const hasLevelGroup = Boolean(memberLevelGroup && memberLevelGroup.classIds.length >= 2);
+
+  const [rankingScopeOverride, setRankingScopeOverride] = useState<{
+    classId: string;
+    value: RankingScope;
+  } | null>(null);
+  const [useLevelSubjectPosOverride, setUseLevelSubjectPosOverride] = useState<{
+    classId: string;
+    value: boolean;
+  } | null>(null);
+
+  const effectiveRankingScope: RankingScope = hasLevelGroup
+    ? (rankingScopeOverride?.classId === effectivePinnedClassId
+        ? rankingScopeOverride.value
+        : undefined) ??
+      settings.rankingScope ??
+      "class"
+    : "class";
+  const effectiveUseLevelSubjectPosition =
+    (useLevelSubjectPosOverride?.classId === effectivePinnedClassId
+      ? useLevelSubjectPosOverride.value
+      : undefined) ?? Boolean(settings.useLevelSubjectPosition);
+
+  const effectiveSettings = useMemo<SchoolSettings>(
+    () => ({
+      ...settings,
+      rankingScope: effectiveRankingScope,
+      useLevelSubjectPosition: effectiveUseLevelSubjectPosition,
+    }),
+    [effectiveRankingScope, effectiveUseLevelSubjectPosition, settings],
+  );
+
+  const { showSubjectPosition } = resolvePositionVisibility(effectiveSettings);
+
+  const handleRankingScopeChange = useCallback(
+    (nextScope: RankingScope) => {
+      setRankingScopeOverride({ classId: effectivePinnedClassId, value: nextScope });
+      if (!isPinnedToSiblingClass) {
+        setSettings((prev) =>
+          prev.rankingScope === nextScope ? prev : { ...prev, rankingScope: nextScope },
+        );
+      }
+    },
+    [effectivePinnedClassId, isPinnedToSiblingClass, setSettings],
+  );
+
+  const handleUseLevelSubjectPosChange = useCallback(
+    (nextVal: boolean) => {
+      setUseLevelSubjectPosOverride({ classId: effectivePinnedClassId, value: nextVal });
+      if (!isPinnedToSiblingClass) {
+        setSettings((prev) =>
+          Boolean(prev.useLevelSubjectPosition) === nextVal
+            ? prev
+            : { ...prev, useLevelSubjectPosition: nextVal },
+        );
+      }
+    },
+    [effectivePinnedClassId, isPinnedToSiblingClass, setSettings],
+  );
+
+  const [loadedLevelStreams, setLoadedLevelStreams] = useState<{
+    key: string;
+    streams: CombineStreamInput[];
+    failedClassNames: string[];
+  } | null>(null);
+
+  const needsLevelStreams = hasLevelGroup && effectiveRankingScope !== "class";
+  const streamsCacheKey =
+    memberLevelGroup && hasLevelGroup
+      ? `${memberLevelGroup.id}|${memberLevelGroup.updatedAt}|${effectivePinnedClassId}|${workspace?.workspaceIndex.updatedAt ?? ""}`
+      : null;
+
+  useEffect(() => {
+    if (!needsLevelStreams || !memberLevelGroup || !streamsCacheKey) return;
+    if (loadedLevelStreams?.key === streamsCacheKey) return;
+    let cancelled = false;
+
+    void loadWorkspaceStreamsReadOnly({
+      classIds: memberLevelGroup.classIds,
+      activeClassId: effectivePinnedClassId,
+      activeStudents: students,
+      activeSettings: settings,
+      classesMeta: workspace?.workspaceIndex.classes ?? [],
+    })
+      .then((res) => {
+        if (!cancelled) {
+          setLoadedLevelStreams({
+            key: streamsCacheKey,
+            streams: res.streams,
+            failedClassNames: res.failedClassNames,
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLoadedLevelStreams({
+            key: streamsCacheKey,
+            streams: [],
+            failedClassNames: [memberLevelGroup.name],
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    effectivePinnedClassId,
+    loadedLevelStreams?.key,
+    memberLevelGroup,
+    needsLevelStreams,
+    settings,
+    streamsCacheKey,
+    students,
+    workspace?.workspaceIndex.classes,
+  ]);
+
+  const matchingLoadedStreams =
+    streamsCacheKey && loadedLevelStreams?.key === streamsCacheKey ? loadedLevelStreams : null;
+  const isLoadingLevelStreams = Boolean(needsLevelStreams && matchingLoadedStreams === null);
+
+  const levelEnrichment = useMemo(() => {
+    if (
+      !needsLevelStreams ||
+      !memberLevelGroup ||
+      !matchingLoadedStreams ||
+      matchingLoadedStreams.failedClassNames.length > 0
+    ) {
+      return null;
+    }
+
+    const freshClassStream: CombineStreamInput = {
+      streamId: effectivePinnedClassId,
+      streamName: settings.className?.trim() || effectivePinnedClassId,
+      students: students.map(stripDerivedStudentFields),
+      settings,
+      source: "workspace",
+      included: true,
+    };
+    const mergedStreams = matchingLoadedStreams.streams.some(
+      (stream) => stream.streamId === effectivePinnedClassId,
+    )
+      ? matchingLoadedStreams.streams.map((stream) =>
+          stream.streamId === effectivePinnedClassId ? freshClassStream : stream,
+        )
+      : [...matchingLoadedStreams.streams, freshClassStream];
+
+    return enrichStudentsWithLevelRanking({
+      classId: effectivePinnedClassId,
+      classStudents: students,
+      streams: mergedStreams,
+      levelGroup: memberLevelGroup,
+    });
+  }, [
+    effectivePinnedClassId,
+    matchingLoadedStreams,
+    memberLevelGroup,
+    needsLevelStreams,
+    settings,
+    students,
+  ]);
+
+  const levelLoadFailedNames = matchingLoadedStreams?.failedClassNames ?? [];
+  const hasLevelFallbackError =
+    needsLevelStreams &&
+    !isLoadingLevelStreams &&
+    (levelLoadFailedNames.length > 0 || Boolean(levelEnrichment?.isBlocked));
+
+  const displayStudents =
+    needsLevelStreams &&
+    levelEnrichment &&
+    !levelEnrichment.isBlocked &&
+    levelLoadFailedNames.length === 0
+      ? levelEnrichment.students
+      : students;
+
   const fitScale = Math.min(1, Math.max(0.32, (containerWidth - 24) / A4_WIDTH_PX));
   const effectiveScale = previewZoom === "full" ? 1 : fitScale;
   const isCompactPreview = fitScale < 0.98;
 
   const readyStudents = useMemo(
-    () => students.filter((s) => !isStudentPending(s, settings)),
-    [students, settings],
+    () => displayStudents.filter((s) => !isStudentPending(s, effectiveSettings)),
+    [displayStudents, effectiveSettings],
   );
   const printableStudents = useMemo(
     () =>
       id
-        ? students.filter((s) => s.id === id)
+        ? displayStudents.filter((s) => s.id === id)
         : printFilter === "ready"
           ? readyStudents
-          : students,
-    [id, printFilter, readyStudents, students],
+          : displayStudents,
+    [displayStudents, id, printFilter, readyStudents],
   );
   const printScope: PrintScope = id ? "single" : printFilter === "ready" ? "ready_filter" : "all";
   const studentsWithMissingPhotos = printableStudents.filter((student) => !student.pictureUrl);
@@ -220,37 +404,39 @@ export function PrintPreview() {
         printFilter,
         id: id ?? "",
         settings: {
-          templateId: settings.templateId ?? "",
-          schoolName: settings.schoolName,
-          schoolMotto: settings.schoolMotto ?? "",
-          address: settings.address ?? "",
-          phoneNumber: settings.phoneNumber ?? "",
-          email: settings.email ?? "",
-          academicYear: settings.academicYear,
-          term: settings.term,
-          className: settings.className,
-          classSize: settings.classSize,
-          totalAttendanceDays: settings.totalAttendanceDays,
-          nextTermStarts: settings.nextTermStarts ?? "",
-          schoolType: settings.schoolType,
-          level: settings.level,
-          examType: settings.examType,
-          classScoreMax: settings.classScoreMax,
-          examScoreMax: settings.examScoreMax,
-          logoUrl: settings.logoUrl ?? "",
-          classTeacherName: settings.classTeacherName ?? "",
-          headTeacherName: settings.headTeacherName ?? "",
-          teacherSignature: settings.teacherSignature ?? "",
-          headTeacherSignature: settings.headTeacherSignature ?? "",
-          showClassPosition: settings.showClassPosition ?? true,
-          showSubjectPosition: settings.showSubjectPosition ?? true,
-          useCustomTemplateColor: settings.useCustomTemplateColor ?? false,
-          primaryColor: settings.primaryColor ?? "",
-          accentColor: settings.accentColor ?? "",
-          showFeeSchedule: settings.showFeeSchedule ?? true,
-          showStudentFeeArrearsOnReport: settings.showStudentFeeArrearsOnReport ?? false,
-          privateFeeItems: settings.privateFeeItems ?? [],
-          feePaymentNote: settings.feePaymentNote ?? "",
+          templateId: effectiveSettings.templateId ?? "",
+          schoolName: effectiveSettings.schoolName,
+          schoolMotto: effectiveSettings.schoolMotto ?? "",
+          address: effectiveSettings.address ?? "",
+          phoneNumber: effectiveSettings.phoneNumber ?? "",
+          email: effectiveSettings.email ?? "",
+          academicYear: effectiveSettings.academicYear,
+          term: effectiveSettings.term,
+          className: effectiveSettings.className,
+          classSize: effectiveSettings.classSize,
+          totalAttendanceDays: effectiveSettings.totalAttendanceDays,
+          nextTermStarts: effectiveSettings.nextTermStarts ?? "",
+          schoolType: effectiveSettings.schoolType,
+          level: effectiveSettings.level,
+          examType: effectiveSettings.examType,
+          classScoreMax: effectiveSettings.classScoreMax,
+          examScoreMax: effectiveSettings.examScoreMax,
+          logoUrl: effectiveSettings.logoUrl ?? "",
+          classTeacherName: effectiveSettings.classTeacherName ?? "",
+          headTeacherName: effectiveSettings.headTeacherName ?? "",
+          teacherSignature: effectiveSettings.teacherSignature ?? "",
+          headTeacherSignature: effectiveSettings.headTeacherSignature ?? "",
+          showClassPosition: effectiveSettings.showClassPosition ?? true,
+          showSubjectPosition: effectiveSettings.showSubjectPosition ?? true,
+          rankingScope: effectiveSettings.rankingScope ?? "class",
+          useLevelSubjectPosition: Boolean(effectiveSettings.useLevelSubjectPosition),
+          useCustomTemplateColor: effectiveSettings.useCustomTemplateColor ?? false,
+          primaryColor: effectiveSettings.primaryColor ?? "",
+          accentColor: effectiveSettings.accentColor ?? "",
+          showFeeSchedule: effectiveSettings.showFeeSchedule ?? true,
+          showStudentFeeArrearsOnReport: effectiveSettings.showStudentFeeArrearsOnReport ?? false,
+          privateFeeItems: effectiveSettings.privateFeeItems ?? [],
+          feePaymentNote: effectiveSettings.feePaymentNote ?? "",
         },
         students: printableStudents.map((s) => ({
           id: s.id,
@@ -259,6 +445,10 @@ export function PrintPreview() {
           totalScore: s.totalScore,
           averageScore: s.averageScore,
           classPosition: s.classPosition,
+          levelPosition: s.levelPosition ?? "",
+          levelSize: s.levelSize ?? 0,
+          levelGroupName: s.levelGroupName ?? "",
+          levelSubjectPositions: s.subjects.map((sub) => sub.levelSubjectPosition ?? ""),
           aggregate: s.aggregate,
           attendancePresent: s.attendancePresent,
           conduct: s.conduct ?? "",
@@ -269,7 +459,7 @@ export function PrintPreview() {
           feeArrears: s.feeArrears ?? 0,
         })),
       }),
-    [printMode, printFilter, id, settings, printableStudents],
+    [printMode, printFilter, id, effectiveSettings, printableStudents],
   );
 
   const buildReportCardsPdf = useCallback(
@@ -703,6 +893,44 @@ export function PrintPreview() {
             )}
 
             {/* ── INK MODE TOGGLE ───────────────────────────────────── */}
+            {hasLevelGroup && (
+              <div className="flex flex-col items-start gap-0.5 sm:items-center">
+                <p className="text-muted hidden text-[11px] font-black tracking-widest uppercase sm:block">
+                  Rank Display
+                </p>
+                <div
+                  role="group"
+                  aria-label="Rank display"
+                  className="border-border bg-subtle flex min-h-10 items-center rounded-xl border p-0.5 shadow-inner sm:h-9 sm:min-h-0"
+                >
+                  {(
+                    [
+                      { value: "class", label: "Class" },
+                      { value: "level", label: "Level" },
+                      { value: "both", label: "Both" },
+                    ] as const
+                  ).map((option) => {
+                    const isActive = effectiveRankingScope === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => handleRankingScopeChange(option.value)}
+                        aria-pressed={isActive}
+                        className={`rounded-[10px] px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                          isActive
+                            ? "bg-elevated text-primary-text shadow-sm"
+                            : "text-muted hover:text-main"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-col items-end gap-0.5 sm:items-center">
               <p className="text-muted hidden text-[11px] font-black tracking-widest uppercase sm:block">
                 Ink Mode
@@ -796,6 +1024,67 @@ export function PrintPreview() {
                 Switch to this class
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {hasLevelGroup && effectiveRankingScope !== "class" && memberLevelGroup && (
+        <div className="mx-auto max-w-5xl px-3 pt-3 sm:px-4 print:hidden">
+          <div
+            role="status"
+            className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${
+              hasLevelFallbackError
+                ? "border-amber-200 bg-amber-50/90 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-100"
+                : "border-indigo-200 bg-indigo-50/85 text-indigo-950 dark:border-indigo-800/70 dark:bg-indigo-950/45 dark:text-indigo-100"
+            }`}
+          >
+            <div className="min-w-0 flex-1">
+              {isLoadingLevelStreams ? (
+                <p className="font-semibold">
+                  Calculating combined ranks across {memberLevelGroup.name}...
+                </p>
+              ) : hasLevelFallbackError ? (
+                <p>
+                  <strong className="font-bold">Showing Class Rank only:</strong>{" "}
+                  {levelEnrichment?.hardBlocks[0]?.message ||
+                    (levelLoadFailedNames.length > 0
+                      ? `Could not load ${levelLoadFailedNames.join(", ")} from storage.`
+                      : `Combined ranking is unavailable for ${memberLevelGroup.name}.`)}
+                </p>
+              ) : (
+                <p>
+                  <strong className="font-bold">{memberLevelGroup.name}</strong>:{" "}
+                  {effectiveRankingScope === "level"
+                    ? "showing overall level rank"
+                    : "showing class + level rank"}{" "}
+                  across {levelEnrichment?.levelSize ?? 0} students. Prints{" "}
+                  {settings.className || "this class"} only &mdash; use Print Combined Broadsheet
+                  from Home or Analytics for all streams.
+                  {levelEnrichment && levelEnrichment.autoExcludedDemoCount > 0 && (
+                    <span className="ml-1 opacity-85">
+                      ({levelEnrichment.autoExcludedDemoCount} demo student
+                      {levelEnrichment.autoExcludedDemoCount === 1 ? "" : "s"} excluded from real
+                      level ranks)
+                    </span>
+                  )}
+                </p>
+              )}
+            </div>
+
+            {!isLoadingLevelStreams &&
+              !hasLevelFallbackError &&
+              effectiveRankingScope === "both" &&
+              showSubjectPosition && (
+                <label className="flex shrink-0 cursor-pointer items-center gap-2 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={effectiveUseLevelSubjectPosition}
+                    onChange={(e) => handleUseLevelSubjectPosChange(e.target.checked)}
+                    className="accent-primary h-4 w-4 rounded"
+                  />
+                  <span>Use level-wide rank in subject Pos. column</span>
+                </label>
+              )}
           </div>
         </div>
       )}
@@ -898,7 +1187,11 @@ export function PrintPreview() {
                 data-paper-surface="true"
                 className="bg-white text-black shadow-2xl print:m-0 print:p-0 print:shadow-none"
               >
-                <SelectedTemplate student={student} settings={settings} printMode={printMode} />
+                <SelectedTemplate
+                  student={student}
+                  settings={effectiveSettings}
+                  printMode={printMode}
+                />
               </div>
             </div>
           </div>
