@@ -92,12 +92,14 @@ export function AnalyticsStreamsTab({
   const subjectChartData = useMemo(
     () =>
       subjectComparison.slice(0, 10).map((row) => {
-        const entry: { name: string; [key: string]: string | number } = {
+        const entry: { name: string; [key: string]: string | number | null | undefined } = {
           name: row.subjectName,
         };
         for (const stream of result.streamSummaries) {
           const stats = row.byStream[stream.streamId];
-          entry[stream.streamId] = stats?.average ?? 0;
+          if (stats?.average !== null && stats?.average !== undefined) {
+            entry[stream.streamId] = stats.average;
+          }
         }
         return entry;
       }),

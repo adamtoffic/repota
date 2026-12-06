@@ -84,6 +84,7 @@ function LevelGroupModalContent({
   const [view, setView] = useState<"list" | "edit">(
     initialEditingGroup || initialView === "edit" ? "edit" : "list",
   );
+  const [navigatedToList, setNavigatedToList] = useState(false);
   const [editingGroupId, setEditingGroupId] = useState<string | undefined>(
     initialEditingGroup?.id,
   );
@@ -314,7 +315,7 @@ function LevelGroupModalContent({
             : `Created level group "${saved.name}"`,
           "success",
         );
-        if (initialGroupId) {
+        if (initialGroupId && !navigatedToList) {
           onClose();
         } else {
           setView("list");
@@ -363,6 +364,7 @@ function LevelGroupModalContent({
   const canSave =
     validation.isValid &&
     (!validation.requiresConfirmation || proceedWithWarnings) &&
+    !isLoadingPreview &&
     !isSubmitting;
 
   return (
@@ -375,10 +377,13 @@ function LevelGroupModalContent({
       <div className="p-5 sm:p-6">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            {view === "edit" && !initialGroupId && (
+            {view === "edit" && (
               <button
                 type="button"
-                onClick={() => setView("list")}
+                onClick={() => {
+                  setNavigatedToList(true);
+                  setView("list");
+                }}
                 aria-label="Back to level groups"
                 className="text-muted hover:bg-subtle hover:text-main rounded-lg p-1.5"
               >
@@ -851,7 +856,14 @@ function LevelGroupModalContent({
             <div className="border-border flex flex-wrap items-center justify-between gap-2 border-t pt-3">
               <button
                 type="button"
-                onClick={initialGroupId ? onClose : () => setView("list")}
+                onClick={
+                  initialGroupId && !navigatedToList
+                    ? onClose
+                    : () => {
+                        setNavigatedToList(true);
+                        setView("list");
+                      }
+                }
                 data-record="true"
                 className="border-border-strong bg-surface text-secondary hover:bg-subtle rounded-xl border px-4 py-2 text-xs font-bold"
               >

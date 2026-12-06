@@ -555,7 +555,7 @@ export const Analytics: React.FC = () => {
 
   const analyticsPdfKey = useMemo(
     () =>
-      `${analyticsScope}|${activeView}|${effectiveSettings.className || ""}|${JSON.stringify(filters)}|${filteredStudents
+      `${analyticsScope}|${activeView}|${levelRankBy}|${levelProceedWithWarnings}|${levelCombinedResult?.rankedStudents.length ?? 0}|${effectiveSettings.className || ""}|${JSON.stringify(filters)}|${filteredStudents
         .map((s) => `${s.id}:${s.totalScore ?? 0}`)
         .join(",")}|${compareBaseline?.loadId ?? ""}|${compareBaseline?.students.length ?? 0}|${compareModeOverride}|${compareExcludeDemo}|${compareIncludePending}|${compareManualPairs
         .map((p) => `${p.baselineStudentId}:${p.currentStudentId}`)
@@ -563,6 +563,9 @@ export const Analytics: React.FC = () => {
     [
       analyticsScope,
       activeView,
+      levelRankBy,
+      levelProceedWithWarnings,
+      levelCombinedResult?.rankedStudents.length,
       effectiveSettings.className,
       filters,
       filteredStudents,
@@ -617,7 +620,7 @@ export const Analytics: React.FC = () => {
       });
       captureEvent("Class_Tool_Used", {
         tool: "analytics_pdf_export",
-        students_count: filteredStudents.length,
+        students_count: activeView === "streams" ? sourceStudents.length : filteredStudents.length,
         school_level: settings.level || "unknown",
       });
     } catch (err) {
@@ -716,6 +719,9 @@ export const Analytics: React.FC = () => {
     return Array.from(subjects).sort();
   }, [sourceStudents]);
 
+  const isEmptyClassWithLevelGroup =
+    !isLevelScope && hasLevelGroup && Boolean(activeLevelGroup) && students.length === 0;
+
   if (students.length === 0 && !hasLevelGroup) {
     return (
       <div className="bg-background flex min-h-dvh flex-col font-sans">
@@ -785,7 +791,9 @@ export const Analytics: React.FC = () => {
                 </h1>
                 <p className="text-muted mt-0.5 text-sm">
                   {isLevelScope && activeLevelGroup
-                    ? `Level insights for ${activeLevelGroup.name} • ${filteredStudents.length} of ${sourceStudents.length} students`
+                    ? activeView === "streams"
+                      ? `Level insights for ${activeLevelGroup.name} • ${sourceStudents.length} ${sourceStudents.length === 1 ? "student" : "students"} across ${levelCombinedResult?.includedStreamCount ?? activeLevelGroup.classIds.length} streams`
+                      : `Level insights for ${activeLevelGroup.name} • ${filteredStudents.length} of ${sourceStudents.length} students`
                     : activeView === "compare"
                       ? `Deep insights for ${settings.className || "your class"} • ${students.length} ${students.length === 1 ? "student" : "students"} (full class comparison)`
                       : `Deep insights for ${settings.className || "your class"} • ${filteredStudents.length} of ${students.length} students`}
@@ -935,7 +943,7 @@ export const Analytics: React.FC = () => {
             })}
           </div>
 
-          {activeView !== "compare" && activeView !== "streams" && (
+          {activeView !== "compare" && activeView !== "streams" && !isEmptyClassWithLevelGroup && (
             <div className="flex items-center gap-2 lg:hidden">
               <button
                 type="button"
@@ -974,7 +982,7 @@ export const Analytics: React.FC = () => {
 
         <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-4">
           {/* Filters Sidebar */}
-          {activeView !== "compare" && activeView !== "streams" && (
+          {activeView !== "compare" && activeView !== "streams" && !isEmptyClassWithLevelGroup && (
             <div className={`${showMobileFilters ? "block" : "hidden"} lg:col-span-1 lg:block`}>
               <FilterPanel
                 filters={filters}
@@ -991,7 +999,7 @@ export const Analytics: React.FC = () => {
             role="tabpanel"
             aria-labelledby={`${tabsIdPrefix}-tab-${activeView}`}
             className={`space-y-4 sm:space-y-6 ${
-              activeView === "compare" || activeView === "streams"
+              activeView === "compare" || activeView === "streams" || isEmptyClassWithLevelGroup
                 ? "lg:col-span-4"
                 : "lg:col-span-3"
             }`}
@@ -1131,6 +1139,39 @@ export const Analytics: React.FC = () => {
                 />
               )}
 
+            {isEmptyClassWithLevelGroup && activeLevelGroup && activeView !== "compare" ? (
+              <Card padding="lg" className="text-center">
+                <Layers size={44} className="text-primary-text mx-auto mb-3" />
+                <h2 className="text-main mb-2 text-lg font-bold sm:text-xl">
+                  No Students in {settings.className || workspace?.activeClassMeta.name || "This Class"} Yet
+                </h2>
+                <p className="text-muted mx-auto max-w-md text-sm">
+                  Add students on Home or switch to your grouped {activeLevelGroup.name} analytics
+                  to inspect parallel streams.
+                </p>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleScopeSwitch("level")}
+                    className="bg-primary hover:bg-primary/90 inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-all active:scale-95"
+                  >
+                    <Layers className="h-4 w-4" />
+                    <span>
+                      Switch to Level Group: All {activeLevelGroup.name} ({levelStreamsShortLabel})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ to: "/" })}
+                    data-record="true"
+                    className="border-border-strong bg-surface text-secondary hover:bg-subtle inline-flex items-center justify-center rounded-xl border px-4 py-2.5 text-sm font-bold shadow-xs transition-all active:scale-95"
+                  >
+                    Go to Home
+                  </button>
+                </div>
+              </Card>
+            ) : (
+              <>
             {activeView === "overview" && (
               <AnalyticsOverviewTab
                 classPulseHeadline={classPulseHeadline}
@@ -1188,6 +1229,8 @@ export const Analytics: React.FC = () => {
                 subjectInsights={subjectInsights}
                 genderAnalysis={genderAnalysis}
               />
+            )}
+              </>
             )}
 
             {activeView === "compare" && (

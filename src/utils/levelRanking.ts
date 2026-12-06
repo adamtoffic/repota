@@ -10,7 +10,7 @@ import type {
 } from "../types";
 import { assignPositions, calculateAggregateDetails, processStudent } from "./gradeCalculator";
 import { isDemoStudent } from "./reportAnalytics";
-import { getScoredSubjectCounts, isStudentPending } from "./studentValidation";
+import { getScoredSubjectCounts, getSubjectScoreStatus, isStudentPending } from "./studentValidation";
 import {
   buildSubjectAlignmentPreview,
   parseClassLevelHint,
@@ -1098,7 +1098,8 @@ export interface StreamSubjectComparisonRow {
 
 /**
  * Computes per-stream and overall average/pass-rate breakdowns for every aligned subject
- * in a `CombinedLevelResult`, excluding pending students without scores.
+ * in a `CombinedLevelResult`, including every complete subject score (matching
+ * `BroadsheetPrintView`'s Subject Mean denominator) while excluding partial/unscored entries.
  */
 export function buildStreamSubjectComparison(
   result: CombinedLevelResult,
@@ -1107,7 +1108,7 @@ export function buildStreamSubjectComparison(
     return [];
   }
 
-  const gradedStudents = result.rankedStudents.filter(isEligibleForCombinedRank);
+  const isMockExam = result.examType === "MOCK";
   const streamIds = result.streamSummaries.map((s) => s.streamId);
 
   const buckets = new Map<string, Map<string, number[]>>();
@@ -1119,8 +1120,9 @@ export function buildStreamSubjectComparison(
     buckets.set(subjectName, streamMap);
   }
 
-  for (const student of gradedStudents) {
+  for (const student of result.rankedStudents) {
     for (const sub of student.subjects) {
+      if (getSubjectScoreStatus(sub, isMockExam) !== "complete") continue;
       const streamMap = buckets.get(sub.name);
       if (!streamMap) continue;
       const list = streamMap.get(student.sourceStreamId);

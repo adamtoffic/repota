@@ -162,12 +162,15 @@ function ClassSwitcherInner({
 
       {isOpen && (
         <div
-          id={listboxId}
-          role="listbox"
-          aria-label="Workspace classes"
+          data-testid="class-switcher-menu"
           className="border-border bg-elevated absolute right-0 left-0 z-50 mt-1.5 overflow-hidden rounded-xl border shadow-xl"
         >
-          <div className="max-h-60 overflow-y-auto p-1">
+          <div
+            id={listboxId}
+            role="listbox"
+            aria-label="Workspace classes"
+            className="max-h-60 overflow-y-auto p-1"
+          >
             {classes.map((cls) => {
               const isSelected = cls.id === activeClassId;
               const displayName = isSelected ? activeDisplayName : cls.name;
@@ -298,7 +301,6 @@ function ClassSwitcherInner({
       <LevelGroupModal
         isOpen={showLevelGroupModal}
         onClose={() => setShowLevelGroupModal(false)}
-        initialGroupId={activeLevelGroup?.id}
       />
 
       <ConfirmModal
@@ -306,7 +308,13 @@ function ClassSwitcherInner({
         title={`Combine ${pendingWarningConfirm?.group.name ?? "Level Group"} with Differences?`}
         message={
           pendingWarningConfirm
-            ? pendingWarningConfirm.warnings.map((w) => w.message).join(" ")
+            ? pendingWarningConfirm.warnings
+                .map((w) =>
+                  w.affectedStreams.length > 0
+                    ? `${w.message} (${w.affectedStreams.join(", ")})`
+                    : w.message,
+                )
+                .join(" ")
             : ""
         }
         confirmText="Proceed Anyway"

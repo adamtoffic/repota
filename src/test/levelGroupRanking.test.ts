@@ -293,6 +293,41 @@ describe("buildStreamSubjectComparison", () => {
     expect(frenchRow?.highestStreamId).toBeNull();
     expect(frenchRow?.spread).toBe(0);
   });
+
+  it("includes complete subject scores from overall-pending students while excluding partial and 0/0 scores", () => {
+    const streamA: CombineStreamInput = {
+      streamId: "s-a",
+      streamName: "JHS 1A",
+      source: "workspace",
+      settings: makeSettings({
+        className: "JHS 1A",
+        defaultSubjects: ["English Language", "Mathematics"],
+      }),
+      students: [
+        makeStudent("a1", "Complete Student", {
+          "English Language": [40, 40],
+          Mathematics: [40, 40],
+        }),
+        makeStudent("a2", "Overall Pending Student", {
+          "English Language": [30, 30], // complete (60) -> included
+          Mathematics: [25, 0], // partial in TERMLY -> excluded
+        }),
+        makeStudent("a3", "Zero Student", {
+          "English Language": [0, 0], // unscored -> excluded
+          Mathematics: [0, 0],
+        }),
+      ],
+    };
+
+    const combined = combineClassDatasets([streamA]);
+    const comparison = buildStreamSubjectComparison(combined);
+
+    const eng = comparison.find((r) => r.subjectName === "English Language");
+    expect(eng?.byStream["s-a"]).toEqual({ average: 70, passRate: 100, scoredCount: 2 });
+
+    const math = comparison.find((r) => r.subjectName === "Mathematics");
+    expect(math?.byStream["s-a"]).toEqual({ average: 80, passRate: 100, scoredCount: 1 });
+  });
 });
 
 describe("createMultiClassDemoPreset", () => {

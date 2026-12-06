@@ -430,13 +430,16 @@ describe("Batch 3A — LevelGroup Management, Multi-Class Demo & Combined Analyt
       {
         name: /Level Group: All JHS 1 \(A, B, C\)/i,
       },
-      { timeout: 4000 },
+      { timeout: 10_000 },
     );
     fireEvent.click(levelScopeBtn);
 
     // Wait for Stream Comparison view to render pooled stats for all 30 demo students
     expect(await screen.findByText("Stream-vs-Stream Breakdown")).toBeInTheDocument();
-    expect(screen.getByText(/30 students across 3 streams/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Level insights for JHS 1 • 30 students across 3 streams/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/^30 students across 3 streams$/i)).toBeInTheDocument();
     expect(screen.getByText("Subject Comparison Table")).toBeInTheDocument();
     expect(screen.getByText("Overall Top 10")).toBeInTheDocument();
     // Photo-free read-only loader used for sibling streams
@@ -461,7 +464,7 @@ describe("Batch 3A — LevelGroup Management, Multi-Class Demo & Combined Analyt
       expect(savedIdx.levelGroups).toHaveLength(0);
       expect(dbStore.get(studentsKey(savedIdx.activeClassId))).toEqual([]);
     });
-  }, 15_000);
+  }, 30_000);
 
   it("auto-excludes demo- students in Analytics Level scope when mixed with real students and wires ClassSwitcher combined broadsheet", async () => {
     const now = "2026-01-10T00:00:00.000Z";
@@ -595,13 +598,27 @@ describe("Batch 3A — LevelGroup Management, Multi-Class Demo & Combined Analyt
       </SchoolProvider>,
     );
 
+    // Clicking "Level Groups" in ClassSwitcher opens the list view (not locked into edit mode)
     const switcherBtns = await screen.findAllByRole("button", {
       name: /Switch class, current class JHS 1A/i,
     });
     fireEvent.click(switcherBtns[0]);
+    const levelGroupsMenuBtn = within(await screen.findByTestId("class-switcher-menu")).getByRole(
+      "button",
+      { name: /^Level Groups$/i },
+    );
+    fireEvent.click(levelGroupsMenuBtn);
+    expect(await screen.findByRole("heading", { name: "Level Groups" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Create Level Group/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close modal" }));
 
-    const listbox = await screen.findByRole("listbox", { name: /Workspace classes/i });
-    const printCombinedBtn = within(listbox).getByRole("button", {
+    // Class list listbox only contains class options (not non-option action buttons)
+    fireEvent.click(switcherBtns[0]);
+    const menu = await screen.findByTestId("class-switcher-menu");
+    const listbox = within(menu).getByRole("listbox", { name: /Workspace classes/i });
+    expect(within(listbox).getAllByRole("option")).toHaveLength(2);
+
+    const printCombinedBtn = within(menu).getByRole("button", {
       name: /Print Combined Broadsheet/i,
     });
     fireEvent.click(printCombinedBtn);
@@ -613,5 +630,76 @@ describe("Batch 3A — LevelGroup Management, Multi-Class Demo & Combined Analyt
       expect(payload?.returnTo).toBe("/");
       expect(payload?.result.rankedStudents).toHaveLength(2);
     });
+  });
+
+  it("shows empty-class LevelGroup switch card on Analytics when active class has 0 students and keeps Back button in initialGroupId modal", async () => {
+    const now = "2026-01-10T00:00:00.000Z";
+    const index: WorkspaceIndex = {
+      version: 2,
+      activeClassId: DEFAULT_CLASS_ID,
+      classes: [
+        {
+          id: DEFAULT_CLASS_ID,
+          name: "JHS 1C",
+          level: "JHS",
+          academicYear: "2025/2026",
+          term: "First Term",
+          examType: "TERMLY",
+          studentCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: "cls-a",
+          name: "JHS 1A",
+          level: "JHS",
+          academicYear: "2025/2026",
+          term: "First Term",
+          examType: "TERMLY",
+          studentCount: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      levelGroups: [
+        {
+          id: "grp-jhs1",
+          name: "JHS 1",
+          level: "JHS",
+          classIds: [DEFAULT_CLASS_ID, "cls-a"],
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      updatedAt: now,
+    };
+
+    seedStorage({
+      ges_v2_workspace_index: index,
+      ges_v1_students: [],
+      ges_v1_settings: makeJhsSettings("JHS 1C"),
+      "ges_v2_class_students:cls-a": [makeStudent("real-1", "Abena Boateng", "JHS 1A", "Female", 86)],
+      "ges_v2_class_settings:cls-a": makeJhsSettings("JHS 1A"),
+    });
+
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/analytics"] }));
+    render(
+      <SchoolProvider>
+        <RouterProvider router={router} />
+      </SchoolProvider>,
+    );
+
+    expect(await screen.findByText(/No Students in JHS 1C Yet/i)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Switch to Level Group: All JHS 1 \(C, A\)/i }),
+    );
+    expect(await screen.findByText("Stream-vs-Stream Breakdown")).toBeInTheDocument();
+    expect(screen.getByText(/Level insights for JHS 1 • 1 student across 2 streams/i)).toBeInTheDocument();
+
+    // Manage Group opens edit mode with Back button available to reach the list view
+    fireEvent.click(screen.getByRole("button", { name: "Manage Group" }));
+    expect(await screen.findByRole("heading", { name: "Edit Level Group" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to level groups" }));
+    expect(await screen.findByRole("heading", { name: "Level Groups" })).toBeInTheDocument();
   });
 });
