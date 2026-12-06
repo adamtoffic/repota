@@ -40,8 +40,8 @@ This repo uses PostHog via `posthog-js`, lazy-loaded from `src/main.tsx` alongsi
 - Properties: `students_imported`, `students_updated`, `import_source` (`"file" | "paste"`), `school_level`, `school_type`, `had_missing_gender`.
 
 #### 3) Loaded_Demo_Data
-- Trigger: `loadDemoData` in `src/context/SchoolContext.tsx`.
-- Properties: `school_level`, `school_type`, `demo_students_count`, `existing_students_count`, `is_empty_workspace`.
+- Trigger: `loadDemoData` in `src/context/SchoolContext.tsx` and `loadMultiClassDemo` in `src/context/school/useSchoolWorkspaceActions.ts`.
+- Properties: `school_level`, `school_type`, `demo_students_count`, `existing_students_count`, `is_empty_workspace`, plus optional `is_multi_class_demo` (`boolean`).
 
 #### 4) Auto_Remarks_Generated
 - Trigger: `autoGenerateRemarks` in `src/context/SchoolContext.tsx` (skipped when `students_count === 0`).
@@ -120,7 +120,7 @@ This repo uses PostHog via `posthog-js`, lazy-loaded from `src/main.tsx` alongsi
 - Properties: `outcome` (`"accepted" | "dismissed"`), `platform` (`"chromium" | "ios_instructions"`).
 
 #### 19) Class_Tool_Used
-- Trigger: unified event across class management & export utilities (`BulkAttendanceModal.tsx`, `BulkPromotionModal.tsx`, `Dashboard.tsx`, `SbaPage.tsx`, `QuickGradebook.tsx`, `Analytics.tsx`, `AnalyticsCompareTab.tsx`, `CombineClasses.tsx`, `BroadsheetPrintPreview.tsx`).
+- Trigger: unified event across class management & export utilities (`BulkAttendanceModal.tsx`, `BulkPromotionModal.tsx`, `Dashboard.tsx`, `SbaPage.tsx`, `QuickGradebook.tsx`, `Analytics.tsx`, `AnalyticsCompareTab.tsx`, `CombineClasses.tsx`, `BroadsheetPrintPreview.tsx`, `useLevelGroupActions.ts`).
 - Properties: `tool` (`"bulk_attendance" | "bulk_promotion" | "broadsheet_csv_export" | "detailed_broadsheet_csv_export" | "combined_broadsheet_csv_export" | "combined_detailed_broadsheet_csv_export" | "broadsheet_print" | "broadsheet_pdf_export" | "gradebook_csv_export" | "sba_sheet_csv_export" | "analytics_csv_export" | "analytics_pdf_export" | "term_comparison_csv_export" | "class_story_copied"`), `students_count`, `school_level`, and optional `streams_count` (on combined CSV/broadsheet exports) plus `broadsheet_scope` (`"class" | "combined"`), `print_mode` (`"color" | "bw"`), `rank_by` (`"average" | "aggregate"`), and `pages_count` (on broadsheet print/PDF exports).
 
 #### 20) Pin_Lock_Configured
