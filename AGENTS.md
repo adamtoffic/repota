@@ -26,6 +26,7 @@ Repota is an offline-first, privacy-first PWA for Ghanaian GES report cards buil
   - `SavedSubject.examScore` is stored **weighted** (`0..SchoolSettings.examScoreMax`), not raw `0–100`. Convert UI and CSV inputs via `convertExamRawToWeighted` / `formatExamWeightedAsRaw`.
   - `isStudentPending` treats `classScore === 0 || examScore === 0` (or fewer subjects than `settings.defaultSubjects`) as incomplete; `isStudentFailing` excludes pending students.
   - Sample students inserted by `loadDemoData` use a `demo-` ID prefix.
+  - Runtime-derived level-ranking fields (`levelPosition`, `levelSize`, `levelGroupName`, `levelSubjectPosition`) must be stripped by `stripDerivedStudentFields` (`src/utils/studentSanitizer.ts`) before persistence or backup export.
   - Legacy private-school fee fields (`schoolGift`, `canteenFees`, `firstAidFees`) are `@deprecated` for backup compatibility only; use `privateFeeItems`.
 
 ## Commands, Commits & Reports

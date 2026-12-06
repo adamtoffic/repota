@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-06
+
+### Added
+
+- **Native Level Groups & Combined Analytics Scope Switcher (Batch 3A, #81)**: `LevelGroupModal` with smart Ghana class-name hints (`parseClassLevelHint`), manual class toggles, custom group labels, Section 3 compatibility guardrails (`schoolLevel` / `examType` hard blocks and term/year/weight `"Proceed anyway"` confirmations), and automatic exclusion of `demo-` students from mixed `LevelGroup` rankings; **Scope Switcher** (`This Class` vs `Level Group`) and **Stream Comparison** view in `Analytics.tsx`; one-click **"Export Combined CSV"** & **"Print Combined Broadsheet"** shortcuts in Dashboard & `ClassSwitcher`; and one-click **"Try Multi-Class Demo (JHS 1A–C)"** preset with single **"Clear all demo data"** cleanup
+- **Optional Level Ranking on Printed Report Cards (Batch 3B, #82)**: Additive `rankingScope` (`"class"` | `"level"` | `"both"`, default `"class"`) and `useLevelSubjectPosition` settings with runtime-derived `levelPosition`, `levelSize`, `levelGroupName`, and `levelSubjectPosition` fields stripped by `stripDerivedStudentFields`; auto-synced `formatReportPosition`, `formatReportClassSize`, and single-ordinal `formatReportSubjectPosition` rendered inline across all 7 A4 templates without breaking single-A4 fit; lazy photo-free level enrichment in `PrintPreview` (`enrichStudentsWithLevelRanking`, scoped strictly to one class at a time per `D12`) with live `Class` | `Level` | `Both` controls, D3 soft-mismatch confirmation banner, and wrapped mobile toolbar; plus rank-scope controls in `LevelGroupModal` and `/settings/templates`
+- **Multi-Subject Teacher Sheet Merger — "Collect & Merge" (Batch 3C, #83)**: Zero-dependency pure-TS STORE-mode ZIP builder (`src/utils/zipBuilder.ts`) & **Export Subject Score Pack** (`.zip` + individual CSVs, UTF-8 BOM `\uFEFF` for Windows Excel Ghanaian characters, optional `Student Ref` & `Admission No` columns, empty-roster export guard); simultaneous 2–15 CSV merge in `ScoreImportModal` (`MultiSubjectMergePanel`, `ScorePackExportCard`, `MultiSubjectFileCard`) with filename/GES-alias/SBA-header detection, strict wrong-class `Student Ref` isolation, `resolveScoreIdentityColumns` renamed-header resilience, D20 guardrails against silently creating SBA tasks or flattening SBA component breakdowns, unmatched-row guardrail isolation, intra-file duplicate & `.zip`/`.xlsx` warnings, and single atomic `batchUpdateStudents` commit
+
+### Compatibility
+
+- 100% backward-compatible with `v2.2.0`, `v2.1.0`, `v2.0.0`, and `v1.0.0` storage (`ges_v1_students`, `ges_v1_settings`), IndexedDB (`repota-storage` v2 with `idb-blob://`), JSON backups, and `.repota` v1/v2 encrypted archives; all `v2.3.0` ranking settings are additive and runtime level-ranking fields are stripped before persistence or backup export
+
 ## [2.2.0] - 2026-12-04
 
 ### Added
@@ -92,7 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional PIN protection
 - No tracking or telemetry
 
-[Unreleased]: https://github.com/adamtoffic/repota/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/adamtoffic/repota/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/adamtoffic/repota/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/adamtoffic/repota/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/adamtoffic/repota/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/adamtoffic/repota/compare/v1.0.0...v2.0.0
