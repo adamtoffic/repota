@@ -296,4 +296,61 @@ test.describe("Repota Real-Browser Core Flows", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("8. Batch 3A Multi-Class Demo -> Level Group Analytics -> Combined Broadsheet -> Clear Demo", async ({
+    page,
+  }) => {
+    const errors = attachErrorCollector(page);
+    await page.goto("/");
+
+    const multiDemoBtn = page.getByRole("button", {
+      name: /Try Multi-Class Demo JHS 1A to 1C/i,
+    });
+    await expect(multiDemoBtn).toBeVisible({ timeout: 10000 });
+    await multiDemoBtn.click();
+
+    await expect(page.getByRole("button", { name: /JHS 1 · 3 streams/i })).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(visibleStudentLocator(page, "Kwame Mensah")).toBeVisible({ timeout: 10000 });
+
+    // One-click Combined CSV export from Dashboard Level Group bar
+    const csvDownloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export Combined CSV" }).click();
+    const csvDownload = await csvDownloadPromise;
+    expect(csvDownload.suggestedFilename()).toMatch(/^JHS_1_Combined_Broadsheet_.*\.csv$/);
+
+    // Navigate to Analytics and switch to Level Group scope
+    await page.getByLabel("Sidebar navigation").getByRole("link", { name: /^Analytics$/i }).click();
+    const levelScopeBtn = page.getByRole("button", {
+      name: /Level Group: All JHS 1 \(A, B, C\)/i,
+    });
+    await expect(levelScopeBtn).toBeVisible({ timeout: 10000 });
+    await levelScopeBtn.click();
+
+    await expect(page.getByText("Stream-vs-Stream Breakdown")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Subject Comparison Table")).toBeVisible();
+    await expect(page.getByText("Overall Top 10")).toBeVisible();
+
+    const aggregateToggle = page.getByLabel(/Rank by Aggregate \(lowest first\)/i);
+    await aggregateToggle.click();
+    await expect(page.getByText("Ranked by Aggregate")).toBeVisible();
+
+    // Open Combined Landscape Broadsheet and verify Back to Analytics link
+    await page.getByRole("button", { name: "Print Combined Broadsheet" }).click();
+    await expect(page).toHaveURL(/\/print-broadsheet\?source=combined/);
+    const backToAnalyticsLink = page.getByRole("link", { name: "Back to Analytics" });
+    await expect(backToAnalyticsLink).toBeVisible({ timeout: 10000 });
+    await backToAnalyticsLink.click();
+
+    // Return to Home and clear all demo data cleanly
+    await page.getByLabel("Sidebar navigation").getByRole("link", { name: /^Home$/i }).click();
+    await page.getByRole("button", { name: "Clear all demo data" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Clear All Demo Data" }).click();
+
+    await expect(page.getByRole("button", { name: "Add your first student" })).toBeVisible({
+      timeout: 10000,
+    });
+    expect(errors).toEqual([]);
+  });
 });
