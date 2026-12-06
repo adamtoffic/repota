@@ -207,6 +207,14 @@ export const Analytics: React.FC = () => {
     levelRankBy,
   ]);
 
+  const isLevelBlockedOrLoading = Boolean(
+    isLevelScope &&
+      (isLoadingLevelStreams ||
+        levelLoadFailed ||
+        !levelCombinedResult ||
+        levelCombinedResult.isBlocked),
+  );
+
   const activeGroupMemberNames = useMemo(() => {
     if (!activeLevelGroup || !workspace) return [];
     const byId = new Map(workspace.workspaceIndex.classes.map((cls) => [cls.id, cls.name]));
@@ -843,8 +851,14 @@ export const Analytics: React.FC = () => {
               <button
                 type="button"
                 onClick={handleExportPDF}
+                disabled={
+                  isEmptyClassWithLevelGroup ||
+                  (isLevelScope &&
+                    (isLevelBlockedOrLoading ||
+                      (levelCombinedResult?.rankedStudents.length ?? 0) === 0))
+                }
                 data-record="true"
-                className="bg-primary hover:bg-primary/90 flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-white shadow-sm transition-all active:scale-95 sm:gap-2 sm:text-sm sm:font-medium"
+                className="bg-primary hover:bg-primary/90 flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-white shadow-sm transition-all active:scale-95 disabled:opacity-50 sm:gap-2 sm:text-sm sm:font-medium"
                 title="Export analytics as PDF"
               >
                 <Download size={16} />
@@ -943,7 +957,10 @@ export const Analytics: React.FC = () => {
             })}
           </div>
 
-          {activeView !== "compare" && activeView !== "streams" && !isEmptyClassWithLevelGroup && (
+          {activeView !== "compare" &&
+            activeView !== "streams" &&
+            !isEmptyClassWithLevelGroup &&
+            !isLevelBlockedOrLoading && (
             <div className="flex items-center gap-2 lg:hidden">
               <button
                 type="button"
@@ -982,7 +999,10 @@ export const Analytics: React.FC = () => {
 
         <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-4">
           {/* Filters Sidebar */}
-          {activeView !== "compare" && activeView !== "streams" && !isEmptyClassWithLevelGroup && (
+          {activeView !== "compare" &&
+            activeView !== "streams" &&
+            !isEmptyClassWithLevelGroup &&
+            !isLevelBlockedOrLoading && (
             <div className={`${showMobileFilters ? "block" : "hidden"} lg:col-span-1 lg:block`}>
               <FilterPanel
                 filters={filters}
@@ -999,7 +1019,10 @@ export const Analytics: React.FC = () => {
             role="tabpanel"
             aria-labelledby={`${tabsIdPrefix}-tab-${activeView}`}
             className={`space-y-4 sm:space-y-6 ${
-              activeView === "compare" || activeView === "streams" || isEmptyClassWithLevelGroup
+              activeView === "compare" ||
+              activeView === "streams" ||
+              isEmptyClassWithLevelGroup ||
+              isLevelBlockedOrLoading
                 ? "lg:col-span-4"
                 : "lg:col-span-3"
             }`}
@@ -1100,6 +1123,7 @@ export const Analytics: React.FC = () => {
 
             {activeView !== "compare" &&
               activeView !== "streams" &&
+              !isLevelBlockedOrLoading &&
               filteredStudents.length > 0 &&
               gradedStudents.length === 0 && (
               <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-200">
@@ -1113,6 +1137,7 @@ export const Analytics: React.FC = () => {
 
             {activeView !== "compare" &&
               activeView !== "streams" &&
+              !isLevelBlockedOrLoading &&
               ungradedStudents.length > 0 &&
               gradedStudents.length > 0 && (
               <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-200">
@@ -1139,7 +1164,9 @@ export const Analytics: React.FC = () => {
                 />
               )}
 
-            {isEmptyClassWithLevelGroup && activeLevelGroup && activeView !== "compare" ? (
+            {isLevelBlockedOrLoading ? null : isEmptyClassWithLevelGroup &&
+              activeLevelGroup &&
+              activeView !== "compare" ? (
               <Card padding="lg" className="text-center">
                 <Layers size={44} className="text-primary-text mx-auto mb-3" />
                 <h2 className="text-main mb-2 text-lg font-bold sm:text-xl">

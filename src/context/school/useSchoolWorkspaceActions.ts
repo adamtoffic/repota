@@ -14,7 +14,6 @@ import type {
 } from "../../types";
 import { captureEvent } from "../../utils/analytics";
 import { createBackupHeartbeat } from "../../utils/dataProtection";
-import { createMultiClassDemoPreset } from "../../utils/demoData";
 import * as idbStorageApi from "../../utils/idbStorage";
 import {
   loadFromStorageResult,
@@ -1130,15 +1129,27 @@ export function useSchoolWorkspaceActions({
       );
       const updatesById = new Map(classStudentUpdates.map((u) => [u.classId, u]));
 
-      const demoClassIds = new Set(
-        currentIndex.classes.filter((cls) => cls.isDemo).map((cls) => cls.id),
+      const emptyDemoClassIds = new Set(
+        currentIndex.classes
+          .filter((cls) =>
+            Boolean(cls.isDemo && (updatesById.get(cls.id)?.realStudents.length ?? 0) === 0),
+          )
+          .map((cls) => cls.id),
+      );
+      const groupsWithDeletedDemoClass = new Set(
+        currentIndex.levelGroups
+          .filter((group) => group.classIds.some((id) => deletedClassIds.has(id)))
+          .map((group) => group.id),
       );
       let nextLevelGroups = currentIndex.levelGroups.filter(
-        (group) => !group.classIds.every((id) => demoClassIds.has(id)),
+        (group) => !group.classIds.every((id) => emptyDemoClassIds.has(id)),
       );
       for (const deletedId of deletedClassIds) {
         nextLevelGroups = pruneDeletedClassFromLevelGroups(nextLevelGroups, deletedId);
       }
+      nextLevelGroups = nextLevelGroups.filter(
+        (group) => !groupsWithDeletedDemoClass.has(group.id) || group.classIds.length >= 2,
+      );
 
       const nextClasses = currentIndex.classes
         .filter((cls) => !deletedClassIds.has(cls.id))
@@ -1492,6 +1503,7 @@ export function useSchoolWorkspaceActions({
 
       const currentIndex = workspaceIndexRef.current;
       const existingCount = studentsRef.current.length;
+      const { createMultiClassDemoPreset } = await import("../../utils/demoData");
       const preset = createMultiClassDemoPreset(settingsRef.current);
       const nowIso = new Date().toISOString();
 

@@ -702,4 +702,176 @@ describe("Batch 3A — LevelGroup Management, Multi-Class Demo & Combined Analyt
     fireEvent.click(screen.getByRole("button", { name: "Back to level groups" }));
     expect(await screen.findByRole("heading", { name: "Level Groups" })).toBeInTheDocument();
   });
+
+  it("hides empty 0% Analytics sub-tabs and disables Export PDF while Level Scope is blocked by unconfirmed warnings", async () => {
+    const now = "2026-01-10T00:00:00.000Z";
+    const index: WorkspaceIndex = {
+      version: 2,
+      activeClassId: DEFAULT_CLASS_ID,
+      classes: [
+        {
+          id: DEFAULT_CLASS_ID,
+          name: "JHS 1A",
+          level: "JHS",
+          academicYear: "2025/2026",
+          term: "First Term",
+          examType: "TERMLY",
+          studentCount: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: "cls-b",
+          name: "JHS 1B",
+          level: "JHS",
+          academicYear: "2025/2026",
+          term: "Second Term",
+          examType: "TERMLY",
+          studentCount: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      levelGroups: [
+        {
+          id: "grp-jhs1",
+          name: "JHS 1",
+          level: "JHS",
+          classIds: [DEFAULT_CLASS_ID, "cls-b"],
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      updatedAt: now,
+    };
+
+    seedStorage({
+      ges_v2_workspace_index: index,
+      ges_v1_students: [makeStudent("real-1", "Abena Boateng", "JHS 1A", "Female", 86)],
+      ges_v1_settings: makeJhsSettings("JHS 1A"),
+      "ges_v2_class_students:cls-b": [makeStudent("real-2", "Kojo Antwi", "JHS 1B", "Male", 78)],
+      "ges_v2_class_settings:cls-b": {
+        ...makeJhsSettings("JHS 1B"),
+        term: "Second Term",
+      },
+    });
+
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/analytics"] }));
+    render(
+      <SchoolProvider>
+        <RouterProvider router={router} />
+      </SchoolProvider>,
+    );
+
+    const levelScopeBtn = await screen.findByRole("button", {
+      name: /Level Group: All JHS 1/i,
+    });
+    fireEvent.click(levelScopeBtn);
+
+    const proceedCheckbox = await screen.findByLabelText(/Proceed anyway/i);
+    const pdfBtn = screen.getByRole("button", { name: /Export PDF/i });
+    expect(pdfBtn).toBeDisabled();
+
+    // Switching to Overview while unconfirmed must NOT render 0% empty overview charts or FilterPanel
+    fireEvent.click(screen.getByRole("tab", { name: /^Overview$/i }));
+    expect(screen.queryByText(/^Class Average$/i)).not.toBeInTheDocument();
+    expect(pdfBtn).toBeDisabled();
+
+    // Confirm warnings -> Overview populates and Export PDF unlocks
+    fireEvent.click(proceedCheckbox);
+    expect(await screen.findByText(/^Class Average$/i)).toBeInTheDocument();
+    expect(pdfBtn).toBeEnabled();
+  });
+
+  it("clearAllDemoData preserves a LevelGroup when 2+ demo classes were converted with real students", async () => {
+    const now = "2026-01-10T00:00:00.000Z";
+    const index: WorkspaceIndex = {
+      version: 2,
+      activeClassId: DEFAULT_CLASS_ID,
+      classes: [
+        {
+          id: DEFAULT_CLASS_ID,
+          name: "JHS 1A",
+          level: "JHS",
+          academicYear: "2025/2026",
+          term: "First Term",
+          examType: "TERMLY",
+          studentCount: 2,
+          isDemo: true,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: "cls-b",
+          name: "JHS 1B",
+          level: "JHS",
+          academicYear: "2025/2026",
+          term: "First Term",
+          examType: "TERMLY",
+          studentCount: 1,
+          isDemo: true,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: "cls-c",
+          name: "JHS 1C",
+          level: "JHS",
+          academicYear: "2025/2026",
+          term: "First Term",
+          examType: "TERMLY",
+          studentCount: 1,
+          isDemo: true,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      levelGroups: [
+        {
+          id: "grp-jhs1",
+          name: "JHS 1",
+          level: "JHS",
+          classIds: [DEFAULT_CLASS_ID, "cls-b", "cls-c"],
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      updatedAt: now,
+    };
+
+    seedStorage({
+      ges_v2_workspace_index: index,
+      ges_v1_students: [
+        makeStudent("real-1", "Abena Boateng", "JHS 1A", "Female", 86),
+        makeStudent(`${DEMO_STUDENT_PREFIX}1a`, "Demo One", "JHS 1A", "Male", 70),
+      ],
+      ges_v1_settings: makeJhsSettings("JHS 1A"),
+      "ges_v2_class_students:cls-b": [
+        makeStudent("real-2", "Kojo Antwi", "JHS 1B", "Male", 78),
+      ],
+      "ges_v2_class_settings:cls-b": makeJhsSettings("JHS 1B"),
+      "ges_v2_class_students:cls-c": [
+        makeStudent(`${DEMO_STUDENT_PREFIX}1c`, "Demo Only", "JHS 1C", "Female", 75),
+      ],
+      "ges_v2_class_settings:cls-c": makeJhsSettings("JHS 1C"),
+    });
+
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/"] }));
+    render(
+      <SchoolProvider>
+        <RouterProvider router={router} />
+      </SchoolProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /Clear all demo data/i }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Clear All Demo Data/i }));
+
+    await waitFor(() => {
+      const savedIdx = dbStore.get("ges_v2_workspace_index") as WorkspaceIndex;
+      expect(savedIdx.classes.map((c) => c.id)).toEqual([DEFAULT_CLASS_ID, "cls-b"]);
+      expect(savedIdx.levelGroups).toHaveLength(1);
+      expect(savedIdx.levelGroups[0].classIds).toEqual([DEFAULT_CLASS_ID, "cls-b"]);
+    });
+  });
 });
