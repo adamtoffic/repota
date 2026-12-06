@@ -18,6 +18,7 @@ import {
   ADMISSION_NO_HEADERS,
   DERIVED_EXPORT_HEADERS,
   IGNORED_SCORE_METADATA_HEADERS,
+  NAME_COLUMN_HEADERS,
   STUDENT_REF_HEADERS,
   buildDetailedStudentLookup,
   cleanTaskNameFromHeader,
@@ -27,6 +28,7 @@ import {
   normalizeStudentNameKey,
   parseOptionalNumber,
   parseTabularText,
+  resolveScoreIdentityColumns,
   resolveStudentIdentity,
   stripNameListPrefix,
   type StudentMatchMethod,
@@ -35,7 +37,6 @@ import type { ParsedSbaComponentPatch, SbaConflictPolicy } from "./sbaCsvParser"
 
 export const MAX_MULTI_SUBJECT_FILES = 15;
 
-const NAME_COLUMN_HEADERS = new Set(["name", "studentname", "fullname", "student"]);
 const EXAM_COLUMN_HEADERS = new Set([
   "exam",
   "examscore",
@@ -91,6 +92,7 @@ export interface MultiSubjectParsedRow {
   admissionNo?: string;
   matchStatus: "matched" | "unmatched" | "ambiguous_homonym";
   matchMethod?: StudentMatchMethod | "manual";
+  unmatchedReason?: "unknown_student_ref" | "not_found";
   matchedStudentId?: string;
   ambiguousCandidates?: AmbiguousHomonymCandidate[];
   homonymReason?: "duplicate_name" | "duplicate_admission_no";
@@ -139,6 +141,7 @@ export interface MultiSubjectFileParseResult {
   rows: MultiSubjectParsedRow[];
   matchedStudentCount: number;
   unmatchedStudentCount: number;
+  unknownStudentRefCount: number;
   ambiguousHomonymCount: number;
   duplicateRowCount: number;
   conflictCount: number;
@@ -399,6 +402,7 @@ export function parseMultiSubjectFile({
       rows: [],
       matchedStudentCount: 0,
       unmatchedStudentCount: 0,
+      unknownStudentRefCount: 0,
       ambiguousHomonymCount: 0,
       duplicateRowCount: 0,
       conflictCount: 0,
@@ -413,14 +417,8 @@ export function parseMultiSubjectFile({
   const dataRows = table.slice(1);
   const lookup = buildDetailedStudentLookup(existingStudents);
 
-  const nameColIdx = normalizedHeaders.findIndex((h) => NAME_COLUMN_HEADERS.has(h));
-  const effectiveNameCol = nameColIdx >= 0 ? nameColIdx : 0;
-  const studentRefCol = normalizedHeaders.findIndex(
-    (h, idx) => idx !== effectiveNameCol && STUDENT_REF_HEADERS.has(h),
-  );
-  const admissionNoCol = normalizedHeaders.findIndex(
-    (h, idx) => idx !== effectiveNameCol && idx !== studentRefCol && ADMISSION_NO_HEADERS.has(h),
-  );
+  const { nameCol: effectiveNameCol, studentRefCol, admissionNoCol } =
+    resolveScoreIdentityColumns(normalizedHeaders);
 
   const isIdentityOrMetadataCol = (idx: number): boolean => {
     if (idx === effectiveNameCol || idx === studentRefCol || idx === admissionNoCol) return true;
@@ -542,6 +540,7 @@ export function parseMultiSubjectFile({
   const seenRowKeys = new Set<string>();
   let matchedStudentCount = 0;
   let unmatchedStudentCount = 0;
+  let unknownStudentRefCount = 0;
   let ambiguousHomonymCount = 0;
   let duplicateRowCount = 0;
   let conflictCount = 0;
@@ -551,13 +550,15 @@ export function parseMultiSubjectFile({
 
   for (let rowIndex = 0; rowIndex < dataRows.length; rowIndex++) {
     const cells = dataRows[rowIndex];
-    const rawName = (cells[effectiveNameCol] ?? "").replace(/\s+/g, " ").trim();
+    const rawName =
+      effectiveNameCol >= 0 ? (cells[effectiveNameCol] ?? "").replace(/\s+/g, " ").trim() : "";
     const studentRef = studentRefCol >= 0 ? (cells[studentRefCol] ?? "").trim() : undefined;
     const admissionNo = admissionNoCol >= 0 ? (cells[admissionNoCol] ?? "").trim() : undefined;
     if (!rawName && !studentRef && !admissionNo) continue;
 
     let matchStatus: MultiSubjectParsedRow["matchStatus"] = "unmatched";
     let matchMethod: MultiSubjectParsedRow["matchMethod"];
+    let unmatchedReason: MultiSubjectParsedRow["unmatchedReason"];
     let matchedStudent: StudentRecord | undefined;
     let ambiguousCandidates: AmbiguousHomonymCandidate[] | undefined;
     let homonymReason: MultiSubjectParsedRow["homonymReason"];
@@ -586,6 +587,8 @@ export function parseMultiSubjectFile({
           name: c.name,
           admissionNumber: c.admissionNumber,
         }));
+      } else {
+        unmatchedReason = identity.reason;
       }
     }
 
@@ -599,6 +602,8 @@ export function parseMultiSubjectFile({
       seenRowKeys.add(matchedStudent.id);
     } else if (matchStatus === "ambiguous_homonym") {
       ambiguousHomonymCount++;
+    } else if (unmatchedReason === "unknown_student_ref") {
+      unknownStudentRefCount++;
     } else {
       unmatchedStudentCount++;
       const unmatchedKey = `unmatched:${normalizeStudentNameKey(rawName || admissionNo || studentRef || "")}`;
@@ -609,11 +614,12 @@ export function parseMultiSubjectFile({
       seenRowKeys.add(unmatchedKey);
     }
 
+    const isMatchedRow = matchStatus === "matched" && Boolean(matchedStudent);
     const existingSubject = matchedStudent?.subjects.find(
       (s) => s.name === targetSubject || s.name.trim().toLowerCase() === normalizedTargetSubject,
     );
 
-    if (shouldEvaluateDirectClass && hasActiveSbaBreakdown) {
+    if (isMatchedRow && shouldEvaluateDirectClass && hasActiveSbaBreakdown) {
       const directVal = parseOptionalNumber(cells[directClassCol]);
       if (
         directVal !== undefined &&
@@ -661,7 +667,7 @@ export function parseMultiSubjectFile({
         const val = parseOptionalNumber(cells[colIdx]);
         if (val === undefined) return;
         const clamped = val > task.maxScore;
-        if (clamped) {
+        if (clamped && isMatchedRow) {
           hasWarnings = true;
           hasOverMaxError = true;
           overMaxCount++;
@@ -674,7 +680,7 @@ export function parseMultiSubjectFile({
         const existingScore =
           existingComp && existingComp.score > 0 ? existingComp.score : undefined;
         const isConflict = existingScore !== undefined && existingScore !== clampedVal;
-        if (isConflict) {
+        if (isConflict && isMatchedRow) {
           hasConflicts = true;
           conflictCount++;
         }
@@ -718,7 +724,7 @@ export function parseMultiSubjectFile({
       const val = parseOptionalNumber(cells[directClassCol]);
       if (val !== undefined) {
         const res = clampDirectClassScore(val, settings.classScoreMax);
-        if (res.wasClamped) {
+        if (res.wasClamped && isMatchedRow) {
           hasWarnings = true;
           hasOverMaxError = true;
           overMaxCount++;
@@ -728,7 +734,7 @@ export function parseMultiSubjectFile({
             ? existingSubject.classScore
             : undefined;
         const isConflict = existingCls !== undefined && existingCls !== res.score;
-        if (isConflict) {
+        if (isConflict && isMatchedRow) {
           hasConflicts = true;
           conflictCount++;
         }
@@ -753,7 +759,7 @@ export function parseMultiSubjectFile({
       const val = parseOptionalNumber(cells[examCol]);
       if (val !== undefined) {
         const res = convertExamRawToWeighted(val, settings.examScoreMax);
-        if (res.wasClamped) {
+        if (res.wasClamped && isMatchedRow) {
           hasWarnings = true;
           hasOverMaxError = true;
           overMaxCount++;
@@ -765,7 +771,7 @@ export function parseMultiSubjectFile({
           existingSubject !== undefined &&
           existingSubject.examScore > 0 &&
           existingSubject.examScore !== res.weightedScore;
-        if (isConflict) {
+        if (isConflict && isMatchedRow) {
           hasConflicts = true;
           conflictCount++;
         }
@@ -813,6 +819,7 @@ export function parseMultiSubjectFile({
       admissionNo: admissionNo || undefined,
       matchStatus,
       matchMethod,
+      ...(unmatchedReason ? { unmatchedReason } : {}),
       matchedStudentId: matchedStudent?.id,
       ...(ambiguousCandidates ? { ambiguousCandidates } : {}),
       ...(homonymReason ? { homonymReason } : {}),
@@ -835,7 +842,7 @@ export function parseMultiSubjectFile({
   }
 
   const sbaFlattenWarning: SbaFlattenWarningInfo | undefined =
-    shouldEvaluateDirectClass && hasActiveSbaBreakdown
+    shouldEvaluateDirectClass && hasActiveSbaBreakdown && directClassAffectedCount > 0
       ? {
           rawHeader: directClassHeader,
           activeTaskNames: existingTasks.map((t) => t.name),
@@ -859,6 +866,7 @@ export function parseMultiSubjectFile({
     rows,
     matchedStudentCount,
     unmatchedStudentCount,
+    unknownStudentRefCount,
     ambiguousHomonymCount,
     duplicateRowCount,
     conflictCount,

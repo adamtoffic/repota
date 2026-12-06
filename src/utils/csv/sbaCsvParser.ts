@@ -27,6 +27,7 @@ import {
   normalizeStudentNameKey,
   parseOptionalNumber,
   parseTabularText,
+  resolveScoreIdentityColumns,
   resolveStudentIdentity,
   stripNameListPrefix,
 } from "./tabularParser";
@@ -64,6 +65,8 @@ export interface ParsedSbaScoreRow {
   studentName: string;
   matchedStudentId?: string;
   isNewStudent: boolean;
+  isAmbiguousHomonym?: boolean;
+  isUnknownStudentRef?: boolean;
   isDuplicateInImport: boolean;
   componentScores: ParsedSbaComponentPatch[];
   directClassScore?: {
@@ -103,6 +106,8 @@ export interface SbaImportParseResult {
   overMaxCount: number;
   matchedStudentCount: number;
   unmatchedStudentCount: number;
+  ambiguousHomonymCount?: number;
+  unknownStudentRefCount?: number;
   headerMismatchWarning?: string;
 }
 
@@ -202,10 +207,7 @@ export function inspectUploadedScoreCsv(
 
   const rawHeaders = table[0];
   const normalizedHeaders = rawHeaders.map(normalizeHeader);
-  const nameColIdx = normalizedHeaders.findIndex((h) =>
-    ["name", "studentname", "fullname", "student"].includes(h),
-  );
-  const effectiveNameCol = nameColIdx >= 0 ? nameColIdx : 0;
+  const { nameCol: effectiveNameCol } = resolveScoreIdentityColumns(normalizedHeaders);
 
   const scoreCols = rawHeaders
     .map((raw, idx) => ({ raw, norm: normalizedHeaders[idx], idx }))
@@ -320,16 +322,8 @@ export function parseSbaScoreImport({
 
   const studentLookup = buildDetailedStudentLookup(existingStudents);
 
-  const nameColIdx = normalizedHeaders.findIndex((h) =>
-    ["name", "studentname", "fullname", "student"].includes(h),
-  );
-  const effectiveNameCol = nameColIdx >= 0 ? nameColIdx : 0;
-  const studentRefCol = normalizedHeaders.findIndex(
-    (h, idx) => idx !== effectiveNameCol && STUDENT_REF_HEADERS.has(h),
-  );
-  const admissionNoCol = normalizedHeaders.findIndex(
-    (h, idx) => idx !== effectiveNameCol && idx !== studentRefCol && ADMISSION_NO_HEADERS.has(h),
-  );
+  const { nameCol: effectiveNameCol, studentRefCol, admissionNoCol } =
+    resolveScoreIdentityColumns(normalizedHeaders);
   const isIdentityOrMetadataCol = (idx: number): boolean => {
     if (idx === effectiveNameCol || idx === studentRefCol || idx === admissionNoCol) return true;
     const norm = normalizedHeaders[idx];
@@ -511,9 +505,12 @@ export function parseSbaScoreImport({
   let overMaxCount = 0;
   let matchedStudentCount = 0;
   let unmatchedStudentCount = 0;
+  let ambiguousHomonymCount = 0;
+  let unknownStudentRefCount = 0;
 
   for (const cells of dataRows) {
-    const rawName = (cells[effectiveNameCol] ?? "").replace(/\s+/g, " ").trim();
+    const rawName =
+      effectiveNameCol >= 0 ? (cells[effectiveNameCol] ?? "").replace(/\s+/g, " ").trim() : "";
     const studentRef = studentRefCol >= 0 ? (cells[studentRefCol] ?? "").trim() : undefined;
     const admissionNo = admissionNoCol >= 0 ? (cells[admissionNoCol] ?? "").trim() : undefined;
     if (!rawName && !studentRef && !admissionNo) continue;
@@ -525,14 +522,23 @@ export function parseSbaScoreImport({
       lookup: studentLookup,
     });
     const matchedStudent = identityMatch.status === "matched" ? identityMatch.student : undefined;
+    const isAmbiguousHomonym = identityMatch.status === "ambiguous_homonym";
+    const isUnknownStudentRef =
+      identityMatch.status === "unmatched" && identityMatch.reason === "unknown_student_ref";
+    const isSkippedIdentity = isAmbiguousHomonym || isUnknownStudentRef;
+
     const nameKey = matchedStudent
       ? matchedStudent.id
-      : normalizeStudentNameKey(rawName || admissionNo || studentRef || "");
+      : isAmbiguousHomonym
+        ? `homonym:${rows.length}:${normalizeStudentNameKey(rawName || admissionNo || "")}`
+        : normalizeStudentNameKey(rawName || admissionNo || studentRef || "");
     const isDuplicateInImport = seenNames.has(nameKey);
     if (isDuplicateInImport) duplicateRowCount++;
     seenNames.add(nameKey);
 
     if (matchedStudent) matchedStudentCount++;
+    else if (isAmbiguousHomonym) ambiguousHomonymCount++;
+    else if (isUnknownStudentRef) unknownStudentRefCount++;
     else unmatchedStudentCount++;
 
     const existingSubject = matchedStudent?.subjects.find(
@@ -578,7 +584,7 @@ export function parseSbaScoreImport({
         const val = parseOptionalNumber(cells[colIdx]);
         if (val === undefined) return;
         const clamped = val > task.maxScore;
-        if (clamped) {
+        if (clamped && !isSkippedIdentity) {
           hasWarnings = true;
           hasOverMaxError = true;
           overMaxCount++;
@@ -590,7 +596,7 @@ export function parseSbaScoreImport({
         );
         const existingScore = existingComp && existingComp.score > 0 ? existingComp.score : undefined;
         const isConflict = existingScore !== undefined && existingScore !== clampedVal;
-        if (isConflict) {
+        if (isConflict && !isSkippedIdentity) {
           hasConflicts = true;
           conflictCount++;
         }
@@ -633,7 +639,7 @@ export function parseSbaScoreImport({
       const val = parseOptionalNumber(cells[directClassCol]);
       if (val !== undefined) {
         const res = clampDirectClassScore(val, settings.classScoreMax);
-        if (res.wasClamped) {
+        if (res.wasClamped && !isSkippedIdentity) {
           hasWarnings = true;
           hasOverMaxError = true;
           overMaxCount++;
@@ -641,7 +647,7 @@ export function parseSbaScoreImport({
         const existingCls =
           existingSubject && existingSubject.classScore > 0 ? existingSubject.classScore : undefined;
         const isConflict = existingCls !== undefined && existingCls !== res.score;
-        if (isConflict) {
+        if (isConflict && !isSkippedIdentity) {
           hasConflicts = true;
           conflictCount++;
         }
@@ -665,7 +671,7 @@ export function parseSbaScoreImport({
       const val = parseOptionalNumber(cells[examCol]);
       if (val !== undefined) {
         const res = convertExamRawToWeighted(val, settings.examScoreMax);
-        if (res.wasClamped) {
+        if (res.wasClamped && !isSkippedIdentity) {
           hasWarnings = true;
           hasOverMaxError = true;
           overMaxCount++;
@@ -677,7 +683,7 @@ export function parseSbaScoreImport({
           existingSubject !== undefined &&
           existingSubject.examScore > 0 &&
           existingSubject.examScore !== res.weightedScore;
-        if (isConflict) {
+        if (isConflict && !isSkippedIdentity) {
           hasConflicts = true;
           conflictCount++;
         }
@@ -709,9 +715,13 @@ export function parseSbaScoreImport({
       examRawScore !== undefined ? examRawScore.weighted : existingExamWeighted;
 
     rows.push({
-      studentName: matchedStudent ? matchedStudent.name : stripNameListPrefix(rawName),
+      studentName: matchedStudent
+        ? matchedStudent.name
+        : stripNameListPrefix(rawName || admissionNo || studentRef || ""),
       matchedStudentId: matchedStudent?.id,
-      isNewStudent: !matchedStudent,
+      isNewStudent: !matchedStudent && !isSkippedIdentity,
+      ...(isAmbiguousHomonym ? { isAmbiguousHomonym: true } : {}),
+      ...(isUnknownStudentRef ? { isUnknownStudentRef: true } : {}),
       isDuplicateInImport,
       componentScores,
       directClassScore,
@@ -739,6 +749,8 @@ export function parseSbaScoreImport({
     overMaxCount,
     matchedStudentCount,
     unmatchedStudentCount,
+    ...(ambiguousHomonymCount > 0 ? { ambiguousHomonymCount } : {}),
+    ...(unknownStudentRefCount > 0 ? { unknownStudentRefCount } : {}),
     ...(headerMismatchWarning ? { headerMismatchWarning } : {}),
   };
 }

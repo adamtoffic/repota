@@ -588,4 +588,94 @@ describe("parseMultiSubjectFile & buildMultiSubjectMergePlan", () => {
     expect(mockFile.sbaFlattenWarning).toBeUndefined();
     expect(mockFile.rows[0].examRawScore).toMatchObject({ raw: 84, weighted: 84 });
   });
+
+  it("enforces strict Student Ref wrong-class guard, renamed Name header resilience, unmatched-row isolation, UTF-8 BOM on packs, and safe single-subject homonym skipping", () => {
+    // 1. Non-empty unknown Student Ref NEVER falls back to Name (prevents cross-class overwrites)
+    const wrongClassFile = parseMultiSubjectFile({
+      fileId: "wrong-class",
+      filename: "RME.csv",
+      rawText: [
+        "Student Ref,Name,Class Score (/50),Exam (/100)",
+        "other-class-uuid,Ama Serwaa,30,80",
+        ",Ama Serwaa,25,70", // blank Student Ref falls back to Name cleanly
+      ].join("\n"),
+      targetSubject: "RME",
+      existingStudents: baseStudents,
+      settings: baseSettings,
+    });
+    expect(wrongClassFile.unknownStudentRefCount).toBe(1);
+    expect(wrongClassFile.unmatchedStudentCount).toBe(0);
+    expect(wrongClassFile.rows[0]).toMatchObject({
+      matchStatus: "unmatched",
+      unmatchedReason: "unknown_student_ref",
+      hasApplicableChanges: false,
+    });
+    expect(wrongClassFile.rows[1]).toMatchObject({
+      matchStatus: "matched",
+      matchMethod: "name",
+      matchedStudentId: "stu-ama-1",
+    });
+
+    // 2. Renamed "Name" header ("Pupil") with Student Ref at col 0 must NOT hijack Student Ref
+    const renamedNameColFile = parseMultiSubjectFile({
+      fileId: "renamed-name",
+      filename: "RME.csv",
+      rawText: "Student Ref,Pupil,Exam (/100)\nstu-kwame-1,Kwame Mensah,88",
+      targetSubject: "RME",
+      existingStudents: baseStudents,
+      settings: baseSettings,
+    });
+    expect(renamedNameColFile.matchedStudentCount).toBe(1);
+    expect(renamedNameColFile.rows[0]).toMatchObject({
+      matchedStudentId: "stu-kwame-1",
+      matchMethod: "student_ref",
+    });
+
+    // 3. Unmatched / skipped row with out-of-range cell (e.g. Excel footer "Class Average, 999")
+    // or flat Class Score on unmatched row must NOT inflate overMaxCount / directClassAffectedCount
+    const footerRowFile = parseMultiSubjectFile({
+      fileId: "footer-row",
+      filename: "Mathematics.csv",
+      rawText: [
+        "Student Ref,Name,Class Score (/50),Exam (/100)",
+        "stu-kwame-1,Kwame Mensah,,80",
+        ",Class Average,45,999",
+      ].join("\n"),
+      targetSubject: "Mathematics",
+      existingStudents: baseStudents,
+      settings: baseSettings,
+    });
+    expect(footerRowFile.overMaxCount).toBe(0);
+    expect(footerRowFile.sbaFlattenWarning).toBeUndefined();
+    expect(evaluateMultiSubjectBatch([footerRowFile], false).canApply).toBe(true);
+
+    // 4. Score Pack entries prepend UTF-8 BOM for Windows Excel while legacy buildSbaScoreTemplateCsv omits BOM
+    const packEntries = buildSubjectScorePackEntries(["RME"], baseStudents, baseSettings);
+    expect(packEntries[0].csvContent.startsWith("\uFEFF")).toBe(true);
+    expect(buildSbaScoreTemplateCsv("RME", baseStudents, baseSettings).startsWith("Name,")).toBe(
+      true,
+    );
+
+    // 5. Single-subject parseSbaScoreImport marks ambiguous homonyms & unknown Student Refs with isNewStudent: false
+    const singleHomonym = parseSbaScoreImport({
+      rawText: "Name,Exam (/100)\nKwame Mensah,85",
+      subjectName: "RME",
+      existingStudents: baseStudents,
+      settings: baseSettings,
+    });
+    expect(singleHomonym.ambiguousHomonymCount).toBe(1);
+    expect(singleHomonym.unmatchedStudentCount).toBe(0);
+    expect(singleHomonym.rows[0].isAmbiguousHomonym).toBe(true);
+    expect(singleHomonym.rows[0].isNewStudent).toBe(false);
+
+    const singleWrongRef = parseSbaScoreImport({
+      rawText: "Student Ref,Name,Exam (/100)\nother-class-uuid,Ama Serwaa,85",
+      subjectName: "RME",
+      existingStudents: baseStudents,
+      settings: baseSettings,
+    });
+    expect(singleWrongRef.unknownStudentRefCount).toBe(1);
+    expect(singleWrongRef.rows[0].isUnknownStudentRef).toBe(true);
+    expect(singleWrongRef.rows[0].isNewStudent).toBe(false);
+  });
 });

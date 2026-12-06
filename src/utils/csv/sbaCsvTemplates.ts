@@ -20,6 +20,8 @@ export interface SbaTemplateCsvOptions {
   includeStudentRef?: boolean;
   /** Include an `Admission No` column for school-register matching and human readability. */
   includeAdmissionNo?: boolean;
+  /** Prepend a UTF-8 BOM (`\uFEFF`) so Windows Excel renders Ghanaian characters cleanly. */
+  includeUtf8Bom?: boolean;
 }
 
 export interface SubjectScorePackEntry {
@@ -344,9 +346,11 @@ export function buildSbaScoreTemplateCsv(
           ],
         ];
 
-  return [headers.map(formatTemplateHeaderCell).join(","), ...rows.map((r) => r.join(","))].join(
-    "\n",
-  );
+  const csvBody = [
+    headers.map(formatTemplateHeaderCell).join(","),
+    ...rows.map((r) => r.join(",")),
+  ].join("\n");
+  return options?.includeUtf8Bom ? `\uFEFF${csvBody}` : csvBody;
 }
 
 function toFilenameSlug(value: string): string {
@@ -397,6 +401,7 @@ export function buildSubjectScorePackEntries(
     includeStudentRef: options?.includeStudentRef ?? true,
     includeAdmissionNo:
       options?.includeAdmissionNo ?? students.some((s) => Boolean(s.admissionNumber?.trim())),
+    includeUtf8Bom: options?.includeUtf8Bom ?? true,
   };
 
   return uniqueSubjects.map((subjectName) => ({

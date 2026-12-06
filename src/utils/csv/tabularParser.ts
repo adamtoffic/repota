@@ -151,7 +151,7 @@ export type StudentIdentityMatch =
       candidates: StudentRecord[];
       reason: "duplicate_name" | "duplicate_admission_no";
     }
-  | { status: "unmatched" };
+  | { status: "unmatched"; reason?: "unknown_student_ref" | "not_found" };
 
 function appendUniqueStudent(
   map: Map<string, StudentRecord[]>,
@@ -224,8 +224,11 @@ export function resolveStudentIdentity({
   lookup: DetailedStudentLookup;
 }): StudentIdentityMatch {
   const refKey = studentRef?.trim().toLowerCase();
-  if (refKey && lookup.byId.has(refKey)) {
-    return { status: "matched", student: lookup.byId.get(refKey)!, method: "student_ref" };
+  if (refKey) {
+    if (lookup.byId.has(refKey)) {
+      return { status: "matched", student: lookup.byId.get(refKey)!, method: "student_ref" };
+    }
+    return { status: "unmatched", reason: "unknown_student_ref" };
   }
 
   const admKey = admissionNo?.trim().toUpperCase();
@@ -291,7 +294,7 @@ export function resolveStudentIdentity({
     }
   }
 
-  return { status: "unmatched" };
+  return { status: "unmatched", reason: "not_found" };
 }
 
 export function buildStudentLookup(existingStudents: StudentRecord[]): Map<string, StudentRecord> {
@@ -393,6 +396,22 @@ export function normalizeHeader(header: string): string {
   return normalizeComponentNameKey(header);
 }
 
+export const NAME_COLUMN_HEADERS = new Set([
+  "name",
+  "names",
+  "studentname",
+  "studentnames",
+  "fullname",
+  "fullnames",
+  "student",
+  "pupil",
+  "pupilname",
+  "candidate",
+  "candidatename",
+  "learner",
+  "learnername",
+]);
+
 export const STUDENT_REF_HEADERS = new Set([
   "studentref",
   "ref",
@@ -400,6 +419,32 @@ export const STUDENT_REF_HEADERS = new Set([
   "studentuid",
   "uid",
 ]);
+
+/**
+ * Resolves `Student Ref`, `Admission No`, and `Name` column indices in priority order so an
+ * unlabelled or renamed Name column never hijacks `Student Ref` / `Admission No` at index `0`.
+ */
+export function resolveScoreIdentityColumns(normalizedHeaders: string[]): {
+  nameCol: number;
+  studentRefCol: number;
+  admissionNoCol: number;
+} {
+  const studentRefCol = normalizedHeaders.findIndex((h) => STUDENT_REF_HEADERS.has(h));
+  const admissionNoCol = normalizedHeaders.findIndex(
+    (h, idx) => idx !== studentRefCol && ADMISSION_NO_HEADERS.has(h),
+  );
+  const explicitNameCol = normalizedHeaders.findIndex(
+    (h, idx) => idx !== studentRefCol && idx !== admissionNoCol && NAME_COLUMN_HEADERS.has(h),
+  );
+  const nameCol =
+    explicitNameCol >= 0
+      ? explicitNameCol
+      : studentRefCol === -1 && admissionNoCol === -1 && normalizedHeaders.length > 0
+        ? 0
+        : -1;
+
+  return { nameCol, studentRefCol, admissionNoCol };
+}
 
 export const ADMISSION_NO_HEADERS = new Set([
   "admissionno",

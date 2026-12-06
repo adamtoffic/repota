@@ -336,4 +336,63 @@ describe("ScoreImportModal Collect & Merge (Multi-Subject)", () => {
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("guards against empty rosters, binary .zip/.xlsx drops, intra-file duplicates, and wrong-class Student Refs", async () => {
+    const user = userEvent.setup({ applyAccept: false });
+
+    // Empty class disables Score Pack export with clear guidance
+    const emptyCtx = renderModal([]);
+    await user.click(screen.getByRole("button", { name: /Collect & Merge \(Multi-Subject\)/i }));
+    expect(
+      screen.getByText(/Add at least one student to this class before exporting a Subject Score Pack/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^Export Subject Score Pack \(\.zip\)$/i }),
+    ).toBeDisabled();
+    emptyCtx.unmount();
+
+    // Non-empty class: drop .zip + .xlsx alongside a CSV containing duplicate rows & wrong-class Student Ref
+    const { baseElement } = renderModal();
+    await user.click(screen.getByRole("button", { name: /Collect & Merge \(Multi-Subject\)/i }));
+
+    const fileInput = baseElement.querySelector(
+      'input[type="file"][multiple]',
+    ) as HTMLInputElement;
+
+    const zipFile = new File(["PK\x03\x04"], "Score_Pack.zip", { type: "application/zip" });
+    const xlsxFile = new File(["PK\x03\x04"], "Scores.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const rmeWithDupAndWrongRef = new File(
+      [
+        [
+          "Student Ref,Name,Class Score (/50),Exam (/100)",
+          "stu-a,Kwame Mensah,25,70",
+          "stu-a,Kwame Mensah,30,80", // intra-file duplicate
+          "wrong-class-id,Kwame Mensah,40,90", // wrong-class Student Ref
+        ].join("\n"),
+      ],
+      "RME_JHS1A.csv",
+      { type: "text/csv" },
+    );
+
+    await user.upload(fileInput, [zipFile, xlsxFile, rmeWithDupAndWrongRef]);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Target subject for RME_JHS1A.csv")).toHaveValue("RME");
+    });
+
+    expect(
+      screen.getByText(/ZIP archives cannot be merged directly/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Excel spreadsheets \(\.xlsx\/\.xls\) must be saved as CSV first/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Detected 1 duplicate student row in this file — the later row overwrites/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/1 row has a Student Ref not found in this class \(wrong class sheet\?\)/i),
+    ).toBeInTheDocument();
+  });
 });
