@@ -236,6 +236,8 @@ export const SHARED_BRANDING_FIELDS = [
   "templateId",
   "showClassPosition",
   "showSubjectPosition",
+  "rankingScope",
+  "useLevelSubjectPosition",
   "useCustomTemplateColor",
   "primaryColor",
   "accentColor",

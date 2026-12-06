@@ -9,6 +9,7 @@ import { z } from "zod";
 export const schoolLevelSchema = z.enum(["KG", "PRIMARY", "JHS", "SHS"]);
 export const schoolTypeSchema = z.enum(["STANDARD", "ISLAMIC", "PRIVATE"]);
 export const examTypeSchema = z.enum(["TERMLY", "MOCK"]);
+export const rankingScopeSchema = z.enum(["class", "level", "both"]);
 export const academicPeriodSchema = z.enum([
   "First Term",
   "Second Term",
@@ -147,6 +148,8 @@ export const schoolSettingsSchema = z
     templateId: z.string().default("original_v1").optional(),
     showClassPosition: z.boolean().optional(),
     showSubjectPosition: z.boolean().optional(),
+    rankingScope: rankingScopeSchema.optional(),
+    useLevelSubjectPosition: z.boolean().optional(),
     useCustomTemplateColor: z.boolean().optional(),
     primaryColor: hexColorSchema.optional(),
     accentColor: hexColorSchema.optional(),
@@ -174,3 +177,4 @@ export type SchoolLevel = z.infer<typeof schoolLevelSchema>;
 export type SchoolType = z.infer<typeof schoolTypeSchema>;
 export type AcademicPeriod = z.infer<typeof academicPeriodSchema>;
 export type ExamType = z.infer<typeof examTypeSchema>;
+export type RankingScope = z.infer<typeof rankingScopeSchema>;

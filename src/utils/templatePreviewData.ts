@@ -1,20 +1,30 @@
 import type { ProcessedStudent, ProcessedSubject, SchoolSettings } from "../types";
 import { calculateGrade } from "./gradeCalculator";
 
-const SAMPLE_SUBJECTS: Array<{ id: string; name: string; rawClassPct: number; rawExamPct: number; pos: string }> = [
-  { id: "prev-math", name: "Mathematics", rawClassPct: 90, rawExamPct: 90, pos: "1st" },
-  { id: "prev-eng", name: "English Language", rawClassPct: 86, rawExamPct: 84, pos: "2nd" },
-  { id: "prev-sci", name: "Integrated Science", rawClassPct: 88, rawExamPct: 86, pos: "2nd" },
-  { id: "prev-soc", name: "Social Studies", rawClassPct: 82, rawExamPct: 80, pos: "3rd" },
-  { id: "prev-comp", name: "Computing", rawClassPct: 90, rawExamPct: 87, pos: "1st" },
-  { id: "prev-arts", name: "Creative Arts", rawClassPct: 84, rawExamPct: 82, pos: "4th" },
+const SAMPLE_SUBJECTS: Array<{
+  id: string;
+  name: string;
+  rawClassPct: number;
+  rawExamPct: number;
+  pos: string;
+  levelPos: string;
+}> = [
+  { id: "prev-math", name: "Mathematics", rawClassPct: 90, rawExamPct: 90, pos: "1st", levelPos: "2nd" },
+  { id: "prev-eng", name: "English Language", rawClassPct: 86, rawExamPct: 84, pos: "2nd", levelPos: "4th" },
+  { id: "prev-sci", name: "Integrated Science", rawClassPct: 88, rawExamPct: 86, pos: "2nd", levelPos: "3rd" },
+  { id: "prev-soc", name: "Social Studies", rawClassPct: 82, rawExamPct: 80, pos: "3rd", levelPos: "6th" },
+  { id: "prev-comp", name: "Computing", rawClassPct: 90, rawExamPct: 87, pos: "1st", levelPos: "1st" },
+  { id: "prev-arts", name: "Creative Arts", rawClassPct: 84, rawExamPct: 82, pos: "4th", levelPos: "8th" },
 ];
 
 /**
  * Builds a synthetic, PII-free `ProcessedStudent` tailored to `settings.level`, `settings.examType`,
  * `settings.classScoreMax`, `settings.examScoreMax`, and `settings.className` for Settings previews.
  */
-export function buildTemplatePreviewStudent(settings: SchoolSettings): ProcessedStudent {
+export function buildTemplatePreviewStudent(
+  settings: SchoolSettings,
+  options?: { levelGroupName?: string },
+): ProcessedStudent {
   const isMock = settings.examType === "MOCK";
   const classMax = isMock ? 0 : settings.classScoreMax;
   const examMax = isMock ? 100 : settings.examScoreMax;
@@ -34,6 +44,7 @@ export function buildTemplatePreviewStudent(settings: SchoolSettings): Processed
       grade,
       remark,
       subjectPosition: item.pos,
+      levelSubjectPosition: item.levelPos,
     };
   });
 
@@ -55,6 +66,9 @@ export function buildTemplatePreviewStudent(settings: SchoolSettings): Processed
     totalScore,
     averageScore,
     classPosition: "2nd",
+    levelPosition: "5th",
+    levelSize: 102,
+    levelGroupName: options?.levelGroupName?.trim() || "JHS 1",
     aggregate: settings.level === "KG" ? null : 7,
     subjects,
   };

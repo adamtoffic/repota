@@ -1,4 +1,4 @@
-import type { PrivateFeeItem, SchoolSettings } from "../types";
+import type { PrivateFeeItem, ProcessedStudent, ProcessedSubject, SchoolSettings } from "../types";
 
 export const MAX_PRIVATE_FEE_ITEMS = 3;
 
@@ -170,4 +170,105 @@ export function resolvePositionVisibility(
     showSubjectPosition:
       settings.showSubjectPosition !== undefined ? settings.showSubjectPosition : !isKG,
   };
+}
+
+function isPendingRankValue(value: string | undefined): boolean {
+  return Boolean(value && value.trim().toLowerCase().startsWith("pending"));
+}
+
+/**
+ * Returns `true` when `rankingScope` is `"level"` or `"both"` and the student carries
+ * resolved level-group rank or roll metadata (falling back to `"class"` display otherwise).
+ */
+export function hasActiveLevelRankingDisplay(
+  student: Pick<ProcessedStudent, "levelPosition" | "levelSize">,
+  settings: Pick<SchoolSettings, "rankingScope">,
+): boolean {
+  const scope = settings.rankingScope ?? "class";
+  if (scope === "class") return false;
+  return Boolean(
+    student.levelPosition?.trim() ||
+      (typeof student.levelSize === "number" && student.levelSize > 0),
+  );
+}
+
+/**
+ * Formats the overall rank string for single-A4 report card Position slots without adding
+ * extra vertical rows (Locked Decisions D10 & Critical Pitfall #3).
+ *
+ * - `"class"` (or missing `levelPosition`): `"3rd"`
+ * - `"level"`: `"7th (JHS 1)"` (or `"Pending..."` when unranked)
+ * - `"both"`: `"3rd (7th in JHS 1)"` (or `classPosition` when `levelPosition` is pending)
+ */
+export function formatReportPosition(
+  student: Pick<ProcessedStudent, "classPosition" | "levelPosition" | "levelGroupName">,
+  settings: Pick<SchoolSettings, "rankingScope">,
+): string {
+  const scope = settings.rankingScope ?? "class";
+  const classPos = student.classPosition?.trim() || "-";
+  const levelPos = student.levelPosition?.trim();
+  const groupName = student.levelGroupName?.trim();
+
+  if (scope === "class" || !levelPos) {
+    return classPos;
+  }
+
+  if (scope === "level") {
+    if (isPendingRankValue(levelPos)) {
+      return levelPos;
+    }
+    return groupName ? `${levelPos} (${groupName})` : levelPos;
+  }
+
+  if (isPendingRankValue(levelPos)) {
+    return classPos;
+  }
+  return groupName ? `${classPos} (${levelPos} in ${groupName})` : `${classPos} (${levelPos})`;
+}
+
+/**
+ * Formats the `Number on Roll` / `Class Size` value synced with `rankingScope` (Locked Decision D10).
+ *
+ * - `"class"` (or missing `levelSize`): `"42"` (or `"-"`)
+ * - `"level"`: `"125 (JHS 1)"`
+ * - `"both"`: `"42 (125 in JHS 1)"`
+ */
+export function formatReportClassSize(
+  student: Pick<ProcessedStudent, "levelSize" | "levelGroupName">,
+  settings: Pick<SchoolSettings, "classSize" | "rankingScope">,
+): string {
+  const scope = settings.rankingScope ?? "class";
+  const classSizeText = settings.classSize ? String(settings.classSize) : "-";
+  const hasLevelSize = typeof student.levelSize === "number" && student.levelSize > 0;
+  const groupName = student.levelGroupName?.trim();
+
+  if (scope === "class" || !hasLevelSize) {
+    return classSizeText;
+  }
+
+  if (scope === "level") {
+    return groupName ? `${student.levelSize} (${groupName})` : String(student.levelSize);
+  }
+
+  return groupName
+    ? `${classSizeText} (${student.levelSize} in ${groupName})`
+    : `${classSizeText} (${student.levelSize})`;
+}
+
+/**
+ * Resolves the single-ordinal subject `Pos.` cell (Locked Decision D11): within-class by default,
+ * level-wide when `rankingScope === "level"`, or level-wide under `"both"` when `useLevelSubjectPosition` is enabled.
+ */
+export function formatReportSubjectPosition(
+  subject: Pick<ProcessedSubject, "subjectPosition" | "levelSubjectPosition">,
+  settings: Pick<SchoolSettings, "rankingScope" | "useLevelSubjectPosition">,
+): string {
+  const scope = settings.rankingScope ?? "class";
+  const wantLevel =
+    scope === "level" || (scope === "both" && Boolean(settings.useLevelSubjectPosition));
+
+  if (wantLevel && subject.levelSubjectPosition?.trim()) {
+    return subject.levelSubjectPosition.trim();
+  }
+  return subject.subjectPosition?.trim() || "-";
 }

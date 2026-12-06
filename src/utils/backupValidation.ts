@@ -114,6 +114,8 @@ export const structuralSettingsSchema = z.object({
   templateId: z.string().optional(),
   showClassPosition: z.boolean().optional(),
   showSubjectPosition: z.boolean().optional(),
+  rankingScope: z.enum(["class", "level", "both"]).optional(),
+  useLevelSubjectPosition: z.boolean().optional(),
   useCustomTemplateColor: z.boolean().optional(),
   primaryColor: z.string().optional(),
   accentColor: z.string().optional(),
