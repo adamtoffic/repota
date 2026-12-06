@@ -1,12 +1,14 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { HelpCircle, Layers, Sparkles, X, Printer, Plus, List, TableProperties, Upload } from "lucide-react";
+import { Download, HelpCircle, Layers, Sparkles, X, Printer, Plus, List, TableProperties, Upload } from "lucide-react";
 import type { ProcessedStudent } from "../types";
+import { useLevelGroupActions } from "../hooks/useLevelGroupActions";
 import {
   useOptionalSchoolWorkspace,
   useSchoolActions,
   useSchoolSettings,
   useSchoolStudents,
 } from "../hooks/useSchoolData";
+import { LevelGroupModal } from "../components/workspace/LevelGroupModal";
 import { getPrintRouteSearch } from "../utils/printRouteSearch";
 import { isDemoStudent } from "../utils/reportAnalytics";
 import { AddStudentModal } from "../components/AddStudentModal";
@@ -78,6 +80,7 @@ export function Dashboard() {
     updateStudent,
     batchUpdateStudents,
     loadDemoData,
+    loadMultiClassDemo,
     clearAllDemoData,
     deletePendingStudents,
     autoGenerateRemarks,
@@ -87,12 +90,24 @@ export function Dashboard() {
   } = useSchoolActions();
 
   const { showToast } = useToast();
+  const {
+    activeLevelGroup,
+    hasActionableLevelGroup,
+    isRunningCombinedAction,
+    pendingWarningConfirm,
+    exportLevelGroupCsv,
+    printLevelGroupBroadsheet,
+    confirmPendingWarningAction,
+    dismissPendingWarningAction,
+  } = useLevelGroupActions();
 
   const [confirmCleanModal, setConfirmCleanModal] = useState(false);
   const [confirmClearScoresModal, setConfirmClearScoresModal] = useState(false);
   const [confirmAutoRemarksModal, setConfirmAutoRemarksModal] = useState(false);
   const [confirmClearDemoModal, setConfirmClearDemoModal] = useState(false);
   const [isClearingDemo, setIsClearingDemo] = useState(false);
+  const [isLoadingMultiClassDemo, setIsLoadingMultiClassDemo] = useState(false);
+  const [showLevelGroupModal, setShowLevelGroupModal] = useState(false);
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
   const [modalStudentQueueIds, setModalStudentQueueIds] = useState<string[] | null>(null);
@@ -413,6 +428,16 @@ export function Dashboard() {
               onAddStudent={handleOpenAddStudent}
               onImport={() => setShowImportModal(true)}
               onLoadDemo={() => setShowDemoModal(true)}
+              onLoadMultiClassDemo={
+                loadMultiClassDemo
+                  ? () => {
+                      if (isLoadingMultiClassDemo) return;
+                      setIsLoadingMultiClassDemo(true);
+                      void loadMultiClassDemo().finally(() => setIsLoadingMultiClassDemo(false));
+                    }
+                  : undefined
+              }
+              isLoadingMultiClassDemo={isLoadingMultiClassDemo}
             />
             <div className="border-border bg-surface mt-4 flex flex-col items-start justify-between gap-3 rounded-xl border p-4 shadow-xs sm:flex-row sm:items-center">
               <div className="flex items-start gap-3">
@@ -520,6 +545,46 @@ export function Dashboard() {
               </div>
             </div>
 
+            {hasActionableLevelGroup && activeLevelGroup && (
+              <div className="border-border bg-surface mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 shadow-2xs sm:mb-4">
+                <button
+                  type="button"
+                  onClick={() => setShowLevelGroupModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-800 transition-colors hover:bg-blue-100 dark:border-blue-800/70 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950/80"
+                >
+                  <Layers className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {activeLevelGroup.name} &middot; {activeLevelGroup.classIds.length} streams
+                  </span>
+                </button>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isRunningCombinedAction}
+                    onClick={() => void exportLevelGroupCsv(activeLevelGroup, "summary")}
+                    className="border-border bg-subtle/70 text-secondary hover:bg-subtle inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 sm:min-h-0"
+                    data-record="true"
+                  >
+                    <Download className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>Export Combined CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isRunningCombinedAction}
+                    onClick={() =>
+                      void printLevelGroupBroadsheet(activeLevelGroup, { returnTo: "/" })
+                    }
+                    className="border-border bg-subtle/70 text-secondary hover:bg-subtle inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 sm:min-h-0"
+                    data-record="true"
+                  >
+                    <Printer className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Print Combined Broadsheet</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             <DashboardStats
               students={students}
               settings={settings}
@@ -583,6 +648,48 @@ export function Dashboard() {
                   Broadsheet
                 </Link>
               )}
+              renderLevelGroupActions={
+                hasActionableLevelGroup && activeLevelGroup
+                  ? (closeMenu) => (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={isRunningCombinedAction}
+                          onClick={() => {
+                            closeMenu();
+                            void exportLevelGroupCsv(activeLevelGroup, "summary");
+                          }}
+                          className="hover:bg-subtle text-secondary flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-left text-sm font-medium disabled:opacity-50 sm:py-2.5"
+                          data-record="true"
+                        >
+                          <Download
+                            size={16}
+                            className="shrink-0 text-blue-600 dark:text-blue-400"
+                          />{" "}
+                          Export Combined CSV
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={isRunningCombinedAction}
+                          onClick={() => {
+                            closeMenu();
+                            void printLevelGroupBroadsheet(activeLevelGroup, { returnTo: "/" });
+                          }}
+                          className="hover:bg-subtle text-secondary flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-left text-sm font-medium disabled:opacity-50 sm:py-2.5"
+                          data-record="true"
+                        >
+                          <Printer
+                            size={16}
+                            className="shrink-0 text-emerald-600 dark:text-emerald-400"
+                          />{" "}
+                          Print Combined Broadsheet
+                        </button>
+                      </>
+                    )
+                  : undefined
+              }
               renderCombineAction={(closeMenu) => (
                 <Link
                   to="/combine"
@@ -962,6 +1069,33 @@ export function Dashboard() {
         message="Please wait while we generate personalized remarks for all students..."
         current={remarksProgress.current}
         total={remarksProgress.total}
+      />
+
+      {workspace && (
+        <LevelGroupModal
+          isOpen={showLevelGroupModal}
+          onClose={() => setShowLevelGroupModal(false)}
+          initialGroupId={activeLevelGroup?.id}
+        />
+      )}
+
+      <ConfirmModal
+        isOpen={Boolean(pendingWarningConfirm)}
+        title={`Combine ${pendingWarningConfirm?.group.name ?? "Level Group"} with Differences?`}
+        message={
+          pendingWarningConfirm
+            ? pendingWarningConfirm.warnings
+                .map((w) =>
+                  w.affectedStreams.length > 0
+                    ? `${w.message} (${w.affectedStreams.join(", ")})`
+                    : w.message,
+                )
+                .join(" ")
+            : ""
+        }
+        confirmText="Proceed Anyway"
+        onConfirm={confirmPendingWarningAction}
+        onClose={dismissPendingWarningAction}
       />
     </div>
   );

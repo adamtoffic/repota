@@ -1,3 +1,5 @@
+import { DEFAULT_FACTORY_SETTINGS } from "../constants/defaultSettings";
+import { DEFAULT_SUBJECTS } from "../constants/defaultSubjects";
 import type { FeeStatus, SavedSubject, SchoolLevel, SchoolSettings, StudentRecord } from "../types";
 
 /** Prefix shared by sample student IDs created by `loadDemoData`. */
@@ -208,4 +210,74 @@ export function createDemoStudents(
       attendancePresent,
     };
   });
+}
+
+export interface MultiClassDemoStreamSpec {
+  className: string;
+  settings: SchoolSettings;
+  students: StudentRecord[];
+}
+
+const MULTI_CLASS_DEMO_STREAMS = [
+  { className: "JHS 1A", streamIndex: 0, teacherName: "Mr. Kwabena Boateng" },
+  { className: "JHS 1B", streamIndex: 1, teacherName: "Ms. Akua Serwaa" },
+  { className: "JHS 1C", streamIndex: 2, teacherName: "Mr. Isaac Tetteh" },
+] as const;
+
+/**
+ * Generates the 3-stream JHS 1 Multi-Class Demo preset (`JHS 1A`, `JHS 1B`, `JHS 1C`) with 10
+ * distinct Ghanaian `demo-<uuid>` students per stream and a `"JHS 1"` `LevelGroup` label.
+ */
+export function createMultiClassDemoPreset(baseSettings: SchoolSettings): {
+  groupName: string;
+  level: SchoolLevel;
+  streams: MultiClassDemoStreamSpec[];
+} {
+  const customSchoolName = baseSettings.schoolName?.trim();
+  const schoolName =
+    customSchoolName && customSchoolName !== DEFAULT_FACTORY_SETTINGS.schoolName
+      ? customSchoolName
+      : "Accra Model JHS";
+
+  const streams: MultiClassDemoStreamSpec[] = MULTI_CLASS_DEMO_STREAMS.map((spec) => {
+    const streamSettings: SchoolSettings = {
+      ...DEFAULT_FACTORY_SETTINGS,
+      schoolName,
+      schoolMotto: baseSettings.schoolMotto ?? "",
+      phoneNumber: baseSettings.phoneNumber ?? "",
+      address: baseSettings.address ?? "",
+      email: baseSettings.email ?? "",
+      schoolType: baseSettings.schoolType ?? "STANDARD",
+      academicYear: baseSettings.academicYear?.trim() || "2025/2026",
+      term: baseSettings.term ?? "First Term",
+      level: "JHS",
+      examType: "TERMLY",
+      classScoreMax: 50,
+      examScoreMax: 50,
+      totalAttendanceDays: baseSettings.totalAttendanceDays ?? 70,
+      headTeacherName: baseSettings.headTeacherName ?? "",
+      classTeacherName: spec.teacherName,
+      className: spec.className,
+      defaultSubjects: [...DEFAULT_SUBJECTS.JHS],
+      componentLibrary: [],
+      subjectComponentMap: {},
+      templateId: baseSettings.templateId,
+      useCustomTemplateColor: baseSettings.useCustomTemplateColor,
+      primaryColor: baseSettings.primaryColor,
+      accentColor: baseSettings.accentColor,
+    };
+
+    const students = createDemoStudents(streamSettings, { streamIndex: spec.streamIndex });
+    return {
+      className: spec.className,
+      settings: streamSettings,
+      students,
+    };
+  });
+
+  return {
+    groupName: "JHS 1",
+    level: "JHS",
+    streams,
+  };
 }

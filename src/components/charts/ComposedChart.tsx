@@ -26,7 +26,7 @@ interface TooltipPayload {
 
 interface ComposedChartData {
   name: string;
-  [key: string]: string | number;
+  [key: string]: string | number | null | undefined;
 }
 
 interface ComposedChartProps {

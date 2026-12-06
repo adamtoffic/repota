@@ -15,6 +15,8 @@ export interface CombinedBroadsheetSessionPayload {
   result: CombinedLevelResult;
   headerSettings: SchoolSettings;
   initialRankBy: CombinedRankCriterion;
+  /** Optional route to return to from `/print-broadsheet?source=combined` (defaults to `"/combine"`). */
+  returnTo?: "/" | "/analytics" | "/combine";
 }
 
 export interface CombineUploadedStreamItem extends CombineStreamInput {

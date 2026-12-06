@@ -44,6 +44,7 @@ interface ToolbarProps {
   onExport: () => void;
   onExportDetailed?: () => void;
   renderPrintBroadsheetAction?: (closeMenu: () => void) => ReactNode;
+  renderLevelGroupActions?: (closeMenu: () => void) => ReactNode;
   renderCombineAction?: (closeMenu: () => void) => ReactNode;
   onDeletePending: () => void;
   onImport?: () => void;
@@ -80,6 +81,7 @@ export function DashboardToolbar({
   onExport,
   onExportDetailed,
   renderPrintBroadsheetAction,
+  renderLevelGroupActions,
   renderCombineAction,
   onDeletePending,
   onImport,
@@ -457,6 +459,7 @@ export function DashboardToolbar({
                   Export &amp; Share
                 </p>
                 {renderPrintBroadsheetAction?.(() => setShowMenu(false))}
+                {renderLevelGroupActions?.(() => setShowMenu(false))}
                 <button
                   type="button"
                   role="menuitem"

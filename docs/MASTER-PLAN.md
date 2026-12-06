@@ -212,11 +212,11 @@ Cross-term comparison supports two distinct analytical modes:
 **Goal:** Group workspace streams (e.g., `JHS 1` = `[JHS 1A, JHS 1B, JHS 1C]`) once and unlock one-click Combined CSV, Combined Landscape Broadsheet, and Combined Analytics across the whole level.
 - **Target Files:** `src/components/workspace/LevelGroupModal.tsx` (new), `src/pages/Analytics.tsx`, `src/pages/Dashboard.tsx`, `src/utils/levelRanking.ts`.
 - **Tasks:**
-  - [ ] Build `LevelGroupModal.tsx` with smart alias suggestions (`parseClassLevelHint`), manual class toggles, custom group name (e.g., `"Basic 7"` or `"JHS 1"`), Edge-Case Matrix validation warnings, and automatic exclusion of `demo-` students from sibling `LevelGroup` rankings when mixed with real students.
-  - [ ] Add **Scope Switcher** (`This Class: JHS 1A` vs `Level Group: All JHS 1 (A, B, C)`) to `Analytics.tsx`, adding a **Stream Comparison** view (average, pass rate, excellence rate, gender balance, subject comparison across 1A/1B/1C, and Overall Top 10 with stream tags).
-  - [ ] Add one-click **"Export Combined CSV"** & **"Print Combined Broadsheet"** actions in Dashboard / Class Switcher whenever the active class belongs to a `LevelGroup`.
-  - [ ] Add one-click **"Try Multi-Class Demo (JHS 1A–C)"** preset using upgraded `demoData.ts` (creates 3 distinct demo streams + `JHS 1` `LevelGroup`, removable via single **"Clear all demo data"** button).
-  - [ ] Add tests for `LevelGroup` validation, mixed-demo exclusion, and combined Analytics aggregation + verify `lint`, `tsc -b`, `test`.
+  - [x] Build `LevelGroupModal.tsx` with smart alias suggestions (`parseClassLevelHint`), manual class toggles, custom group name (e.g., `"Basic 7"` or `"JHS 1"`), Edge-Case Matrix validation warnings, and automatic exclusion of `demo-` students from sibling `LevelGroup` rankings when mixed with real students.
+  - [x] Add **Scope Switcher** (`This Class: JHS 1A` vs `Level Group: All JHS 1 (A, B, C)`) to `Analytics.tsx`, adding a **Stream Comparison** view (average, pass rate, excellence rate, gender balance, subject comparison across 1A/1B/1C, and Overall Top 10 with stream tags).
+  - [x] Add one-click **"Export Combined CSV"** & **"Print Combined Broadsheet"** actions in Dashboard / Class Switcher whenever the active class belongs to a `LevelGroup`.
+  - [x] Add one-click **"Try Multi-Class Demo (JHS 1A–C)"** preset using upgraded `demoData.ts` (creates 3 distinct demo streams + `JHS 1` `LevelGroup`, removable via single **"Clear all demo data"** button).
+  - [x] Add tests for `LevelGroup` validation, mixed-demo exclusion, and combined Analytics aggregation + verify `lint`, `tsc -b`, `test`.
 
 #### Batch 3B: Optional Level Ranking on Printed Report Cards (`class` / `level` / `both`)
 **Goal:** Allow printed A4 report cards for the active class to show Class Rank only, Overall Level Rank only, or **both** (e.g., `3rd (7th in JHS 1)`), cleanly inside all 7 templates without breaking A4 single-page printing.

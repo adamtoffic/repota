@@ -1,5 +1,7 @@
 import type {
+  ClassWorkspaceMeta,
   ExamType,
+  LevelGroup,
   ProcessedSubject,
   SchoolLevel,
   SchoolSettings,
@@ -8,9 +10,10 @@ import type {
 } from "../types";
 import { assignPositions, calculateAggregateDetails, processStudent } from "./gradeCalculator";
 import { isDemoStudent } from "./reportAnalytics";
-import { getScoredSubjectCounts, isStudentPending } from "./studentValidation";
+import { getScoredSubjectCounts, getSubjectScoreStatus, isStudentPending } from "./studentValidation";
 import {
   buildSubjectAlignmentPreview,
+  parseClassLevelHint,
   suggestCombinedGroupLabel,
   type SubjectAlignmentResult,
 } from "./classLevelNormalizer";
@@ -37,6 +40,8 @@ export interface CombineOptions {
   /** Explicit user exclusions keyed by `CombinedStudentRecord.entryKey`. */
   excludedEntryKeys?: Record<string, boolean>;
   excludeDemoStudents?: boolean;
+  /** Automatically excludes `demo-` students when real and demo students are mixed in the same pool. */
+  autoExcludeDemoWhenMixed?: boolean;
 }
 
 export interface CombineIssue {
@@ -135,6 +140,7 @@ export interface CombinedLevelResult {
   demoCount: number;
   realCount: number;
   hasMixedDemoAndReal: boolean;
+  autoExcludedDemoCount: number;
   excludedCount: number;
   rankedStudents: CombinedStudentRecord[];
   topPerformers: CombinedStudentRecord[];
@@ -508,6 +514,7 @@ export function combineClassDatasets(
       demoCount: 0,
       realCount: 0,
       hasMixedDemoAndReal: false,
+      autoExcludedDemoCount: 0,
       excludedCount: 0,
       rankedStudents: [],
       topPerformers: [],
@@ -683,6 +690,11 @@ export function combineClassDatasets(
   const demoCount = nonDuplicateEntries.filter((e) => e.student.isDemo).length;
   const realCount = nonDuplicateEntries.length - demoCount;
   const hasMixedDemoAndReal = demoCount > 0 && realCount > 0;
+  const autoExcludeDemo = Boolean(
+    options.autoExcludeDemoWhenMixed && hasMixedDemoAndReal && !options.excludeDemoStudents,
+  );
+  const effectiveExcludeDemo = Boolean(options.excludeDemoStudents || autoExcludeDemo);
+  const autoExcludedDemoCount = autoExcludeDemo ? demoCount : 0;
 
   const activeStudents: CombinedStudentRecord[] = [];
   let excludedCount = 0;
@@ -691,7 +703,7 @@ export function combineClassDatasets(
     const isDupExcluded =
       options.excludedEntryKeys?.[entry.student.entryKey] ??
       defaultExcludedKeys.has(entry.student.entryKey);
-    const isDemoExcluded = Boolean(options.excludeDemoStudents && entry.student.isDemo);
+    const isDemoExcluded = Boolean(effectiveExcludeDemo && entry.student.isDemo);
     if (isDupExcluded || isDemoExcluded) {
       excludedCount += 1;
       continue;
@@ -725,6 +737,7 @@ export function combineClassDatasets(
       demoCount,
       realCount,
       hasMixedDemoAndReal,
+      autoExcludedDemoCount,
       excludedCount,
       rankedStudents: [],
       topPerformers: [],
@@ -804,12 +817,379 @@ export function combineClassDatasets(
     demoCount,
     realCount,
     hasMixedDemoAndReal,
+    autoExcludedDemoCount,
     excludedCount,
     rankedStudents,
     topPerformers,
     streamSummaries,
     overallStats: computePoolStats(rankedStudents),
   };
+}
+
+export interface LevelGroupSuggestion {
+  suggestionKey: string;
+  suggestedName: string;
+  level: SchoolLevel;
+  classIds: string[];
+  classNames: string[];
+}
+
+/**
+ * Advisory helper that inspects ungrouped workspace classes and suggests parallel-stream
+ * `LevelGroup` candidates sharing the same `SchoolLevel`, `ExamType`, and `parseClassLevelHint`.
+ * Never auto-creates or auto-locks groups without explicit user confirmation.
+ */
+export function suggestLevelGroupsFromWorkspace(
+  classes: ClassWorkspaceMeta[],
+  existingGroups: LevelGroup[],
+): LevelGroupSuggestion[] {
+  const assignedClassIds = new Set<string>();
+  for (const group of existingGroups) {
+    for (const classId of group.classIds) {
+      assignedClassIds.add(classId);
+    }
+  }
+
+  const buckets = new Map<
+    string,
+    { level: SchoolLevel; members: ClassWorkspaceMeta[] }
+  >();
+
+  for (const cls of classes) {
+    if (assignedClassIds.has(cls.id)) continue;
+    const hint = parseClassLevelHint(cls.name, cls.level);
+    if (!hint || hint.level !== cls.level) continue;
+    const examType = cls.examType ?? "TERMLY";
+    const key = `${cls.level}::${examType}::${hint.hintKey}`;
+    const bucket = buckets.get(key);
+    if (bucket) {
+      bucket.members.push(cls);
+    } else {
+      buckets.set(key, { level: cls.level, members: [cls] });
+    }
+  }
+
+  const suggestions: LevelGroupSuggestion[] = [];
+  for (const [suggestionKey, bucket] of buckets) {
+    if (bucket.members.length < 2) continue;
+    const classNames = bucket.members.map((m) => m.name);
+    suggestions.push({
+      suggestionKey,
+      suggestedName: suggestCombinedGroupLabel(classNames, bucket.level),
+      level: bucket.level,
+      classIds: bucket.members.map((m) => m.id),
+      classNames,
+    });
+  }
+
+  return suggestions;
+}
+
+export interface LevelGroupValidationIssue {
+  code:
+    | "EMPTY_NAME"
+    | "INSUFFICIENT_CLASSES"
+    | "UNKNOWN_CLASS"
+    | "CLASS_ALREADY_IN_GROUP"
+    | "MIXED_SCHOOL_LEVEL"
+    | "MIXED_EXAM_TYPE"
+    | "MIXED_ACADEMIC_YEAR"
+    | "MIXED_TERM"
+    | "MIXED_WEIGHTS"
+    | "MIXED_DEMO_CLASSES";
+  severity: "block" | "warning" | "info";
+  message: string;
+  affectedClasses?: string[];
+}
+
+export interface LevelGroupValidationResult {
+  isValid: boolean;
+  hardBlocks: LevelGroupValidationIssue[];
+  warnings: LevelGroupValidationIssue[];
+  infoNotices: LevelGroupValidationIssue[];
+  requiresConfirmation: boolean;
+  resolvedLevel: SchoolLevel | null;
+  hasMixedDemoClasses: boolean;
+}
+
+/**
+ * Validates a candidate `LevelGroup` against the Section 3 Edge-Case Matrix and WorkspaceIndex
+ * invariants (disjoint membership, uniform `SchoolLevel` & `ExamType`, soft warnings for
+ * term/year/weight differences, and info notice for mixed demo/real classes).
+ */
+export function validateLevelGroupCandidate(input: {
+  id?: string;
+  name: string;
+  classIds: string[];
+  classes: ClassWorkspaceMeta[];
+  existingGroups: LevelGroup[];
+  classSettingsById?: Record<string, SchoolSettings>;
+  hasMixedDemoStudents?: boolean;
+}): LevelGroupValidationResult {
+  const hardBlocks: LevelGroupValidationIssue[] = [];
+  const warnings: LevelGroupValidationIssue[] = [];
+  const infoNotices: LevelGroupValidationIssue[] = [];
+
+  const trimmedName = input.name.trim();
+  if (!trimmedName) {
+    hardBlocks.push({
+      code: "EMPTY_NAME",
+      severity: "block",
+      message: "Enter a name for this level group (e.g., JHS 1 or Basic 7).",
+    });
+  }
+
+  const uniqueIds = Array.from(new Set(input.classIds));
+  if (uniqueIds.length < 2) {
+    hardBlocks.push({
+      code: "INSUFFICIENT_CLASSES",
+      severity: "block",
+      message: "Select at least 2 classes to form a level group.",
+    });
+  }
+
+  const classById = new Map(input.classes.map((cls) => [cls.id, cls]));
+  const missingIds = uniqueIds.filter((id) => !classById.has(id));
+  if (missingIds.length > 0) {
+    hardBlocks.push({
+      code: "UNKNOWN_CLASS",
+      severity: "block",
+      message: "One or more selected classes no longer exist in this workspace.",
+      affectedClasses: missingIds,
+    });
+  }
+
+  const selectedClasses = uniqueIds
+    .map((id) => classById.get(id))
+    .filter((cls): cls is ClassWorkspaceMeta => Boolean(cls));
+
+  const conflictingAssignments: string[] = [];
+  for (const group of input.existingGroups) {
+    if (input.id && group.id === input.id) continue;
+    for (const cls of selectedClasses) {
+      if (group.classIds.includes(cls.id)) {
+        conflictingAssignments.push(`${cls.name} (in ${group.name})`);
+      }
+    }
+  }
+  if (conflictingAssignments.length > 0) {
+    hardBlocks.push({
+      code: "CLASS_ALREADY_IN_GROUP",
+      severity: "block",
+      message:
+        "Each class can belong to only one level group so report-card rank labels stay unambiguous.",
+      affectedClasses: conflictingAssignments,
+    });
+  }
+
+  const levels = new Set(selectedClasses.map((cls) => cls.level));
+  const resolvedLevel: SchoolLevel | null =
+    levels.size === 1 ? selectedClasses[0].level : null;
+  if (levels.size > 1) {
+    hardBlocks.push({
+      code: "MIXED_SCHOOL_LEVEL",
+      severity: "block",
+      message:
+        "Cannot group classes from different school levels because GES grading scales and aggregate rules are incompatible.",
+      affectedClasses: selectedClasses.map((cls) => `${cls.name} (${cls.level})`),
+    });
+  }
+
+  const examTypes = new Set(selectedClasses.map((cls) => cls.examType ?? "TERMLY"));
+  const resolvedExamType: ExamType | null =
+    examTypes.size === 1 ? (selectedClasses[0]?.examType ?? "TERMLY") : null;
+  if (examTypes.size > 1) {
+    hardBlocks.push({
+      code: "MIXED_EXAM_TYPE",
+      severity: "block",
+      message:
+        "Cannot group Termly and Mock exam classes together because Mock uses 0/100 exam-only weighting.",
+      affectedClasses: selectedClasses.map(
+        (cls) => `${cls.name} (${cls.examType ?? "TERMLY"})`,
+      ),
+    });
+  }
+
+  if (selectedClasses.length >= 2) {
+    const years = new Set(selectedClasses.map((cls) => normalizeTextSegment(cls.academicYear)));
+    if (years.size > 1) {
+      warnings.push({
+        code: "MIXED_ACADEMIC_YEAR",
+        severity: "warning",
+        message: "Selected classes have different academic years.",
+        affectedClasses: selectedClasses.map(
+          (cls) => `${cls.name} (${cls.academicYear || "Unspecified"})`,
+        ),
+      });
+    }
+
+    const terms = new Set(selectedClasses.map((cls) => normalizeTextSegment(cls.term)));
+    if (terms.size > 1) {
+      warnings.push({
+        code: "MIXED_TERM",
+        severity: "warning",
+        message: "Selected classes are on different academic terms/semesters.",
+        affectedClasses: selectedClasses.map((cls) => `${cls.name} (${cls.term || "Unspecified"})`),
+      });
+    }
+
+    if (input.classSettingsById && resolvedExamType !== "MOCK") {
+      const classesWithSettings = selectedClasses.filter((cls) =>
+        Boolean(input.classSettingsById?.[cls.id]),
+      );
+      if (classesWithSettings.length >= 2) {
+        const weights = new Set(
+          classesWithSettings.map((cls) => {
+            const cfg = input.classSettingsById![cls.id];
+            return `${cfg.classScoreMax}/${cfg.examScoreMax}`;
+          }),
+        );
+        if (weights.size > 1) {
+          warnings.push({
+            code: "MIXED_WEIGHTS",
+            severity: "warning",
+            message:
+              "Selected classes use different SBA/Exam weight splits. Final subject totals stay on 0–100 once confirmed.",
+            affectedClasses: classesWithSettings.map((cls) => {
+              const cfg = input.classSettingsById![cls.id];
+              return `${cls.name} (${cfg.classScoreMax}/${cfg.examScoreMax})`;
+            }),
+          });
+        }
+      }
+    }
+  }
+
+  const hasDemoClass = selectedClasses.some((cls) => Boolean(cls.isDemo));
+  const hasRealClass = selectedClasses.some((cls) => !cls.isDemo);
+  const hasMixedDemoClasses =
+    (hasDemoClass && hasRealClass) || Boolean(input.hasMixedDemoStudents);
+
+  if (hasMixedDemoClasses) {
+    infoNotices.push({
+      code: "MIXED_DEMO_CLASSES",
+      severity: "info",
+      message:
+        "Demo and real classes/students are mixed. Sample demo students (demo-*) are automatically excluded from combined level rankings so real results stay accurate.",
+    });
+  }
+
+  return {
+    isValid: hardBlocks.length === 0,
+    hardBlocks,
+    warnings,
+    infoNotices,
+    requiresConfirmation: warnings.length > 0,
+    resolvedLevel,
+    hasMixedDemoClasses,
+  };
+}
+
+export interface StreamSubjectComparisonRow {
+  subjectName: string;
+  overallAverage: number;
+  overallPassRate: number;
+  totalScoredCount: number;
+  byStream: Record<string, { average: number | null; passRate: number | null; scoredCount: number }>;
+  highestStreamId: string | null;
+  lowestStreamId: string | null;
+  spread: number;
+}
+
+/**
+ * Computes per-stream and overall average/pass-rate breakdowns for every aligned subject
+ * in a `CombinedLevelResult`, including every complete subject score (matching
+ * `BroadsheetPrintView`'s Subject Mean denominator) while excluding partial/unscored entries.
+ */
+export function buildStreamSubjectComparison(
+  result: CombinedLevelResult,
+): StreamSubjectComparisonRow[] {
+  if (result.subjectColumns.length === 0 || result.streamSummaries.length === 0) {
+    return [];
+  }
+
+  const isMockExam = result.examType === "MOCK";
+  const streamIds = result.streamSummaries.map((s) => s.streamId);
+
+  const buckets = new Map<string, Map<string, number[]>>();
+  for (const subjectName of result.subjectColumns) {
+    const streamMap = new Map<string, number[]>();
+    for (const streamId of streamIds) {
+      streamMap.set(streamId, []);
+    }
+    buckets.set(subjectName, streamMap);
+  }
+
+  for (const student of result.rankedStudents) {
+    for (const sub of student.subjects) {
+      if (getSubjectScoreStatus(sub, isMockExam) !== "complete") continue;
+      const streamMap = buckets.get(sub.name);
+      if (!streamMap) continue;
+      const list = streamMap.get(student.sourceStreamId);
+      if (!list) continue;
+      list.push(sub.totalScore);
+    }
+  }
+
+  const rows: StreamSubjectComparisonRow[] = [];
+
+  for (const subjectName of result.subjectColumns) {
+    const streamMap = buckets.get(subjectName)!;
+    const byStream: Record<
+      string,
+      { average: number | null; passRate: number | null; scoredCount: number }
+    > = {};
+    const allScores: number[] = [];
+    const streamAverages: Array<{ streamId: string; average: number }> = [];
+
+    for (const streamId of streamIds) {
+      const scores = streamMap.get(streamId) ?? [];
+      if (scores.length === 0) {
+        byStream[streamId] = { average: null, passRate: null, scoredCount: 0 };
+        continue;
+      }
+      const sum = scores.reduce((acc, val) => acc + val, 0);
+      const avg = Math.round((sum / scores.length) * 10) / 10;
+      const passed = scores.filter((val) => val >= 50).length;
+      const passRate = Math.round((passed / scores.length) * 100);
+      byStream[streamId] = { average: avg, passRate, scoredCount: scores.length };
+      streamAverages.push({ streamId, average: avg });
+      allScores.push(...scores);
+    }
+
+    if (allScores.length === 0) {
+      continue;
+    }
+
+    const overallSum = allScores.reduce((acc, val) => acc + val, 0);
+    const overallAverage = Math.round((overallSum / allScores.length) * 10) / 10;
+    const overallPassed = allScores.filter((val) => val >= 50).length;
+    const overallPassRate = Math.round((overallPassed / allScores.length) * 100);
+
+    let highestStreamId: string | null = null;
+    let lowestStreamId: string | null = null;
+    let spread = 0;
+
+    if (streamAverages.length >= 2) {
+      const sorted = [...streamAverages].sort((a, b) => b.average - a.average);
+      highestStreamId = sorted[0].streamId;
+      lowestStreamId = sorted[sorted.length - 1].streamId;
+      spread = Math.round((sorted[0].average - sorted[sorted.length - 1].average) * 10) / 10;
+    }
+
+    rows.push({
+      subjectName,
+      overallAverage,
+      overallPassRate,
+      totalScoredCount: allScores.length,
+      byStream,
+      highestStreamId,
+      lowestStreamId,
+      spread,
+    });
+  }
+
+  return rows;
 }
 
 export type { ProcessedSubject };
