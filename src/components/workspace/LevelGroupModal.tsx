@@ -21,7 +21,7 @@ import {
   useSchoolWorkspace,
 } from "../../hooks/useSchoolData";
 import { useToast } from "../../hooks/useToast";
-import type { ClassWorkspaceMeta, LevelGroup, SchoolSettings } from "../../types";
+import type { ClassWorkspaceMeta, LevelGroup, RankingScope, SchoolSettings } from "../../types";
 import { suggestCombinedGroupLabel } from "../../utils/classLevelNormalizer";
 import { loadWorkspaceStreamsReadOnly } from "../../utils/levelGroupData";
 import {
@@ -96,6 +96,12 @@ function LevelGroupModalContent({
   const [subjectOverrides, setSubjectOverrides] = useState<Record<string, string>>(
     initialEditingGroup?.subjectOverrides ?? {},
   );
+  const [rankingScope, setRankingScope] = useState<RankingScope>(() =>
+    initialEditingGroup && initialEditingGroup.classIds.includes(activeClassId)
+      ? (activeSettings.rankingScope ?? "class")
+      : "class",
+  );
+  const [rankingScopeChanged, setRankingScopeChanged] = useState(false);
   const [proceedWithWarnings, setProceedWithWarnings] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -231,6 +237,8 @@ function LevelGroupModalContent({
     setHasCustomName(false);
     setSelectedClassIds(suggestion.classIds);
     setSubjectOverrides({});
+    setRankingScope("class");
+    setRankingScopeChanged(false);
     setProceedWithWarnings(false);
     setView("edit");
   };
@@ -243,6 +251,8 @@ function LevelGroupModalContent({
     setHasCustomName(false);
     setSelectedClassIds(defaultIds);
     setSubjectOverrides({});
+    setRankingScope("class");
+    setRankingScopeChanged(false);
     setProceedWithWarnings(false);
     setView("edit");
   };
@@ -253,6 +263,10 @@ function LevelGroupModalContent({
     setHasCustomName(true);
     setSelectedClassIds(group.classIds);
     setSubjectOverrides(group.subjectOverrides ?? {});
+    setRankingScope(
+      group.classIds.includes(activeClassId) ? (activeSettings.rankingScope ?? "class") : "class",
+    );
+    setRankingScopeChanged(false);
     setProceedWithWarnings(false);
     setView("edit");
   };
@@ -307,6 +321,7 @@ function LevelGroupModalContent({
         level: validation.resolvedLevel,
         classIds: selectedClassIds,
         subjectOverrides,
+        ...(rankingScopeChanged ? { rankingScope } : {}),
       });
       if (saved) {
         showToast(
@@ -360,6 +375,14 @@ function LevelGroupModalContent({
       subjectAlignment!.partialSubjects.length > 0 ||
       Object.keys(subjectOverrides).length > 0);
   const canonicalChoices = subjectAlignment?.canonicalOrder ?? [];
+
+  const displayedRankingScope: RankingScope =
+    !rankingScopeChanged &&
+    editingGroupId &&
+    !selectedClassIds.includes(activeClassId) &&
+    loadedStreams.length > 0
+      ? (loadedStreams[0].settings.rankingScope ?? "class")
+      : rankingScope;
 
   const canSave =
     validation.isValid &&
@@ -588,6 +611,69 @@ function LevelGroupModalContent({
                 </button>
               </div>
             )}
+
+            {/* Report Card Rank Display (D9) */}
+            <div className="border-border bg-subtle/40 space-y-2 rounded-xl border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-main text-xs font-bold" data-record="true">
+                  Report Card Rank Display
+                </p>
+                <span className="text-muted text-[11px]" data-record="true">
+                  Defaults to Class only
+                </span>
+              </div>
+              <div
+                role="group"
+                aria-label="Report card rank display"
+                className="border-border bg-surface grid grid-cols-3 rounded-lg border p-0.5"
+              >
+                {(
+                  [
+                    { value: "class", label: "Class only" },
+                    { value: "level", label: "Level overall" },
+                    { value: "both", label: "Both" },
+                  ] as const
+                ).map((option) => {
+                  const isActive = displayedRankingScope === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => {
+                        setRankingScope(option.value);
+                        setRankingScopeChanged(true);
+                      }}
+                      data-record="true"
+                      className={`rounded-md px-2 py-1.5 text-xs font-bold transition-colors ${
+                        isActive
+                          ? "bg-primary text-white shadow-2xs"
+                          : "text-muted hover:text-main"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-muted text-[11px]">
+                {displayedRankingScope === "class" && (
+                  <>Example: Roll 42 &middot; Position 3rd</>
+                )}
+                {displayedRankingScope === "level" && (
+                  <>
+                    Example: Roll 125 ({groupName.trim() || "JHS 1"}) &middot; Position 7th (
+                    {groupName.trim() || "JHS 1"})
+                  </>
+                )}
+                {displayedRankingScope === "both" && (
+                  <>
+                    Example: Roll 42 (125 in {groupName.trim() || "JHS 1"}) &middot; Position 3rd
+                    (7th in {groupName.trim() || "JHS 1"})
+                  </>
+                )}
+              </p>
+            </div>
 
             <div className="border-border flex flex-wrap items-center justify-between gap-2 border-t pt-3">
               <button
@@ -852,6 +938,69 @@ function LevelGroupModalContent({
                 </div>
               </div>
             )}
+
+            {/* Report Card Rank Display (D9) */}
+            <div className="border-border bg-subtle/40 space-y-2 rounded-xl border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-main text-xs font-bold" data-record="true">
+                  Report Card Rank Display
+                </p>
+                <span className="text-muted text-[11px]" data-record="true">
+                  Defaults to Class only
+                </span>
+              </div>
+              <div
+                role="group"
+                aria-label="Report card rank display"
+                className="border-border bg-surface grid grid-cols-3 rounded-lg border p-0.5"
+              >
+                {(
+                  [
+                    { value: "class", label: "Class only" },
+                    { value: "level", label: "Level overall" },
+                    { value: "both", label: "Both" },
+                  ] as const
+                ).map((option) => {
+                  const isActive = displayedRankingScope === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => {
+                        setRankingScope(option.value);
+                        setRankingScopeChanged(true);
+                      }}
+                      data-record="true"
+                      className={`rounded-md px-2 py-1.5 text-xs font-bold transition-colors ${
+                        isActive
+                          ? "bg-primary text-white shadow-2xs"
+                          : "text-muted hover:text-main"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-muted text-[11px]">
+                {displayedRankingScope === "class" && (
+                  <>Example: Roll 42 &middot; Position 3rd</>
+                )}
+                {displayedRankingScope === "level" && (
+                  <>
+                    Example: Roll 125 ({groupName.trim() || "JHS 1"}) &middot; Position 7th (
+                    {groupName.trim() || "JHS 1"})
+                  </>
+                )}
+                {displayedRankingScope === "both" && (
+                  <>
+                    Example: Roll 42 (125 in {groupName.trim() || "JHS 1"}) &middot; Position 3rd
+                    (7th in {groupName.trim() || "JHS 1"})
+                  </>
+                )}
+              </p>
+            </div>
 
             <div className="border-border flex flex-wrap items-center justify-between gap-2 border-t pt-3">
               <button

@@ -5,6 +5,7 @@ import type {
   ExamType,
   LevelGroup,
   ProcessedStudent,
+  RankingScope,
   SchoolLevel,
   SchoolSettings,
   StudentRecord,
@@ -51,6 +52,8 @@ export interface SaveLevelGroupInput {
   level: SchoolLevel;
   classIds: string[];
   subjectOverrides?: Record<string, string>;
+  /** Optional report-card rank scope applied across member classes when explicitly selected in `LevelGroupModal`. */
+  rankingScope?: RankingScope;
 }
 
 export interface SchoolWorkspaceType {

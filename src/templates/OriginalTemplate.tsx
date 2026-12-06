@@ -2,8 +2,12 @@ import { Fragment, memo } from "react";
 import type { ReportTemplateProps } from "../types";
 import {
   DEFAULT_PAYMENT_NOTE,
+  formatReportClassSize,
   formatReportDate,
+  formatReportPosition,
+  formatReportSubjectPosition,
   getActivePrivateFeeItems,
+  hasActiveLevelRankingDisplay,
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
 import { generateHeadmasterRemark } from "../utils/remarkGenerator";
@@ -28,6 +32,11 @@ export const OriginalTemplate = memo(function OriginalTemplate({
   const paymentNote = settings.feePaymentNote?.trim() || DEFAULT_PAYMENT_NOTE;
   const { showClassPositionHeader, showClassPositionSummary, showSubjectPosition } =
     resolvePositionVisibility(settings);
+  const formattedClassSize = formatReportClassSize(student, settings);
+  const formattedPosition = formatReportPosition(student, settings);
+  const isLevelRankDisplayed = hasActiveLevelRankingDisplay(student, settings);
+  const isLongRoll = formattedClassSize.length > 15;
+  const isLongPos = formattedPosition.length > 17;
   const headmasterRemark = generateHeadmasterRemark(
     student.averageScore,
     settings.term,
@@ -201,8 +210,12 @@ export const OriginalTemplate = memo(function OriginalTemplate({
           <div
             className={`grid ${
               showClassPositionHeader
-                ? "grid-cols-[1fr_100px_80px_80px]"
-                : "grid-cols-[1fr_100px_90px]"
+                ? isLevelRankDisplayed
+                  ? "grid-cols-[1fr_84px_134px_156px]"
+                  : "grid-cols-[1fr_100px_80px_80px]"
+                : isLevelRankDisplayed
+                  ? "grid-cols-[1fr_96px_142px]"
+                  : "grid-cols-[1fr_100px_90px]"
             } divide-x-2 ${divideColor} border-b-2 ${borderColor}`}
             style={customBorderStyle}
           >
@@ -220,19 +233,37 @@ export const OriginalTemplate = memo(function OriginalTemplate({
                 {settings.className || student.className || settings.level}
               </span>
             </div>
-            <div className="p-2 text-center" style={customBorderStyle}>
+            <div
+              className={`${isLevelRankDisplayed ? "px-1.5 py-2" : "p-2"} text-center`}
+              style={customBorderStyle}
+            >
               <span className="block text-[9px] font-black text-gray-500 uppercase">
                 No. On Roll
               </span>
-              <span className="block text-lg leading-tight font-black">
-                {settings.classSize || "-"}
+              <span
+                className={
+                  isLevelRankDisplayed
+                    ? `block truncate ${isLongRoll ? "text-[10px]" : "text-[11px]"} leading-tight font-black`
+                    : "block text-lg leading-tight font-black"
+                }
+              >
+                {formattedClassSize}
               </span>
             </div>
             {showClassPositionHeader && (
-              <div className={`${primaryBg} p-2 text-center text-white`} style={customPrimaryBgStyle}>
+              <div
+                className={`${primaryBg} ${isLevelRankDisplayed ? "px-1.5 py-2" : "p-2"} text-center text-white`}
+                style={customPrimaryBgStyle}
+              >
                 <span className="block text-[9px] font-black uppercase opacity-90">Pos.</span>
-                <span className="block text-xl leading-tight font-black">
-                  {student.classPosition || "-"}
+                <span
+                  className={
+                    isLevelRankDisplayed
+                      ? `block truncate ${isLongPos ? "text-[10px]" : "text-[11px]"} leading-tight font-black`
+                      : "block text-xl leading-tight font-black"
+                  }
+                >
+                  {formattedPosition}
                 </span>
               </div>
             )}
@@ -370,10 +401,10 @@ export const OriginalTemplate = memo(function OriginalTemplate({
                   </td>
                   {showSubjectPosition && (
                     <td
-                      className={`${density.padding} text-center font-mono font-black ${tableHeaderBg} ${density.textSize}`}
+                      className={`${density.padding} text-center font-mono font-black whitespace-nowrap ${tableHeaderBg} ${density.textSize}`}
                       style={customHeaderBgStyle}
                     >
-                      {sub.subjectPosition || "-"}
+                      {formatReportSubjectPosition(sub, settings)}
                     </td>
                   )}
                   <td className={`truncate px-2 ${density.padding} font-semibold uppercase ${density.textSize}`}>
@@ -405,8 +436,14 @@ export const OriginalTemplate = memo(function OriginalTemplate({
           {showClassPositionSummary && (
             <div className="flex flex-col justify-center px-4 py-2">
               <span className="text-[9px] font-black text-gray-500 uppercase">Position</span>
-              <span className="text-2xl leading-none font-black">
-                {student.classPosition || "-"}
+              <span
+                className={
+                  isLevelRankDisplayed
+                    ? "text-sm leading-tight font-black whitespace-nowrap"
+                    : "text-2xl leading-none font-black"
+                }
+              >
+                {formattedPosition}
               </span>
             </div>
           )}

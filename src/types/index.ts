@@ -14,6 +14,7 @@ export type AcademicPeriod = TermSystem | SemesterSystem;
 export type Grade = KGGrade | PRIMARYGrade | JHSGrade | SHSGrade;
 
 export type PrintMode = "color" | "bw";
+export type RankingScope = "class" | "level" | "both";
 
 export interface ClassScoreComponent {
   id: string;
@@ -148,6 +149,17 @@ export interface SchoolSettings {
   showClassPosition?: boolean;
   /** Toggles per-subject rank column on report cards (defaults to `true` when omitted). */
   showSubjectPosition?: boolean;
+  /**
+   * Controls whether printed report cards show within-class rank (`"class"`, default),
+   * overall `LevelGroup` rank (`"level"`), or both (`"both"`), falling back to `"class"`
+   * when not in a `LevelGroup` or when level ranking is unavailable.
+   */
+  rankingScope?: RankingScope;
+  /**
+   * When `rankingScope === "both"`, switches the per-subject `Pos.` column from within-class
+   * ordinals to level-wide ordinals (under `"level"`, subject positions are always level-wide).
+   */
+  useLevelSubjectPosition?: boolean;
   useCustomTemplateColor?: boolean; // Apply school's custom colors to templates
   primaryColor?: string; // Hex color e.g. #1e3a8a
   accentColor?: string; // Hex accent color e.g. #fcd34d
@@ -165,6 +177,8 @@ export interface ProcessedSubject extends SavedSubject {
   remark: string;
   /** Ordinal rank (e.g., `"1st"`); populated only after `assignSubjectPositions` runs. */
   subjectPosition?: string;
+  /** Runtime-derived level-wide ordinal across a `LevelGroup`; stripped by `stripDerivedStudentFields` before storage. */
+  levelSubjectPosition?: string;
 }
 
 export interface ProcessedStudent extends Omit<StudentRecord, "subjects"> {
@@ -175,6 +189,12 @@ export interface ProcessedStudent extends Omit<StudentRecord, "subjects"> {
   totalScore: number;
   /** Ordinal rank populated by `assignPositions`; initialized to `"pending..."` by `processStudent`. */
   classPosition: string;
+  /** Runtime-derived overall rank across the student's `LevelGroup`; stripped by `stripDerivedStudentFields` before storage. */
+  levelPosition?: string;
+  /** Runtime-derived total student roll across the student's `LevelGroup`; stripped by `stripDerivedStudentFields` before storage. */
+  levelSize?: number;
+  /** Runtime-derived display name of the student's `LevelGroup`; stripped by `stripDerivedStudentFields` before storage. */
+  levelGroupName?: string;
   teacherRemark?: string;
   /** GES aggregate score (lower is better); `null` for `KG` or students with no subjects. */
   aggregate: number | null;

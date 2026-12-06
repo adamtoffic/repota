@@ -353,4 +353,79 @@ test.describe("Repota Real-Browser Core Flows", () => {
     });
     expect(errors).toEqual([]);
   });
+
+  test("9. Batch 3B Multi-Class Demo -> PrintPreview Rank Display (Class / Both / Level + subject Pos.) -> single-A4 & mobile wrap", async ({
+    page,
+  }) => {
+    const errors = attachErrorCollector(page);
+    await page.goto("/");
+
+    const multiDemoBtn = page.getByRole("button", {
+      name: /Try Multi-Class Demo JHS 1A to 1C/i,
+    });
+    await expect(multiDemoBtn).toBeVisible({ timeout: 10000 });
+    await multiDemoBtn.click();
+
+    await expect(page.getByRole("button", { name: /JHS 1 · 3 streams/i })).toBeVisible({
+      timeout: 10000,
+    });
+
+    await page.getByRole("link", { name: /Print Reports/i }).click();
+    await expect(page).toHaveURL(/\/print/);
+
+    const rankGroup = page.getByRole("group", { name: "Rank display" });
+    await expect(rankGroup).toBeVisible({ timeout: 10000 });
+    await expect(rankGroup.getByRole("button", { name: "Class" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    // Default Class scope: no (JHS 1) label, Roll is 10
+    await expect(page.locator(".report-page").first()).not.toContainText("in JHS 1");
+
+    // Switch to Both: verifies Roll "10 (30 in JHS 1)", Position "(... in JHS 1)", and single-A4 fit
+    await rankGroup.getByRole("button", { name: "Both" }).click();
+    await expect(page.locator(".report-page").first()).toContainText("10 (30 in JHS 1)", {
+      timeout: 10000,
+    });
+    await expect(page.locator(".report-page").first()).toContainText(/in JHS 1/);
+
+    const subjectPosCheckbox = page.getByRole("checkbox", {
+      name: /Use level-wide rank in subject Pos\. column/i,
+    });
+    await expect(subjectPosCheckbox).toBeVisible();
+    await subjectPosCheckbox.click();
+
+    const bothMaxHeight = await page.evaluate(() =>
+      Array.from(document.querySelectorAll(".report-page")).reduce(
+        (max, el) => Math.max(max, el.scrollHeight),
+        0,
+      ),
+    );
+    expect(bothMaxHeight).toBeLessThanOrEqual(1126);
+
+    // Switch to Level + B&W mode
+    await rankGroup.getByRole("button", { name: "Level" }).click();
+    await expect(page.locator(".report-page").first()).toContainText("30 (JHS 1)", {
+      timeout: 10000,
+    });
+    await page.getByRole("group", { name: "Ink mode" }).getByRole("button", { name: "B&W" }).click();
+
+    const levelMaxHeight = await page.evaluate(() =>
+      Array.from(document.querySelectorAll(".report-page")).reduce(
+        (max, el) => Math.max(max, el.scrollHeight),
+        0,
+      ),
+    );
+    expect(levelMaxHeight).toBeLessThanOrEqual(1126);
+
+    // Mobile 390x844 viewport: toolbar must wrap cleanly with zero horizontal overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    const hasHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    );
+    expect(hasHorizontalOverflow).toBe(false);
+
+    expect(errors).toEqual([]);
+  });
 });

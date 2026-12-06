@@ -1192,4 +1192,130 @@ export function buildStreamSubjectComparison(
   return rows;
 }
 
+export interface EnrichedLevelRankingResult {
+  students: ProcessedStudent[];
+  levelGroupName: string;
+  levelSize: number;
+  isBlocked: boolean;
+  requiresConfirmation: boolean;
+  hardBlocks: CombineIssue[];
+  warnings: CombineIssue[];
+  autoExcludedDemoCount: number;
+}
+
+/**
+ * Computes combined `LevelGroup` overall and per-subject ranks from photo-free `CombineStreamInput[]`
+ * and attaches `levelPosition`, `levelSize`, `levelGroupName`, and `levelSubjectPosition` onto
+ * `classStudents` without mutating original subject names, within-class positions, or photos.
+ */
+export function enrichStudentsWithLevelRanking(params: {
+  classId: string;
+  classStudents: ProcessedStudent[];
+  streams: CombineStreamInput[];
+  levelGroup: LevelGroup;
+  rankBy?: CombinedRankCriterion;
+  /** Must be `true` to compute combined ranks when soft stream mismatches (year/term/weights) exist. */
+  proceedWithWarnings?: boolean;
+}): EnrichedLevelRankingResult {
+  const { classId, classStudents, streams, levelGroup, rankBy, proceedWithWarnings } = params;
+  const levelGroupName = levelGroup.name.trim();
+
+  const combined = combineClassDatasets(streams, {
+    rankBy,
+    proceedWithWarnings: Boolean(proceedWithWarnings),
+    subjectOverrides: levelGroup.subjectOverrides,
+    autoExcludeDemoWhenMixed: true,
+  });
+
+  if (combined.isBlocked || combined.includedStreamCount < 2) {
+    return {
+      students: classStudents,
+      levelGroupName,
+      levelSize: 0,
+      isBlocked: true,
+      requiresConfirmation: combined.requiresConfirmation,
+      hardBlocks: combined.hardBlocks,
+      warnings: combined.warnings,
+      autoExcludedDemoCount: combined.autoExcludedDemoCount,
+    };
+  }
+
+  const subjectKey = (name: string) => name.trim().toLowerCase();
+  const scoresBySubject = new Map<string, number[]>();
+
+  for (const student of combined.rankedStudents) {
+    for (const sub of student.subjects) {
+      if (sub.totalScore <= 0) continue;
+      const key = subjectKey(sub.name);
+      let scores = scoresBySubject.get(key);
+      if (!scores) {
+        scores = [];
+        scoresBySubject.set(key, scores);
+      }
+      scores.push(sub.totalScore);
+    }
+  }
+
+  const ordinalsBySubject = new Map<string, Map<number, string>>();
+  for (const [key, scores] of scoresBySubject) {
+    scores.sort((a, b) => b - a);
+    const rankMap = new Map<number, string>();
+    for (let index = 0; index < scores.length; index++) {
+      const score = scores[index];
+      if (!rankMap.has(score)) {
+        rankMap.set(score, getOrdinalSuffix(index + 1));
+      }
+    }
+    ordinalsBySubject.set(key, rankMap);
+  }
+
+  const byEntryKey = new Map<string, CombinedStudentRecord>();
+  const byId = new Map<string, CombinedStudentRecord>();
+  for (const ranked of combined.rankedStudents) {
+    if (ranked.sourceStreamId !== classId) continue;
+    byEntryKey.set(ranked.entryKey, ranked);
+    if (!byId.has(ranked.id)) {
+      byId.set(ranked.id, ranked);
+    }
+  }
+
+  const levelSize = combined.overallStats.totalStudents;
+  const enrichedStudents = classStudents.map((student, idx) => {
+    const matched = byEntryKey.get(`${classId}::${student.id}::${idx}`) ?? byId.get(student.id);
+    if (!matched) {
+      return student;
+    }
+
+    return {
+      ...student,
+      levelPosition: matched.levelPosition,
+      levelSize,
+      levelGroupName,
+      subjects: student.subjects.map((sub) => {
+        const canonicalName =
+          combined.subjectAlignment.rawToCanonical[sub.name.trim()] ?? sub.name.trim();
+        const levelSubjectPosition =
+          sub.totalScore > 0
+            ? ordinalsBySubject.get(subjectKey(canonicalName))?.get(sub.totalScore)
+            : undefined;
+        return {
+          ...sub,
+          ...(levelSubjectPosition ? { levelSubjectPosition } : {}),
+        };
+      }),
+    };
+  });
+
+  return {
+    students: enrichedStudents,
+    levelGroupName,
+    levelSize,
+    isBlocked: false,
+    requiresConfirmation: combined.requiresConfirmation,
+    hardBlocks: combined.hardBlocks,
+    warnings: combined.warnings,
+    autoExcludedDemoCount: combined.autoExcludedDemoCount,
+  };
+}
+
 export type { ProcessedSubject };

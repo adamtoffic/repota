@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatReportClassSize,
   formatReportDate,
+  formatReportPosition,
+  formatReportSubjectPosition,
   getActivePrivateFeeItems,
+  hasActiveLevelRankingDisplay,
   resolveEditablePrivateFeeItems,
   resolvePositionVisibility,
   syncLegacyFeesFromItems,
@@ -111,6 +115,139 @@ describe("privateSchoolFees", () => {
       showClassPositionSummary: false,
       showSubjectPosition: true,
     });
+  });
+
+  it("formats report position and roll size consistently across class, level, and both scopes", () => {
+    const rankedStudent = {
+      classPosition: "3rd",
+      levelPosition: "7th",
+      levelSize: 125,
+      levelGroupName: "JHS 1",
+    };
+
+    expect(formatReportPosition(rankedStudent, { rankingScope: "class" })).toBe("3rd");
+    expect(formatReportClassSize(rankedStudent, { classSize: 42, rankingScope: "class" })).toBe("42");
+    expect(hasActiveLevelRankingDisplay(rankedStudent, { rankingScope: "class" })).toBe(false);
+
+    expect(formatReportPosition(rankedStudent, { rankingScope: "both" })).toBe("3rd (7th in JHS 1)");
+    expect(formatReportClassSize(rankedStudent, { classSize: 42, rankingScope: "both" })).toBe(
+      "42 (125 in JHS 1)",
+    );
+    expect(hasActiveLevelRankingDisplay(rankedStudent, { rankingScope: "both" })).toBe(true);
+
+    expect(formatReportPosition(rankedStudent, { rankingScope: "level" })).toBe("7th (JHS 1)");
+    expect(formatReportClassSize(rankedStudent, { classSize: 42, rankingScope: "level" })).toBe(
+      "125 (JHS 1)",
+    );
+    expect(hasActiveLevelRankingDisplay(rankedStudent, { rankingScope: "level" })).toBe(true);
+  });
+
+  it("falls back cleanly for pending students, missing classSize, and ungrouped students", () => {
+    const pendingStudent = {
+      classPosition: "Pending...",
+      levelPosition: "Pending...",
+      levelSize: 90,
+      levelGroupName: "JHS 1",
+    };
+    expect(formatReportPosition(pendingStudent, { rankingScope: "level" })).toBe("Pending...");
+    expect(formatReportPosition(pendingStudent, { rankingScope: "both" })).toBe("Pending...");
+
+    const ungroupedStudent = {
+      classPosition: "2nd",
+    };
+    expect(formatReportPosition(ungroupedStudent, { rankingScope: "both" })).toBe("2nd");
+    expect(formatReportClassSize(ungroupedStudent, { classSize: undefined, rankingScope: "both" })).toBe(
+      "-",
+    );
+    expect(hasActiveLevelRankingDisplay(ungroupedStudent, { rankingScope: "both" })).toBe(false);
+
+    expect(
+      formatReportClassSize(
+        { levelSize: 90, levelGroupName: "JHS 1" },
+        { classSize: undefined, rankingScope: "both" },
+      ),
+    ).toBe("- (90 in JHS 1)");
+  });
+
+  it("selects single ordinal subject position according to rankingScope and useLevelSubjectPosition", () => {
+    const subject = { subjectPosition: "2nd", levelSubjectPosition: "5th" };
+
+    expect(formatReportSubjectPosition(subject, { rankingScope: "class" })).toBe("2nd");
+    expect(
+      formatReportSubjectPosition(subject, {
+        rankingScope: "both",
+        useLevelSubjectPosition: false,
+      }),
+    ).toBe("2nd");
+    expect(
+      formatReportSubjectPosition(subject, {
+        rankingScope: "both",
+        useLevelSubjectPosition: true,
+      }),
+    ).toBe("5th");
+    expect(
+      formatReportSubjectPosition(subject, {
+        rankingScope: "level",
+        useLevelSubjectPosition: false,
+      }),
+    ).toBe("5th");
+    expect(
+      formatReportSubjectPosition(
+        { subjectPosition: undefined, levelSubjectPosition: undefined },
+        { rankingScope: "level" },
+      ),
+    ).toBe("-");
+  });
+
+  it("keeps Roll as class size and disables level ranking display when all position toggles are off", () => {
+    const student = {
+      levelPosition: "7th",
+      levelSize: 125,
+      levelGroupName: "JHS 1",
+    };
+
+    expect(
+      hasActiveLevelRankingDisplay(student, {
+        rankingScope: "both",
+        level: "JHS",
+        showClassPosition: false,
+        showSubjectPosition: false,
+      }),
+    ).toBe(false);
+    expect(
+      formatReportClassSize(student, {
+        classSize: 42,
+        rankingScope: "both",
+        level: "JHS",
+        showClassPosition: false,
+        showSubjectPosition: false,
+      }),
+    ).toBe("42");
+
+    // KG default hides both overall and subject positions
+    expect(
+      hasActiveLevelRankingDisplay(student, {
+        rankingScope: "level",
+        level: "KG",
+      }),
+    ).toBe(false);
+    expect(
+      formatReportClassSize(student, {
+        classSize: 28,
+        rankingScope: "level",
+        level: "KG",
+      }),
+    ).toBe("28");
+
+    // Enabling subject positions alone keeps level ranking active
+    expect(
+      hasActiveLevelRankingDisplay(student, {
+        rankingScope: "both",
+        level: "JHS",
+        showClassPosition: false,
+        showSubjectPosition: true,
+      }),
+    ).toBe(true);
   });
 });
 

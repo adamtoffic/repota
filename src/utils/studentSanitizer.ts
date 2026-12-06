@@ -11,6 +11,7 @@ function stripSubjectDerivedFields(subject: SavedSubject | ProcessedSubject): Sa
   delete cleaned.grade;
   delete cleaned.remark;
   delete cleaned.subjectPosition;
+  delete cleaned.levelSubjectPosition;
   return cleaned as SavedSubject;
 }
 
@@ -26,6 +27,9 @@ export function stripDerivedStudentFields(
   delete cleaned.averageScore;
   delete cleaned.totalScore;
   delete cleaned.classPosition;
+  delete cleaned.levelPosition;
+  delete cleaned.levelSize;
+  delete cleaned.levelGroupName;
   delete cleaned.aggregate;
   delete cleaned.headMasterRemark;
   delete cleaned.attendanceRemark;
