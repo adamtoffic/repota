@@ -173,8 +173,6 @@ function makeSettingsFormContext(): SettingsFormContextType {
     removeSubject: vi.fn(),
     confirmDeleteSubject: vi.fn(),
     handleClassNameBlur: vi.fn(),
-    handleKeepOldClassName: vi.fn(),
-    finalizeSave: vi.fn(),
     flushPendingSave: vi.fn(() => baseSettings),
     syncCommittedSettings: vi.fn(),
     handleLevelChange: vi.fn(),

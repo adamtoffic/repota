@@ -7,7 +7,7 @@ function showToast(
   type: ToastType = "success",
   action?: { label: string; onClick: () => void },
   toastOptions?: { duration?: number },
-) {
+): string | number {
   const options =
     action || toastOptions?.duration !== undefined
       ? {
@@ -25,18 +25,19 @@ function showToast(
 
   switch (type) {
     case "success":
-      toast.success(message, options);
-      break;
+      return toast.success(message, options);
     case "error":
-      toast.error(message, options);
-      break;
+      return toast.error(message, options);
     case "info":
-      toast.info(message, options);
-      break;
+      return toast.info(message, options);
   }
 }
 
-const TOAST_API = { showToast };
+function dismissToast(id?: string | number) {
+  toast.dismiss(id);
+}
+
+const TOAST_API = { showToast, dismissToast };
 
 export function useToast() {
   return TOAST_API;

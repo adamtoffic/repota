@@ -21,9 +21,10 @@ export interface SettingsFormContextType {
   confirmDeleteSubject: () => void;
 
   // Class name & level handlers
+  /**
+   * Commits trimmed `className` changes on blur/Enter and automatically syncs all students in the active class.
+   */
   handleClassNameBlur: () => void;
-  handleKeepOldClassName: () => void;
-  finalizeSave: (shouldUpdateStudents?: boolean) => void;
   flushPendingSave: () => SchoolSettings;
   syncCommittedSettings: (nextSettings: SchoolSettings) => void;
   handleLevelChange: (newLevel: SchoolLevel) => void;

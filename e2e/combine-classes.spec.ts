@@ -105,13 +105,12 @@ test.describe("Combine Parallel Classes & Level Subject Cleanup (E2E)", () => {
     });
 
     await page.getByRole("button", { name: "JHS", exact: true }).click();
+    await expect(page.getByText(/sets the class name to "JHS 1"/i)).toBeVisible();
     await expect(page.getByText(/updates all 1 existing student/i)).toBeVisible();
     await page.getByRole("button", { name: "Yes, Change Level" }).click();
 
-    // Update class name everywhere prompt appears when className changed Class 1 -> JHS 1
-    const updateEveryoneBtn = page.getByRole("button", { name: "Yes, Update Everyone" });
-    await expect(updateEveryoneBtn).toBeVisible({ timeout: 5000 });
-    await updateEveryoneBtn.click();
+    await expect(page.getByText("Update Class Name Everywhere?")).toHaveCount(0);
+    await expect(page.getByLabel("Class Name")).toHaveValue("JHS 1");
 
     // Wait for debounced settings save, then verify /combine shows JHS subjects and no History/Creative Arts
     await expect(page.getByText(/Saved just now/i).first()).toBeVisible({ timeout: 5000 });
@@ -125,9 +124,11 @@ test.describe("Combine Parallel Classes & Level Subject Cleanup (E2E)", () => {
     await expect(page.getByText(/^History$/)).toHaveCount(0);
     await expect(page.getByText(/^Creative Arts$/)).toHaveCount(0);
 
-    // Return to Home and verify Mathematics score stayed intact
+    // Return to Home and verify className updated to JHS 1 while Mathematics score stayed intact
     await page.getByRole("link", { name: /Back to Home/i }).click();
-    await page.getByRole("table").getByText("Kofi LevelUp").first().click();
+    const kofiRow = page.getByRole("table").locator("tr", { hasText: "Kofi LevelUp" }).first();
+    await expect(kofiRow).toContainText("JHS 1");
+    await kofiRow.getByText("Kofi LevelUp").click();
     await expect(page.getByLabel("Mathematics Class Score")).toHaveValue("25");
     await expect(page.getByLabel("Mathematics Exam Score")).toHaveValue("60");
 
@@ -179,6 +180,59 @@ test.describe("Combine Parallel Classes & Level Subject Cleanup (E2E)", () => {
     const csvText = await fs.readFile(csvPath, "utf-8");
     expect(csvText).toContain('"Overall Pos","Class","Class Pos","Name"');
     expect(csvText).toContain("Abena Backup");
+
+    expect(errors).toEqual([]);
+  });
+
+  test("4. editing Class Name in Settings auto-syncs students without modal, supports Undo, and persists across reload", async ({
+    page,
+  }) => {
+    const errors = attachErrorCollector(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await addStudentAndScore(page, "Kwame Rename");
+
+    await page.goto("/settings/academic");
+    await expect(page.getByRole("heading", { name: "Academic Session" })).toBeVisible({
+      timeout: 10000,
+    });
+
+    const classNameInput = page.getByLabel("Class Name");
+    await classNameInput.fill("Class 1A");
+    await classNameInput.press("Enter");
+
+    await expect(page.getByText("Update Class Name Everywhere?")).toHaveCount(0);
+    await expect(page.getByText('Renamed class to "Class 1A" for 1 student')).toBeVisible({
+      timeout: 5000,
+    });
+    await expect(page.getByText(/Saved just now/i).first()).toBeVisible({ timeout: 5000 });
+
+    // Empty class name on blur reverts and warns
+    await classNameInput.fill("   ");
+    await classNameInput.blur();
+    await expect(classNameInput).toHaveValue("Class 1A");
+    await expect(page.getByText("Class name cannot be empty")).toBeVisible({ timeout: 5000 });
+
+    // Rename Class 1A -> Class 1B then click Undo on toast -> restores Class 1A
+    await classNameInput.fill("Class 1B");
+    await classNameInput.press("Enter");
+    await expect(page.getByText('Renamed class to "Class 1B" for 1 student')).toBeVisible({
+      timeout: 5000,
+    });
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(classNameInput).toHaveValue("Class 1A");
+    await expect(page.getByText('Restored class name to "Class 1A"')).toBeVisible({
+      timeout: 5000,
+    });
+    await expect(page.getByText(/Saved just now/i).first()).toBeVisible({ timeout: 5000 });
+
+    // Reload and verify Class 1A persisted for both Settings and student table
+    await page.reload();
+    await expect(page.getByLabel("Class Name")).toHaveValue("Class 1A", { timeout: 10000 });
+    await page.goto("/");
+    await expect(
+      page.getByRole("table").locator("tr", { hasText: "Kwame Rename" }).first(),
+    ).toContainText("Class 1A", { timeout: 10000 });
 
     expect(errors).toEqual([]);
   });

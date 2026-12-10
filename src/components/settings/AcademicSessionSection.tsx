@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AlertCircle, BookOpen, Plus, Users, X } from "lucide-react";
 import type { AcademicPeriod, ExamType, SchoolLevel } from "../../types";
@@ -25,6 +25,17 @@ export function AcademicSessionSection() {
   const students = useSchoolStudents();
   const { updateAssessmentWeights } = useSchoolActions();
   const [pendingExamType, setPendingExamType] = useState<ExamType | null>(null);
+  const flushPendingSaveRef = useRef(flushPendingSave);
+
+  useEffect(() => {
+    flushPendingSaveRef.current = flushPendingSave;
+  }, [flushPendingSave]);
+
+  useEffect(() => {
+    return () => {
+      flushPendingSaveRef.current();
+    };
+  }, []);
 
   const handleExamTypeSelect = (type: ExamType) => {
     if (isPersistenceSuspended) return;
