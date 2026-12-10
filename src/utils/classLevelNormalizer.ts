@@ -357,7 +357,14 @@ const GES_SUBJECT_ALIASES: AliasEntry[] = [
   {
     key: "owop",
     canonicalName: "Our World Our People",
-    variants: ["owop", "o w o p", "our world our people", "our world and our people"],
+    variants: [
+      "owop",
+      "o w o p",
+      "our world our people",
+      "our world our people owop",
+      "our world and our people",
+      "our world and our people owop",
+    ],
   },
   {
     key: "french",

@@ -260,4 +260,37 @@ describe("Settings subject cleanup on level change & subject deletion", () => {
       expect(screen.getByTestId("student-subjects-probe").textContent).not.toContain("History");
     });
   });
+
+  it("includes Our World Our People in Primary defaults and preserves scores across KG -> PRIMARY", () => {
+    expect(DEFAULT_SUBJECTS.PRIMARY).toContain("Our World Our People");
+
+    const kgStudent: StudentRecord = {
+      id: "stu-kg",
+      name: "Ama KG",
+      className: "KG 2",
+      gender: "Female",
+      subjects: [
+        { id: "k1", name: "Numeracy", classScore: 30, examScore: 50 },
+        { id: "k2", name: "Literacy", classScore: 28, examScore: 52 },
+        { id: "k3", name: "Creative Arts", classScore: 25, examScore: 45 },
+        { id: "k4", name: "Our World Our People", classScore: 27, examScore: 54 },
+      ],
+    };
+
+    const primaryStudents = reconcileStudentsForLevelChange(
+      [kgStudent],
+      DEFAULT_SUBJECTS.PRIMARY,
+      { examType: "TERMLY" },
+    );
+
+    expect(primaryStudents[0].subjects.map((s) => s.name)).toEqual(DEFAULT_SUBJECTS.PRIMARY);
+    expect(
+      primaryStudents[0].subjects.find((s) => s.name === "Our World Our People")?.examScore,
+    ).toBe(54);
+
+    const jhsStudents = reconcileStudentsForLevelChange(primaryStudents, DEFAULT_SUBJECTS.JHS, {
+      examType: "TERMLY",
+    });
+    expect(jhsStudents[0].subjects.map((s) => s.name)).not.toContain("Our World Our People");
+  });
 });

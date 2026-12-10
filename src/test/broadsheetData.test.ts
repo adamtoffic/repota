@@ -94,6 +94,10 @@ describe("broadsheetData", () => {
       shortLabel: "OWOP",
       isAbbreviated: true,
     });
+    expect(abbreviateSubjectName("Our World Our People (OWOP)", true)).toEqual({
+      shortLabel: "OWOP",
+      isAbbreviated: true,
+    });
     expect(abbreviateSubjectName("Basic Design & Technology", true)).toEqual({
       shortLabel: "BDT",
       isAbbreviated: true,
