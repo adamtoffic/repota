@@ -24,6 +24,7 @@ const PRIMARY_SUBJECTS = [
   "English Language",
   "Mathematics",
   "Science",
+  "Our World Our People",
   "History",
   "RME",
   "Creative Arts",

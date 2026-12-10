@@ -120,6 +120,7 @@ const KNOWN_SUBJECT_ABBREVIATIONS: Record<string, string> = {
   french: "FRE",
   arabic: "ARB",
   "our world our people": "OWOP",
+  "our world our people owop": "OWOP",
   owop: "OWOP",
   history: "HIST",
   "physical education": "PE",

@@ -189,6 +189,9 @@ describe("subject normalization & alignment preview", () => {
     expect(normalizeSubjectAlias("Eng Lang", "JHS").canonicalName).toBe("English Language");
     expect(normalizeSubjectAlias("R.M.E.", "JHS").canonicalName).toBe("RME");
     expect(normalizeSubjectAlias("I.C.T.", "JHS").canonicalName).toBe("Computing");
+    expect(normalizeSubjectAlias("Our World Our People (OWOP)", "PRIMARY").canonicalName).toBe(
+      "Our World Our People",
+    );
   });
 
   it("auto-merges variants across streams and supports undo and manual mapping", () => {
