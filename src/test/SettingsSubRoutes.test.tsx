@@ -5,6 +5,7 @@ import type { SchoolSettings, StudentRecord } from "../types";
 
 const toastMock = vi.hoisted(() => ({
   showToast: vi.fn(),
+  dismissToast: vi.fn(),
 }));
 
 vi.mock("../hooks/useToast", () => ({
@@ -139,7 +140,10 @@ describe("Settings sub-routes shared state and invariants", () => {
     localStorage.clear();
     sessionStorage.clear();
     setUnsavedChanges(false);
+    let toastSeq = 0;
     toastMock.showToast.mockReset();
+    toastMock.showToast.mockImplementation(() => `toast-${++toastSeq}`);
+    toastMock.dismissToast.mockReset();
 
     storage.initStorage.mockReset();
     storage.loadFromStorage.mockReset();
@@ -385,6 +389,112 @@ describe("Settings sub-routes shared state and invariants", () => {
     expect(savedSettings?.level).toBe("PRIMARY");
     expect(savedSettings?.className).toBe("Class 1");
     expect(savedStudents?.[0]?.className).toBe("Class 1");
+  });
+
+  it("defers partial className on visibilitychange without desync, flushes on sub-route leave, and dismisses Undo on unmount", async () => {
+    const { router } = renderSubRouteApp("/settings/academic");
+    await flushHydrationAndImports();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    // 1. Mid-typing visibilitychange flushes other fields (classSize) without committing partial className
+    fireEvent.change(screen.getByLabelText("Class Name"), { target: { value: "JHS 3" } });
+    fireEvent.change(screen.getByDisplayValue("42"), { target: { value: "45" } });
+
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    fireEvent(document, new Event("visibilitychange"));
+    if (originalVisibility) {
+      Object.defineProperty(document, "visibilityState", originalVisibility);
+    } else {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    }
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    let savedSettings = storage.saveToStorage.mock.calls
+      .filter(([key]) => key === "ges_v1_settings")
+      .map(([, val]) => val as SchoolSettings)
+      .at(-1);
+    let savedStudents = storage.saveToStorage.mock.calls
+      .filter(([key]) => key === "ges_v1_students")
+      .map(([, val]) => val as StudentRecord[])
+      .at(-1);
+
+    expect(savedSettings?.classSize).toBe(45);
+    expect(savedSettings?.className).toBe("JHS 2");
+    expect(savedStudents?.[0]?.className ?? "JHS 2").toBe("JHS 2");
+
+    // 2. Blurring after returning still commits "JHS 3" cleanly (lastSavedSettings stayed in sync)
+    fireEvent.blur(screen.getByLabelText("Class Name"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    savedSettings = storage.saveToStorage.mock.calls
+      .filter(([key]) => key === "ges_v1_settings")
+      .map(([, val]) => val as SchoolSettings)
+      .at(-1);
+    savedStudents = storage.saveToStorage.mock.calls
+      .filter(([key]) => key === "ges_v1_students")
+      .map(([, val]) => val as StudentRecord[])
+      .at(-1);
+
+    expect(savedSettings?.className).toBe("JHS 3");
+    expect(savedStudents?.[0]?.className).toBe("JHS 3");
+
+    const undoCall = toastMock.showToast.mock.calls.find(
+      ([msg]) => typeof msg === "string" && msg.includes('Renamed class to "JHS 3" for 1 student'),
+    );
+    const renameToastId = toastMock.showToast.mock.results[toastMock.showToast.mock.calls.indexOf(undoCall!)]
+      ?.value;
+    const staleUndoAction = undoCall?.[2] as { label: string; onClick: () => void } | undefined;
+
+    // 3. Navigating to /settings/school without DOM blur flushes pending Class Name edit
+    fireEvent.change(screen.getByLabelText("Class Name"), { target: { value: "JHS 3C" } });
+    await act(async () => {
+      await router.navigate({ to: "/settings/school" });
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    savedSettings = storage.saveToStorage.mock.calls
+      .filter(([key]) => key === "ges_v1_settings")
+      .map(([, val]) => val as SchoolSettings)
+      .at(-1);
+    savedStudents = storage.saveToStorage.mock.calls
+      .filter(([key]) => key === "ges_v1_students")
+      .map(([, val]) => val as StudentRecord[])
+      .at(-1);
+
+    expect(savedSettings?.className).toBe("JHS 3C");
+    expect(savedStudents?.[0]?.className).toBe("JHS 3C");
+    expect(toastMock.dismissToast).toHaveBeenCalledWith(renameToastId);
+
+    // 4. Leaving Settings completely dismisses toast & makes stale Undo callback a safe no-op
+    await act(async () => {
+      await router.navigate({ to: "/" });
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+
+    storage.saveToStorage.mockClear();
+    await act(async () => {
+      staleUndoAction?.onClick();
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(storage.saveToStorage).not.toHaveBeenCalled();
   });
 
   it("does not render a header Reset button while auto-saving edits across Settings sub-routes", async () => {

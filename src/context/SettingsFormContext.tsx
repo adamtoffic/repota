@@ -88,7 +88,7 @@ function SettingsFormProviderInner({
     registerBeforeClassSwitchFlush,
     getActiveClassId,
   } = useSchoolActions();
-  const { showToast } = useToast();
+  const { showToast, dismissToast } = useToast();
 
   const formGenerationRef = useRef(0);
   const immediateSaveGenRef = useRef(0);
@@ -162,14 +162,23 @@ function SettingsFormProviderInner({
   const updateClassNameForAllRef = useRef(updateClassNameForAll);
   const isMountedRef = useRef(true);
   const classRenameSeqRef = useRef(0);
+  const renameToastIdRef = useRef<string | number | undefined>(undefined);
   const lastCommittedByFormRef = useRef<SchoolSettings>(settings);
+
+  const dismissRenameToast = useCallback(() => {
+    if (renameToastIdRef.current !== undefined) {
+      dismissToast?.(renameToastIdRef.current);
+      renameToastIdRef.current = undefined;
+    }
+  }, [dismissToast]);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      dismissRenameToast();
     };
-  }, []);
+  }, [dismissRenameToast]);
 
   useEffect(() => {
     getActiveClassIdRef.current = getActiveClassId;
@@ -209,52 +218,79 @@ function SettingsFormProviderInner({
     setSettingsRef.current(updated);
   }, []);
 
-  const flushLatestDraftOnLeaveOrUnmount = useCallback(() => {
-    if (latestIsPersistenceSuspendedRef.current) return;
-    // Guard against flushing a previous class's draft after activeClassId already switched
-    const currentActiveClassId = getActiveClassIdRef.current?.();
-    if (currentActiveClassId && mountedClassIdRef.current !== currentActiveClassId) return;
-    const latestForm = latestFormDataRef.current;
-    const savedClassName = latestLastSavedClassNameRef.current;
-    const trimmedClassName = (latestForm.className ?? "").trim();
-    const isClassNameEmpty = !trimmedClassName;
-    const resolvedClassName = isClassNameEmpty ? savedClassName : trimmedClassName;
-    const classNameChanged = !isClassNameEmpty && trimmedClassName !== (savedClassName ?? "").trim();
-    const toSave =
-      resolvedClassName !== latestForm.className
-        ? { ...latestForm, className: resolvedClassName }
-        : latestForm;
+  const flushLatestDraft = useCallback(
+    (options: { includeClassName: boolean; updateReactState: boolean }) => {
+      if (latestIsPersistenceSuspendedRef.current) return;
+      // Guard against flushing a previous class's draft after activeClassId already switched
+      const currentActiveClassId = getActiveClassIdRef.current?.();
+      if (currentActiveClassId && mountedClassIdRef.current !== currentActiveClassId) return;
+      const latestForm = latestFormDataRef.current;
+      const savedClassName = latestLastSavedClassNameRef.current;
 
-    if (areSettingsEqual(toSave, lastAutoSaveSettingsRef.current)) return;
+      if (!options.includeClassName) {
+        const toSave =
+          latestForm.className !== savedClassName
+            ? { ...latestForm, className: savedClassName }
+            : latestForm;
+        if (areSettingsEqual(toSave, lastAutoSaveSettingsRef.current)) return;
 
-    lastAutoSaveSettingsRef.current = toSave;
-    lastCommittedByFormRef.current = toSave;
-    latestLastSavedClassNameRef.current = resolvedClassName;
-    setSettingsRef.current(toSave);
-    if (classNameChanged) {
-      classRenameSeqRef.current += 1;
-      if (studentsCountRef.current > 0) {
-        updateClassNameForAllRef.current(trimmedClassName);
+        lastAutoSaveSettingsRef.current = toSave;
+        lastCommittedByFormRef.current = toSave;
+        setSettingsRef.current(toSave);
+        if (options.updateReactState && isMountedRef.current) {
+          ++baselineSeqRef.current;
+          setLastSavedSettings(toSave);
+        }
+        return;
       }
-    }
-  }, []);
+
+      const trimmedClassName = (latestForm.className ?? "").trim();
+      const isClassNameEmpty = !trimmedClassName;
+      const resolvedClassName = isClassNameEmpty ? savedClassName : trimmedClassName;
+      const classNameChanged =
+        !isClassNameEmpty && trimmedClassName !== (savedClassName ?? "").trim();
+      const toSave =
+        resolvedClassName !== latestForm.className
+          ? { ...latestForm, className: resolvedClassName }
+          : latestForm;
+
+      if (areSettingsEqual(toSave, lastAutoSaveSettingsRef.current)) return;
+
+      lastAutoSaveSettingsRef.current = toSave;
+      lastCommittedByFormRef.current = toSave;
+      latestLastSavedClassNameRef.current = resolvedClassName;
+      setSettingsRef.current(toSave);
+      if (classNameChanged) {
+        classRenameSeqRef.current += 1;
+        if (studentsCountRef.current > 0) {
+          updateClassNameForAllRef.current(trimmedClassName);
+        }
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (typeof registerBeforeClassSwitchFlush !== "function") return;
-    return registerBeforeClassSwitchFlush(flushLatestDraftOnLeaveOrUnmount);
-  }, [flushLatestDraftOnLeaveOrUnmount, registerBeforeClassSwitchFlush]);
+    return registerBeforeClassSwitchFlush(() => {
+      dismissRenameToast();
+      flushLatestDraft({ includeClassName: true, updateReactState: false });
+    });
+  }, [dismissRenameToast, flushLatestDraft, registerBeforeClassSwitchFlush]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
       return () => {
-        flushLatestDraftOnLeaveOrUnmount();
+        dismissRenameToast();
+        flushLatestDraft({ includeClassName: true, updateReactState: false });
       };
     }
 
-    const handlePageHide = () => flushLatestDraftOnLeaveOrUnmount();
+    const handlePageHide = () =>
+      flushLatestDraft({ includeClassName: false, updateReactState: true });
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        flushLatestDraftOnLeaveOrUnmount();
+        flushLatestDraft({ includeClassName: false, updateReactState: true });
       }
     };
 
@@ -263,9 +299,10 @@ function SettingsFormProviderInner({
     return () => {
       window.removeEventListener("pagehide", handlePageHide);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      flushLatestDraftOnLeaveOrUnmount();
+      dismissRenameToast();
+      flushLatestDraft({ includeClassName: true, updateReactState: false });
     };
-  }, [flushLatestDraftOnLeaveOrUnmount]);
+  }, [dismissRenameToast, flushLatestDraft]);
 
   const hasUnsavedChanges = useMemo(
     () => !areSettingsEqual(formData, lastSavedSettings),
@@ -340,6 +377,7 @@ function SettingsFormProviderInner({
     }
 
     // 3. Commit immediately and auto-sync all students in the active class
+    dismissRenameToast();
     const updated = { ...formData, className: trimmed };
     commitSettingsImmediate(updated);
     classRenameSeqRef.current += 1;
@@ -356,42 +394,41 @@ function SettingsFormProviderInner({
         ? {
             label: "Undo",
             onClick: () => {
-              if (undone || latestIsPersistenceSuspendedRef.current) return;
+              if (undone || !isMountedRef.current || latestIsPersistenceSuspendedRef.current) {
+                return;
+              }
               const currentActive = getActiveClassIdRef.current?.();
               if (currentActive && currentActive !== committedClassId) return;
-              if (isMountedRef.current && classRenameSeqRef.current !== renameSeq) return;
+              if (classRenameSeqRef.current !== renameSeq) return;
               undone = true;
               classRenameSeqRef.current += 1;
-              if (isMountedRef.current) {
-                const nextSaved = {
-                  ...lastAutoSaveSettingsRef.current,
-                  className: previousClassName,
-                };
-                const nextForm = {
-                  ...latestFormDataRef.current,
-                  className: previousClassName,
-                };
-                formGenerationRef.current += 1;
-                const nextGen = formGenerationRef.current;
-                immediateSaveGenRef.current = nextGen;
-                latestFormDataRef.current = nextForm;
-                latestLastSavedClassNameRef.current = previousClassName;
-                lastAutoSaveSettingsRef.current = nextSaved;
-                lastCommittedByFormRef.current = nextSaved;
-                ++baselineSeqRef.current;
-                setFormPayload({ data: nextForm, generation: nextGen });
-                setLastSavedSettings(nextSaved);
-                setSettingsRef.current(nextSaved);
-              } else {
-                setSettingsRef.current((prev) => ({ ...prev, className: previousClassName }));
-              }
+              renameToastIdRef.current = undefined;
+              const nextSaved = {
+                ...lastAutoSaveSettingsRef.current,
+                className: previousClassName,
+              };
+              const nextForm = {
+                ...latestFormDataRef.current,
+                className: previousClassName,
+              };
+              formGenerationRef.current += 1;
+              const nextGen = formGenerationRef.current;
+              immediateSaveGenRef.current = nextGen;
+              latestFormDataRef.current = nextForm;
+              latestLastSavedClassNameRef.current = previousClassName;
+              lastAutoSaveSettingsRef.current = nextSaved;
+              lastCommittedByFormRef.current = nextSaved;
+              ++baselineSeqRef.current;
+              setFormPayload({ data: nextForm, generation: nextGen });
+              setLastSavedSettings(nextSaved);
+              setSettingsRef.current(nextSaved);
               updateClassNameForAllRef.current(previousClassName);
               showToast(`Restored class name to "${previousClassName}"`, "info");
             },
           }
         : undefined;
 
-      showToast(
+      renameToastIdRef.current = showToast(
         `Renamed class to "${trimmed}" for ${count} student${count === 1 ? "" : "s"}`,
         "success",
         undoAction,
@@ -399,6 +436,7 @@ function SettingsFormProviderInner({
     }
   }, [
     commitSettingsImmediate,
+    dismissRenameToast,
     formData,
     isPersistenceSuspended,
     lastSavedSettings.className,
@@ -427,6 +465,8 @@ function SettingsFormProviderInner({
 
   const applyLevelChange = useCallback(
     (newLevel: SchoolLevel) => {
+      if (latestIsPersistenceSuspendedRef.current) return;
+      dismissRenameToast();
       const currentForm = latestFormDataRef.current;
       const previousLevel = currentForm.level || "unknown";
       const defaultSubs = DEFAULT_SUBJECTS[newLevel] || [];
@@ -489,7 +529,7 @@ function SettingsFormProviderInner({
       setShowLevelChangeModal(false);
       setPendingLevel(null);
     },
-    [batchUpdateStudents, commitSettingsImmediate, showToast, students, updateStudent],
+    [batchUpdateStudents, commitSettingsImmediate, dismissRenameToast, showToast, students, updateStudent],
   );
 
   const handleLevelChange = useCallback(
@@ -592,40 +632,57 @@ function SettingsFormProviderInner({
   ]);
 
   const flushPendingSave = useCallback((): SchoolSettings => {
-    const savedClassName = lastSavedSettings.className;
-    const trimmedClassName = (formData.className ?? "").trim();
+    if (latestIsPersistenceSuspendedRef.current) return latestFormDataRef.current;
+    const currentActiveClassId = getActiveClassIdRef.current?.();
+    if (currentActiveClassId && mountedClassIdRef.current !== currentActiveClassId) {
+      return latestFormDataRef.current;
+    }
+    const latestForm = latestFormDataRef.current;
+    const savedClassName = latestLastSavedClassNameRef.current;
+    const trimmedClassName = (latestForm.className ?? "").trim();
     const isClassNameEmpty = !trimmedClassName;
     const resolvedClassName = isClassNameEmpty ? savedClassName : trimmedClassName;
     const classNameChanged = !isClassNameEmpty && trimmedClassName !== (savedClassName ?? "").trim();
     const toSave =
-      resolvedClassName !== formData.className
-        ? { ...formData, className: resolvedClassName }
-        : formData;
+      resolvedClassName !== latestForm.className
+        ? { ...latestForm, className: resolvedClassName }
+        : latestForm;
 
-    if (areSettingsEqual(toSave, lastAutoSaveSettingsRef.current)) return toSave;
+    if (areSettingsEqual(toSave, lastAutoSaveSettingsRef.current)) {
+      if (resolvedClassName !== latestForm.className && isMountedRef.current) {
+        latestFormDataRef.current = toSave;
+        setFormData((prev) => ({ ...prev, className: resolvedClassName }));
+      }
+      return toSave;
+    }
 
     commitSettingsImmediate(toSave);
     if (classNameChanged) {
+      dismissRenameToast();
       classRenameSeqRef.current += 1;
       if (studentsCountRef.current > 0) {
-        updateClassNameForAll(trimmedClassName);
+        updateClassNameForAllRef.current(trimmedClassName);
       }
     }
     return toSave;
-  }, [commitSettingsImmediate, formData, lastSavedSettings.className, updateClassNameForAll]);
+  }, [commitSettingsImmediate, dismissRenameToast, setFormData]);
 
-  const syncCommittedSettings = useCallback((nextSettings: SchoolSettings) => {
-    formGenerationRef.current += 1;
-    const nextGen = formGenerationRef.current;
-    immediateSaveGenRef.current = nextGen;
-    latestFormDataRef.current = nextSettings;
-    latestLastSavedClassNameRef.current = nextSettings.className;
-    lastAutoSaveSettingsRef.current = nextSettings;
-    lastCommittedByFormRef.current = nextSettings;
-    ++baselineSeqRef.current;
-    setFormPayload({ data: nextSettings, generation: nextGen });
-    setLastSavedSettings(nextSettings);
-  }, []);
+  const syncCommittedSettings = useCallback(
+    (nextSettings: SchoolSettings) => {
+      dismissRenameToast();
+      formGenerationRef.current += 1;
+      const nextGen = formGenerationRef.current;
+      immediateSaveGenRef.current = nextGen;
+      latestFormDataRef.current = nextSettings;
+      latestLastSavedClassNameRef.current = nextSettings.className;
+      lastAutoSaveSettingsRef.current = nextSettings;
+      lastCommittedByFormRef.current = nextSettings;
+      ++baselineSeqRef.current;
+      setFormPayload({ data: nextSettings, generation: nextGen });
+      setLastSavedSettings(nextSettings);
+    },
+    [dismissRenameToast],
+  );
 
   // Reconcile external/cross-tab/backup settings updates into the local Settings draft
   useEffect(() => {
