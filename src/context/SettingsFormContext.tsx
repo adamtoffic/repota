@@ -31,6 +31,7 @@ import {
   pruneSubjectComponentMapForLevel,
   reconcileStudentsForLevelChange,
   removeSubjectFromStudents,
+  updateStudentsClassName,
 } from "./school/schoolStudentMutations";
 import { stripDerivedStudentFields } from "../utils/studentSanitizer";
 import { disablePinLock } from "../utils/pinSecurity";
@@ -113,7 +114,6 @@ function SettingsFormProviderInner({
   const [newSubject, setNewSubject] = useState("");
 
   // Modal states
-  const [showClassUpdateModal, setShowClassUpdateModal] = useState(false);
   const [showClearStudentsModal, setShowClearStudentsModal] = useState(false);
   const [showFactoryResetModal, setShowFactoryResetModal] = useState(false);
   const [showFullAppResetModal, setShowFullAppResetModal] = useState(false);
@@ -159,7 +159,17 @@ function SettingsFormProviderInner({
   const latestLastSavedClassNameRef = useRef(lastSavedSettings.className);
   const latestIsPersistenceSuspendedRef = useRef(isPersistenceSuspended);
   const setSettingsRef = useRef(setSettings);
+  const updateClassNameForAllRef = useRef(updateClassNameForAll);
+  const isMountedRef = useRef(true);
+  const classRenameSeqRef = useRef(0);
   const lastCommittedByFormRef = useRef<SchoolSettings>(settings);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     getActiveClassIdRef.current = getActiveClassId;
@@ -181,6 +191,24 @@ function SettingsFormProviderInner({
     setSettingsRef.current = setSettings;
   }, [setSettings]);
 
+  useEffect(() => {
+    updateClassNameForAllRef.current = updateClassNameForAll;
+  }, [updateClassNameForAll]);
+
+  const commitSettingsImmediate = useCallback((updated: SchoolSettings) => {
+    formGenerationRef.current += 1;
+    const nextGen = formGenerationRef.current;
+    immediateSaveGenRef.current = nextGen;
+    latestFormDataRef.current = updated;
+    latestLastSavedClassNameRef.current = updated.className;
+    lastAutoSaveSettingsRef.current = updated;
+    lastCommittedByFormRef.current = updated;
+    ++baselineSeqRef.current;
+    setFormPayload({ data: updated, generation: nextGen });
+    setLastSavedSettings(updated);
+    setSettingsRef.current(updated);
+  }, []);
+
   const flushLatestDraftOnLeaveOrUnmount = useCallback(() => {
     if (latestIsPersistenceSuspendedRef.current) return;
     // Guard against flushing a previous class's draft after activeClassId already switched
@@ -188,18 +216,27 @@ function SettingsFormProviderInner({
     if (currentActiveClassId && mountedClassIdRef.current !== currentActiveClassId) return;
     const latestForm = latestFormDataRef.current;
     const savedClassName = latestLastSavedClassNameRef.current;
-    const classNameChanged = latestForm.className !== savedClassName;
-    const isClassNameEmpty = !(latestForm.className ?? "").trim();
+    const trimmedClassName = (latestForm.className ?? "").trim();
+    const isClassNameEmpty = !trimmedClassName;
+    const resolvedClassName = isClassNameEmpty ? savedClassName : trimmedClassName;
+    const classNameChanged = !isClassNameEmpty && trimmedClassName !== (savedClassName ?? "").trim();
     const toSave =
-      (classNameChanged && studentsCountRef.current > 0) || isClassNameEmpty
-        ? { ...latestForm, className: savedClassName }
+      resolvedClassName !== latestForm.className
+        ? { ...latestForm, className: resolvedClassName }
         : latestForm;
 
     if (areSettingsEqual(toSave, lastAutoSaveSettingsRef.current)) return;
 
     lastAutoSaveSettingsRef.current = toSave;
     lastCommittedByFormRef.current = toSave;
+    latestLastSavedClassNameRef.current = resolvedClassName;
     setSettingsRef.current(toSave);
+    if (classNameChanged) {
+      classRenameSeqRef.current += 1;
+      if (studentsCountRef.current > 0) {
+        updateClassNameForAllRef.current(trimmedClassName);
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -245,7 +282,8 @@ function SettingsFormProviderInner({
     if (areSettingsEqual(debouncedFormData, lastAutoSaveSettingsRef.current)) return;
     const classNameChanged = debouncedFormData.className !== lastSavedSettings.className;
     const isClassNameEmpty = !(debouncedFormData.className ?? "").trim();
-    if ((classNameChanged && studentsCountRef.current > 0) || isClassNameEmpty) {
+    // Defer className commits to blur/Enter/leave so mid-typing edits don't flash or rewrite students
+    if (classNameChanged || isClassNameEmpty) {
       const savedFormData = {
         ...debouncedFormData,
         className: lastSavedSettings.className,
@@ -282,6 +320,7 @@ function SettingsFormProviderInner({
   ]);
 
   const handleClassNameBlur = useCallback(() => {
+    if (isPersistenceSuspended) return;
     const trimmed = (formData.className ?? "").trim();
     const oldName = (lastSavedSettings.className ?? "").trim();
 
@@ -292,19 +331,81 @@ function SettingsFormProviderInner({
       return;
     }
 
-    // 2. Normalize trimmed string in form state
-    if (trimmed !== formData.className) {
-      setFormData((prev) => ({ ...prev, className: trimmed }));
+    // 2. If no actual change from saved state, just normalize whitespace if needed
+    if (trimmed === oldName) {
+      if (trimmed !== formData.className) {
+        setFormData((prev) => ({ ...prev, className: trimmed }));
+      }
+      return;
     }
 
-    // 3. If no actual change from saved state, do nothing
-    if (trimmed === oldName) return;
+    // 3. Commit immediately and auto-sync all students in the active class
+    const updated = { ...formData, className: trimmed };
+    commitSettingsImmediate(updated);
+    classRenameSeqRef.current += 1;
+    const renameSeq = classRenameSeqRef.current;
 
-    // 4. If students exist, prompt confirmation; otherwise let 500ms auto-save persist
     if (studentsCountRef.current > 0) {
-      setShowClassUpdateModal(true);
+      updateClassNameForAll(trimmed);
+      const count = studentsCountRef.current;
+      const previousClassName = oldName;
+      const committedClassId = mountedClassIdRef.current;
+
+      let undone = false;
+      const undoAction = previousClassName
+        ? {
+            label: "Undo",
+            onClick: () => {
+              if (undone || latestIsPersistenceSuspendedRef.current) return;
+              const currentActive = getActiveClassIdRef.current?.();
+              if (currentActive && currentActive !== committedClassId) return;
+              if (isMountedRef.current && classRenameSeqRef.current !== renameSeq) return;
+              undone = true;
+              classRenameSeqRef.current += 1;
+              if (isMountedRef.current) {
+                const nextSaved = {
+                  ...lastAutoSaveSettingsRef.current,
+                  className: previousClassName,
+                };
+                const nextForm = {
+                  ...latestFormDataRef.current,
+                  className: previousClassName,
+                };
+                formGenerationRef.current += 1;
+                const nextGen = formGenerationRef.current;
+                immediateSaveGenRef.current = nextGen;
+                latestFormDataRef.current = nextForm;
+                latestLastSavedClassNameRef.current = previousClassName;
+                lastAutoSaveSettingsRef.current = nextSaved;
+                lastCommittedByFormRef.current = nextSaved;
+                ++baselineSeqRef.current;
+                setFormPayload({ data: nextForm, generation: nextGen });
+                setLastSavedSettings(nextSaved);
+                setSettingsRef.current(nextSaved);
+              } else {
+                setSettingsRef.current((prev) => ({ ...prev, className: previousClassName }));
+              }
+              updateClassNameForAllRef.current(previousClassName);
+              showToast(`Restored class name to "${previousClassName}"`, "info");
+            },
+          }
+        : undefined;
+
+      showToast(
+        `Renamed class to "${trimmed}" for ${count} student${count === 1 ? "" : "s"}`,
+        "success",
+        undoAction,
+      );
     }
-  }, [formData.className, lastSavedSettings.className, setFormData, showToast]);
+  }, [
+    commitSettingsImmediate,
+    formData,
+    isPersistenceSuspended,
+    lastSavedSettings.className,
+    setFormData,
+    showToast,
+    updateClassNameForAll,
+  ]);
 
   const handleEnrollBiometric = useCallback(async () => {
     setEnrollingBiometric(true);
@@ -324,41 +425,46 @@ function SettingsFormProviderInner({
     void checkBiometric(true);
   }, [checkBiometric, showToast]);
 
-  const handleKeepOldClassName = useCallback(() => {
-    setFormData((prev) => ({ ...prev, className: lastSavedSettings.className }));
-    setShowClassUpdateModal(false);
-  }, [lastSavedSettings.className, setFormData]);
-
   const applyLevelChange = useCallback(
     (newLevel: SchoolLevel) => {
-      const previousLevel = formData.level || "unknown";
+      const currentForm = latestFormDataRef.current;
+      const previousLevel = currentForm.level || "unknown";
       const defaultSubs = DEFAULT_SUBJECTS[newLevel] || [];
       const defaultClass = CLASS_OPTIONS[newLevel]?.[0] || "";
+      const trimmedDefaultClass = defaultClass.trim();
       const nextPrunedMap = pruneSubjectComponentMapForLevel(
-        formData.subjectComponentMap,
+        currentForm.subjectComponentMap,
         defaultSubs,
       );
 
-      setFormData((prev) => {
-        const prunedMap = pruneSubjectComponentMapForLevel(prev.subjectComponentMap, defaultSubs);
+      const updatedSettings: SchoolSettings = {
+        ...currentForm,
+        level: newLevel,
+        defaultSubjects: defaultSubs,
+        className: trimmedDefaultClass || currentForm.className,
+        subjectComponentMap: nextPrunedMap,
+      };
 
-        return {
-          ...prev,
-          level: newLevel,
-          defaultSubjects: defaultSubs,
-          className: defaultClass,
-          subjectComponentMap: prunedMap,
-        };
-      });
+      commitSettingsImmediate(updatedSettings);
+      classRenameSeqRef.current += 1;
 
       if (studentsCountRef.current > 0) {
         const reconcileSettings = {
-          examType: formData.examType,
+          examType: currentForm.examType,
           subjectComponentMap: nextPrunedMap,
         };
         if (batchUpdateStudents) {
           batchUpdateStudents(
-            (prev) => reconcileStudentsForLevelChange(prev, defaultSubs, reconcileSettings),
+            (prev) => {
+              const reconciled = reconcileStudentsForLevelChange(
+                prev,
+                defaultSubs,
+                reconcileSettings,
+              );
+              return trimmedDefaultClass
+                ? updateStudentsClassName(reconciled, trimmedDefaultClass)
+                : reconciled;
+            },
             { silent: true },
           );
         } else {
@@ -367,7 +473,10 @@ function SettingsFormProviderInner({
             defaultSubs,
             reconcileSettings,
           );
-          reconciled.forEach((student) => updateStudent(student, true));
+          const updatedStudents = trimmedDefaultClass
+            ? updateStudentsClassName(reconciled, trimmedDefaultClass)
+            : reconciled;
+          updatedStudents.forEach((student) => updateStudent(student, true));
         }
       }
 
@@ -379,27 +488,8 @@ function SettingsFormProviderInner({
       });
       setShowLevelChangeModal(false);
       setPendingLevel(null);
-
-      // If students exist and class name changed, prompt to update all students
-      if (
-        studentsCountRef.current > 0 &&
-        defaultClass.trim() &&
-        defaultClass.trim() !== (lastSavedSettings.className ?? "").trim()
-      ) {
-        setShowClassUpdateModal(true);
-      }
     },
-    [
-      batchUpdateStudents,
-      formData.examType,
-      formData.level,
-      formData.subjectComponentMap,
-      lastSavedSettings.className,
-      setFormData,
-      showToast,
-      students,
-      updateStudent,
-    ],
+    [batchUpdateStudents, commitSettingsImmediate, showToast, students, updateStudent],
   );
 
   const handleLevelChange = useCallback(
@@ -501,50 +591,28 @@ function SettingsFormProviderInner({
     updateStudent,
   ]);
 
-  const finalizeSave = useCallback(
-    (shouldUpdateStudents = false) => {
-      const trimmed = (formData.className ?? "").trim();
-      const updated = { ...formData, className: trimmed };
-
-      setFormData(updated);
-      immediateSaveGenRef.current = formGenerationRef.current;
-      latestFormDataRef.current = updated;
-      latestLastSavedClassNameRef.current = trimmed;
-      lastCommittedByFormRef.current = updated;
-      setSettings(updated);
-      ++baselineSeqRef.current;
-      setLastSavedSettings(updated);
-      lastAutoSaveSettingsRef.current = updated;
-
-      if (shouldUpdateStudents) {
-        updateClassNameForAll(trimmed);
-        showToast(`Updated class name for ${studentsCountRef.current} students`, "success");
-      }
-      setShowClassUpdateModal(false);
-    },
-    [formData, setFormData, setSettings, showToast, updateClassNameForAll],
-  );
-
   const flushPendingSave = useCallback((): SchoolSettings => {
-    const classNameChanged = formData.className !== lastSavedSettings.className;
-    const isClassNameEmpty = !(formData.className ?? "").trim();
+    const savedClassName = lastSavedSettings.className;
+    const trimmedClassName = (formData.className ?? "").trim();
+    const isClassNameEmpty = !trimmedClassName;
+    const resolvedClassName = isClassNameEmpty ? savedClassName : trimmedClassName;
+    const classNameChanged = !isClassNameEmpty && trimmedClassName !== (savedClassName ?? "").trim();
     const toSave =
-      (classNameChanged && studentsCountRef.current > 0) || isClassNameEmpty
-        ? { ...formData, className: lastSavedSettings.className }
+      resolvedClassName !== formData.className
+        ? { ...formData, className: resolvedClassName }
         : formData;
 
     if (areSettingsEqual(toSave, lastAutoSaveSettingsRef.current)) return toSave;
 
-    immediateSaveGenRef.current = formGenerationRef.current;
-    latestFormDataRef.current = toSave;
-    latestLastSavedClassNameRef.current = toSave.className;
-    lastCommittedByFormRef.current = toSave;
-    setSettings(toSave);
-    lastAutoSaveSettingsRef.current = toSave;
-    ++baselineSeqRef.current;
-    setLastSavedSettings(toSave);
+    commitSettingsImmediate(toSave);
+    if (classNameChanged) {
+      classRenameSeqRef.current += 1;
+      if (studentsCountRef.current > 0) {
+        updateClassNameForAll(trimmedClassName);
+      }
+    }
     return toSave;
-  }, [formData, lastSavedSettings.className, setSettings]);
+  }, [commitSettingsImmediate, formData, lastSavedSettings.className, updateClassNameForAll]);
 
   const syncCommittedSettings = useCallback((nextSettings: SchoolSettings) => {
     formGenerationRef.current += 1;
@@ -586,8 +654,6 @@ function SettingsFormProviderInner({
       removeSubject,
       confirmDeleteSubject,
       handleClassNameBlur,
-      handleKeepOldClassName,
-      finalizeSave,
       flushPendingSave,
       syncCommittedSettings,
       handleLevelChange,
@@ -613,13 +679,11 @@ function SettingsFormProviderInner({
       checkBiometric,
       confirmDeleteSubject,
       enrollingBiometric,
-      finalizeSave,
       flushPendingSave,
       formData,
       handleClassNameBlur,
       handleDisableBiometric,
       handleEnrollBiometric,
-      handleKeepOldClassName,
       handleLevelChange,
       hasUnsavedChanges,
       isPersistenceSuspended,
@@ -640,20 +704,6 @@ function SettingsFormProviderInner({
       {children}
 
       {/* SHARED SETTINGS MODALS */}
-      <ConfirmModal
-        isOpen={showClassUpdateModal}
-        title="Update Class Name Everywhere?"
-        message={`You changed the class to "${(formData.className ?? "").trim()}". Do you want to update this for all ${students.length} existing students?`}
-        confirmText="Yes, Update Everyone"
-        cancelText="No, Keep Old Name"
-        onClose={() => setShowClassUpdateModal(false)}
-        onCancel={handleKeepOldClassName}
-        onConfirm={() => {
-          if (isPersistenceSuspended) return;
-          finalizeSave(true);
-        }}
-      />
-
       <ConfirmModal
         isOpen={showClearStudentsModal}
         title="Remove All Students?"
@@ -790,11 +840,13 @@ function SettingsFormProviderInner({
       <ConfirmModal
         isOpen={showLevelChangeModal}
         title="Change School Level?"
-        message={
-          students.length > 0
-            ? `Changing from ${formData.level} to ${pendingLevel} resets default subjects and updates all ${students.length} existing student${students.length === 1 ? "" : "s"} (shared subjects keep their scores; old-level subjects are removed). This cannot be undone.`
-            : `Changing from ${formData.level} to ${pendingLevel} will reset all subjects and default configurations. This cannot be undone.`
-        }
+        message={(() => {
+          const targetClass = pendingLevel ? CLASS_OPTIONS[pendingLevel]?.[0]?.trim() : "";
+          const classClause = targetClass ? ` sets the class name to "${targetClass}",` : "";
+          return students.length > 0
+            ? `Changing from ${formData.level} to ${pendingLevel}${classClause} resets default subjects, and updates all ${students.length} existing student${students.length === 1 ? "" : "s"} (shared subjects keep their scores; old-level subjects are removed). This cannot be undone.`
+            : `Changing from ${formData.level} to ${pendingLevel}${classClause} will reset all subjects and default configurations. This cannot be undone.`;
+        })()}
         confirmText="Yes, Change Level"
         isDangerous={true}
         onClose={() => {

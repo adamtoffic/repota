@@ -342,8 +342,6 @@ describe("Batch 3B PrintPreview, LevelGroupModal & ReportTemplateSection level r
       removeSubject: vi.fn(),
       confirmDeleteSubject: vi.fn(),
       handleClassNameBlur: vi.fn(),
-      handleKeepOldClassName: vi.fn(),
-      finalizeSave: vi.fn(),
       flushPendingSave: () => currentForm,
       syncCommittedSettings: vi.fn(),
       handleLevelChange: vi.fn(),

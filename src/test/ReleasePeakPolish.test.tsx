@@ -68,8 +68,6 @@ function makeSettingsFormCtx(): SettingsFormContextType {
     removeSubject: vi.fn(),
     confirmDeleteSubject: vi.fn(),
     handleClassNameBlur: vi.fn(),
-    handleKeepOldClassName: vi.fn(),
-    finalizeSave: vi.fn(),
     flushPendingSave: vi.fn(() => DEFAULT_SETTINGS),
     syncCommittedSettings: vi.fn(),
     handleLevelChange: vi.fn(),
