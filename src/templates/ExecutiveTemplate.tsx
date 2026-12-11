@@ -12,6 +12,7 @@ import {
 } from "../utils/privateSchoolFees";
 import { generateHeadmasterRemark } from "../utils/remarkGenerator";
 import { getReportPalette } from "../utils/reportTheme";
+import { TemplatePageFrame } from "./TemplatePageFrame";
 
 export const ExecutiveTemplate = memo(function ExecutiveTemplate({
   student,
@@ -71,13 +72,18 @@ export const ExecutiveTemplate = memo(function ExecutiveTemplate({
 
   return (
     <div
-      className={`report-page relative mx-auto box-border grid min-h-[297mm] w-[210mm] grid-rows-[auto_auto_1fr_auto_auto] gap-2.5 bg-white p-[8mm] text-gray-900 print:h-[296.5mm] print:overflow-hidden ${
+      className={`report-page relative mx-auto box-border grid min-h-[297mm] w-[210mm] grid-rows-[auto_auto_1fr_auto_auto] gap-2.5 bg-white p-[9mm] text-gray-900 print:h-[296.5mm] print:overflow-hidden ${
         isIslamic ? "font-arabic" : "font-sans"
       }`}
     >
       {/* Subtle institutional watermark */}
       <div
         className={`pointer-events-none absolute inset-0 z-0 bg-[url('/assets/coat-of-arms.png')] bg-size-[48%] bg-center bg-no-repeat opacity-[0.035] ${imgFilter}`}
+      />
+      <TemplatePageFrame
+        variant="executive"
+        primaryColor={isBW ? "#111827" : palette.primaryDark}
+        accentColor={isBW ? "#6b7280" : palette.accent}
       />
 
       {/* =====================================================================

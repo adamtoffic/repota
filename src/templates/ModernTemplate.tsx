@@ -11,7 +11,8 @@ import {
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
 import { generateHeadmasterRemark } from "../utils/remarkGenerator";
-import { getReportPalette } from "../utils/reportTheme";
+import { getReportPalette, mixHex } from "../utils/reportTheme";
+import { TemplatePageFrame } from "./TemplatePageFrame";
 
 export const ModernTemplate = memo(function ModernTemplate({
   student,
@@ -113,6 +114,11 @@ export const ModernTemplate = memo(function ModernTemplate({
       {/* 🛡️ WATERMARK */}
       <div
         className={`pointer-events-none absolute inset-0 z-0 bg-[url('/assets/coat-of-arms.png')] bg-size-[50%] bg-center bg-no-repeat opacity-[0.04] ${isBW ? "grayscale" : ""}`}
+      />
+      <TemplatePageFrame
+        variant="modern"
+        primaryColor={isBW ? "#111827" : palette.primary}
+        secondaryColor={isBW ? "#6b7280" : mixHex(palette.primary, "#ffffff", 0.55)}
       />
       {/* ==========================================
           HEADER

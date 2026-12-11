@@ -11,7 +11,8 @@ import {
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
 import { generateHeadmasterRemark } from "../utils/remarkGenerator";
-import { getReportPalette } from "../utils/reportTheme";
+import { getReportPalette, mixHex } from "../utils/reportTheme";
+import { TemplatePageFrame } from "./TemplatePageFrame";
 
 export const OriginalTemplate = memo(function OriginalTemplate({
   student,
@@ -102,11 +103,16 @@ export const OriginalTemplate = memo(function OriginalTemplate({
   return (
     // We use your exact grid-rows, but enforced A4 sizing
     <div
-      className={`report-page relative mx-auto box-border grid min-h-[297mm] w-[210mm] grid-rows-[auto_auto_1fr_auto_auto] gap-2 bg-white p-[8mm] text-gray-900 print:h-[296.5mm] print:overflow-hidden ${isIslamic ? "font-arabic" : "font-sans"}`}
+      className={`report-page relative mx-auto box-border grid min-h-[297mm] w-[210mm] grid-rows-[auto_auto_1fr_auto_auto] gap-2 bg-white p-[9.5mm] text-gray-900 print:h-[296.5mm] print:overflow-hidden ${isIslamic ? "font-arabic" : "font-sans"}`}
     >
       {/* 🛡️ WATERMARK */}
       <div
         className={`pointer-events-none absolute inset-0 z-0 bg-[url('/assets/coat-of-arms.png')] bg-size-[50%] bg-center bg-no-repeat opacity-[0.04] ${isBW ? "grayscale" : ""}`}
+      />
+      <TemplatePageFrame
+        variant="original"
+        primaryColor={isBW ? "#000000" : useCustom ? palette.primaryDark : "#172554"}
+        secondaryColor={isBW ? "#6b7280" : mixHex(palette.primary, "#ffffff", 0.55)}
       />
 
       {/* =================================================================================
