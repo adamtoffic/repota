@@ -304,4 +304,81 @@ describe("Report Templates — Position Toggles, Private Fee Slots & Custom Colo
       expect(screen.queryByText(/Primary 5/)).not.toBeInTheDocument();
     },
   );
+
+  it.each([
+    { name: "OriginalTemplate", Component: OriginalTemplate, variant: "original" },
+    { name: "ClassicTemplate", Component: ClassicTemplate, variant: "classic" },
+    { name: "ExecutiveTemplate", Component: ExecutiveTemplate, variant: "executive" },
+    { name: "ModernTemplate", Component: ModernTemplate, variant: "modern" },
+    { name: "ScholarTemplate", Component: ScholarTemplate, variant: "scholar" },
+  ] as const)(
+    "$name renders a non-interactive decorative page frame ($variant) that adapts to custom colors and B&W",
+    ({ Component, variant }) => {
+      const customSettings: SchoolSettings = {
+        ...baseSettings,
+        useCustomTemplateColor: true,
+        primaryColor: "#881337",
+        accentColor: "#d97706",
+      };
+
+      const { container: colorContainer, unmount } = render(
+        <Component student={baseStudent} settings={customSettings} printMode="color" />,
+      );
+      const colorFrame = colorContainer.querySelector(
+        `[data-template-frame="${variant}"]`,
+      ) as HTMLElement | null;
+      expect(colorFrame).toBeInTheDocument();
+      expect(colorFrame).toHaveAttribute("aria-hidden", "true");
+      expect(colorFrame).toHaveClass("pointer-events-none");
+      expect(colorFrame?.outerHTML).toMatch(
+        /#881337|#620e28|#c995a5|rgb\(136,\s*19,\s*55\)|rgb\(98,\s*14,\s*40\)|rgb\(201,\s*149,\s*165\)/i,
+      );
+      expect(colorFrame?.outerHTML).toMatch(/#d97706|rgb\(217,\s*119,\s*6\)/i);
+      unmount();
+
+      const { container: bwContainer } = render(
+        <Component student={baseStudent} settings={customSettings} printMode="bw" />,
+      );
+      const bwFrame = bwContainer.querySelector(
+        `[data-template-frame="${variant}"]`,
+      ) as HTMLElement | null;
+      expect(bwFrame).toBeInTheDocument();
+      expect(bwFrame?.outerHTML).not.toMatch(
+        /#881337|#620e28|#c995a5|#d97706|rgb\(136,\s*19,\s*55\)|rgb\(98,\s*14,\s*40\)|rgb\(201,\s*149,\s*165\)|rgb\(217,\s*119,\s*6\)/i,
+      );
+      expect(bwFrame?.outerHTML).not.toContain("text-red-");
+    },
+  );
+
+  it.each([
+    { name: "OriginalTemplate", Component: OriginalTemplate, variant: "original" },
+    { name: "ClassicTemplate", Component: ClassicTemplate, variant: "classic" },
+    { name: "ModernTemplate", Component: ModernTemplate, variant: "modern" },
+  ] as const)(
+    "$name preserves default frame hues when useCustomTemplateColor is false even if accentColor is set",
+    ({ Component, variant }) => {
+      const defaultColorSettings: SchoolSettings = {
+        ...baseSettings,
+        useCustomTemplateColor: false,
+        primaryColor: "#881337",
+        accentColor: "#d97706",
+      };
+
+      const { container } = render(
+        <Component student={baseStudent} settings={defaultColorSettings} printMode="color" />,
+      );
+      const frame = container.querySelector(
+        `[data-template-frame="${variant}"]`,
+      ) as HTMLElement | null;
+      expect(frame).toBeInTheDocument();
+      expect(frame?.outerHTML).not.toMatch(/#881337|#d97706|rgb\(136,\s*19,\s*55\)|rgb\(217,\s*119,\s*6\)/i);
+    },
+  );
+
+  it("MinimalTemplate keeps an open borderless canvas without a page frame", () => {
+    const { container } = render(
+      <MinimalTemplate student={baseStudent} settings={baseSettings} printMode="color" />,
+    );
+    expect(container.querySelector("[data-template-frame]")).not.toBeInTheDocument();
+  });
 });

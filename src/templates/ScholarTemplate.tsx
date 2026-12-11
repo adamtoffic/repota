@@ -11,7 +11,8 @@ import {
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
 import { generateHeadmasterRemark } from "../utils/remarkGenerator";
-import { getReportPalette } from "../utils/reportTheme";
+import { getReportPalette, mixHex } from "../utils/reportTheme";
+import { TemplatePageFrame } from "./TemplatePageFrame";
 
 export const ScholarTemplate = memo(function ScholarTemplate({
   student,
@@ -77,6 +78,11 @@ export const ScholarTemplate = memo(function ScholarTemplate({
       {/* Subtle watermark */}
       <div
         className={`pointer-events-none absolute inset-0 z-0 bg-[url('/assets/coat-of-arms.png')] bg-size-[44%] bg-center bg-no-repeat opacity-[0.025] ${imgFilter}`}
+      />
+      <TemplatePageFrame
+        variant="scholar"
+        primaryColor={isBW ? "#111827" : palette.accent}
+        secondaryColor={isBW ? "#9ca3af" : mixHex(palette.primary, "#ffffff", 0.55)}
       />
 
       {/* =====================================================================
