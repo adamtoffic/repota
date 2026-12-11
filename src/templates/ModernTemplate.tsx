@@ -118,7 +118,9 @@ export const ModernTemplate = memo(function ModernTemplate({
       <TemplatePageFrame
         variant="modern"
         primaryColor={isBW ? "#111827" : palette.primary}
-        secondaryColor={isBW ? "#6b7280" : mixHex(palette.primary, "#ffffff", 0.55)}
+        secondaryColor={
+          isBW ? "#6b7280" : useCustom ? palette.accent : mixHex(palette.primary, "#ffffff", 0.55)
+        }
       />
       {/* ==========================================
           HEADER

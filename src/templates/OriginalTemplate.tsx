@@ -112,7 +112,9 @@ export const OriginalTemplate = memo(function OriginalTemplate({
       <TemplatePageFrame
         variant="original"
         primaryColor={isBW ? "#000000" : useCustom ? palette.primaryDark : "#172554"}
-        secondaryColor={isBW ? "#6b7280" : mixHex(palette.primary, "#ffffff", 0.55)}
+        secondaryColor={
+          isBW ? "#6b7280" : useCustom ? palette.accent : mixHex(palette.primary, "#ffffff", 0.55)
+        }
       />
 
       {/* =================================================================================

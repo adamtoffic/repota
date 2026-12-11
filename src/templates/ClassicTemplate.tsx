@@ -102,7 +102,9 @@ export const ClassicTemplate = memo(function ClassicTemplate({
       <TemplatePageFrame
         variant="classic"
         primaryColor={isBW ? "#000000" : palette.primary}
-        secondaryColor={isBW ? "#9ca3af" : mixHex(palette.primary, "#ffffff", 0.55)}
+        secondaryColor={
+          isBW ? "#9ca3af" : useCustom ? palette.accent : mixHex(palette.primary, "#ffffff", 0.55)
+        }
       />
       {/* ==========================================
           ROW 1: HEADER & STUDENT PROFILE

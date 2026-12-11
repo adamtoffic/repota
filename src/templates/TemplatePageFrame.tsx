@@ -90,7 +90,7 @@ export const TemplatePageFrame = memo(function TemplatePageFrame({
           style={{ backgroundColor: primaryColor }}
         />
         <span
-          className="block h-[1.5px] w-full rounded-full"
+          className="block h-[2px] w-full rounded-full"
           style={{ backgroundColor: secondaryColor ?? primaryColor }}
         />
       </div>

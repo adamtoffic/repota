@@ -7,35 +7,40 @@
     - `original`: sharp ledger double-line (`inset-[5mm]`, `border-2` outer + `1px` inner rule).
     - `classic`: soft rounded double border (`inset-[5.5mm]`, `rounded-lg border-2` outer + `1px` rounded inner rule).
     - `executive`: sleek rounded frame (`inset-[5mm]`, `rounded-xl border`) with centered top and bottom `3px` accent trim bars.
-    - `modern`: open-sided inset horizontal accent bars (`inset-x-[10mm] top-[5.5mm] bottom-[5.5mm]`).
+    - `modern`: open-sided inset horizontal accent bars (`inset-x-[10mm] top-[5.5mm] bottom-[5.5mm]`, `3px` top bar + `2px` bottom bar).
     - `scholar`: Swiss four-corner `14px` L-ticks (`1.5px` thickness) paired with inset horizontal top/bottom hairline rules (`inset-[5mm]`).
-- **Template Integration:**
+- **Template Integration & Custom Accent Adaptation:**
   - Wired `TemplatePageFrame` into `OriginalTemplate.tsx` (root padding `8mm` -> `9.5mm`), `ClassicTemplate.tsx` (`10mm` unchanged), `ExecutiveTemplate.tsx` (`8mm` -> `9mm`), `ModernTemplate.tsx` (`10mm` unchanged), and `ScholarTemplate.tsx` (`9mm` unchanged).
-  - Kept `HeritageTemplate.tsx` (existing double-rule collegiate frame) and `MinimalTemplate.tsx` (intentionally borderless) untouched.
-  - Mapped both default template palettes and `SchoolSettings.useCustomTemplateColor` / `primaryColor` / `accentColor` in color mode, and explicit monochrome hex colors (`#000000`, `#111827`, `#6b7280`, `#9ca3af`) in `printMode="bw"`.
+  - Left `HeritageTemplate.tsx` (existing double-rule collegiate frame) and `MinimalTemplate.tsx` (intentionally borderless) untouched.
+  - When `SchoolSettings.useCustomTemplateColor` is enabled in `color` mode, all 5 framed/accented templates now use both `primaryColor` and `accentColor` (with `Original`, `Classic`, and `Modern` using `palette.accent` for their secondary rule/bar, and preserving their default monochrome-hue tints when custom colors are off).
+  - In `printMode="bw"`, all frames use explicit monochrome hex values (`#000000`, `#111827`, `#6b7280`, `#9ca3af`) with zero custom color leaks.
 - **Unit Tests (`src/test/ReportTemplates.test.tsx`):**
-  - Added assertions verifying all 5 framed/accented templates render `[data-template-frame="<variant>"]` with `aria-hidden="true"` and `pointer-events-none`, apply custom school colors in color mode, switch cleanly to monochrome in `bw` mode, and that `MinimalTemplate` renders no page frame.
+  - Added tests verifying all 5 framed/accented templates render `[data-template-frame="<variant>"]` with `aria-hidden="true"` and `pointer-events-none`, reflect both primary-derived and custom `accentColor` values when custom colors are active, switch cleanly to monochrome in `bw` mode, preserve default hues on `Original`/`Classic`/`Modern` when custom colors are disabled, and that `MinimalTemplate` renders no page frame.
 
 ## Why
 
-Previously only `HeritageTemplate` had a perimeter page frame, leaving the other classic and institutional layouts looking unbordered on printed A4 sheets while modern/editorial layouts lacked subtle page framing. Layering printer-safe (`>= 5mm` inset) absolute overlays behind `z-10` content and ahead of the `z-0` watermark gives each template a distinct visual finish with zero internal grid/table reflow on `Classic`, `Modern`, and `Scholar`, and only `+1mm`/`+1.5mm` breathing room on `Executive`/`Original`.
+Previously only `HeritageTemplate` had a perimeter page frame, and adding frames had to avoid shifting tight A4 grids or leaving `Original`, `Classic`, and `Modern` unresponsive to `SchoolSettings.accentColor`. Layering printer-safe (`>= 5mm` inset) absolute overlays behind `z-10` content gives each template a distinct visual finish that adapts smoothly across default colors, custom school primary+accent palettes, and B&W print mode.
 
 ## What Was Verified
 
-- `npm run lint` — passed (exit code 0, 0 errors/warnings).
+- `npm run lint` — passed (exit code 0).
 - `npx tsc -b` — passed (exit code 0).
-- `npm test -- --run --maxWorkers=1` — passed (**90 test files passed (90), 816 tests passed (816)**, including 73 tests in `src/test/ReportTemplates.test.tsx` and 19 tests in `src/test/ReleaseWave3PrintAndTemplates.test.tsx`).
+- `npm run build` — passed (exit code 0, 2,749 modules transformed, PWA precache built cleanly).
+- `npm test -- --run --maxWorkers=1` — passed (**90 test files passed (90), 819 tests passed (819)**).
+- **Local Production Build Browser Inspection (`http://127.0.0.1:4179` via `vite preview`):**
+  - Inspected all 7 scaled template cards on `/settings/templates` in Default Color, Custom School Colors (`Royal Burgundy` preset: `#881337` + `#d97706`), and B&W modes.
+  - Inspected full-size A4 `/print` view (`Repota Original`, 10 demo students loaded) in Color and B&W modes: double-line perimeter frame aligns evenly on all 4 sides with clean breathing room around header, table, KPI strip, remarks, and unclipped bottom signatures.
 
 ## What Could NOT Be Verified
 
-- Live browser visual inspection (settings card thumbnails and `/print` preview across Color & B&W modes), `html2canvas-pro` JPEG/PDF export rendering, and physical A4 paper printer output across dense 15–18 subject reports.
+- Physical A4 paper printer output across dense 15–18 subject reports and `html2canvas-pro` PDF export output.
+- Live Vercel Preview deployment (pending PR creation).
 
 ## Summary for Reviewer
 
-1. Added `src/templates/TemplatePageFrame.tsx` with 5 printer-safe (`>= 5mm` A4 inset), `aria-hidden="true"` decorative frame/accent variants.
-2. Wired curated frames into `OriginalTemplate` (sharp double-line, `p-[9.5mm]`), `ClassicTemplate` (rounded double-line, `p-[10mm]`), and `ExecutiveTemplate` (rounded frame + accent trim, `p-[9mm]`).
-3. Wired open-sided accents into `ModernTemplate` (top/bottom horizontal bars, `p-[10mm]`) and `ScholarTemplate` (Swiss corner ticks + hairlines, `p-[9mm]`).
-4. Left `HeritageTemplate`, `MinimalTemplate`, `registry.ts`, settings UI, and storage/backup schemas unchanged.
-5. Mapped custom school colors in `color` mode and strict monochrome hex values in `bw` mode without leaking custom colors or `text-red-` classes.
-6. Added frame, custom-color, B&W, and borderless `MinimalTemplate` tests in `src/test/ReportTemplates.test.tsx`.
-7. Verified `npm run lint`, `npx tsc -b`, and `npm test -- --run --maxWorkers=1` (90 files, 816 tests) all pass.
+1. Added `src/templates/TemplatePageFrame.tsx` with 5 printer-safe (`>= 5mm` A4 inset), `aria-hidden="true"` frame/edge variants.
+2. Wired full 4-sided frames into `OriginalTemplate` (`p-[9.5mm]`), `ClassicTemplate` (`p-[10mm]`), and `ExecutiveTemplate` (`p-[9mm]`).
+3. Wired open-sided edge accents into `ModernTemplate` (`p-[10mm]`) and `ScholarTemplate` (`p-[9mm]`), leaving `HeritageTemplate` and `MinimalTemplate` unchanged.
+4. Wired `palette.accent` into `Original`, `Classic`, and `Modern` secondary borders/bars when `useCustomTemplateColor` is enabled, while preserving default hues when off and pure monochrome in `bw` mode.
+5. Strengthened `src/test/ReportTemplates.test.tsx` for frame presence, custom primary+accent rendering, B&W isolation, and borderless `MinimalTemplate`.
+6. Verified `npm run lint`, `npx tsc -b`, `npm run build`, `npm test -- --run --maxWorkers=1` (90 files, 819 tests), and live local production preview in browser.
