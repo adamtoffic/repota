@@ -25,8 +25,9 @@ Previously only `HeritageTemplate` had a perimeter page frame, and adding frames
 
 - `npm run lint` — passed (exit code 0).
 - `npx tsc -b` — passed (exit code 0).
-- `npm run build` — passed (exit code 0, 2,749 modules transformed, PWA precache built cleanly).
+- `npm run build` — passed (exit code 0, 2,749 modules transformed, PWA precache built cleanly); verified all Tailwind v4 arbitrary utilities (`5mm`, `5.5mm`, `2.5px`, `1.5px`, `3px`, `2px`, `10mm`, `9.5mm`, `9mm`, `5px`) compiled into `dist/assets/*.css`.
 - `npm test -- --run --maxWorkers=1` — passed (**90 test files passed (90), 819 tests passed (819)**).
+- GitHub PR #87 CI checks passed: `lint-and-test` (`SUCCESS`), `build` (`SUCCESS`), and `Vercel` Preview deployment (`SUCCESS`).
 - **Local Production Build Browser Inspection (`http://127.0.0.1:4179` via `vite preview`):**
   - Inspected all 7 scaled template cards on `/settings/templates` in Default Color, Custom School Colors (`Royal Burgundy` preset: `#881337` + `#d97706`), and B&W modes.
   - Inspected full-size A4 `/print` view (`Repota Original`, 10 demo students loaded) in Color and B&W modes: double-line perimeter frame aligns evenly on all 4 sides with clean breathing room around header, table, KPI strip, remarks, and unclipped bottom signatures.
@@ -34,7 +35,6 @@ Previously only `HeritageTemplate` had a perimeter page frame, and adding frames
 ## What Could NOT Be Verified
 
 - Physical A4 paper printer output across dense 15–18 subject reports and `html2canvas-pro` PDF export output.
-- Live Vercel Preview deployment (pending PR creation).
 
 ## Summary for Reviewer
 
