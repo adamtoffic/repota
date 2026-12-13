@@ -9,10 +9,14 @@ import { studentRecordSchema } from "../schemas/studentSchema";
 import { schoolSettingsSchema } from "../schemas/settingsSchema";
 import {
   isValidWorkspaceClassId,
+  parseTermSnapshotIndex,
+  termSnapshotIndexSchema,
+  termSnapshotPayloadSchema,
   workspaceIdSchema,
   workspaceIndexSchema,
 } from "../schemas/workspaceSchema";
-import type { WorkspaceIndex } from "../types";
+import type { SchoolSettings, StudentRecord, WorkspaceIndex } from "../types";
+import { sanitizeSettingsForSnapshot, sanitizeStudentForSnapshot } from "./termSnapshots";
 import { DEFAULT_SETTINGS as BASE_DEFAULT_SETTINGS } from "../constants/defaultSettings";
 
 const compatibleSubjectSchema = z.object({
@@ -368,12 +372,63 @@ export function validateWorkspaceBackup(data: unknown): ValidatedWorkspaceBackup
     };
   }
 
-  const normalizedSnapshots: WorkspaceBackupSnapshots | undefined = envelope.snapshots
-    ? {
+function isStructuredSnapshotIndex(value: unknown): boolean {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      (value as { version?: unknown }).version === 1 &&
+      Array.isArray((value as { snapshots?: unknown }).snapshots),
+  );
+}
+
+  let normalizedSnapshots: WorkspaceBackupSnapshots | undefined = undefined;
+  if (envelope.snapshots) {
+    if (isStructuredSnapshotIndex(envelope.snapshots.index)) {
+      const indexResult = termSnapshotIndexSchema.safeParse(envelope.snapshots.index);
+      if (!indexResult.success) {
+        const issue = indexResult.error.issues[0];
+        throw new Error(
+          `Workspace backup has an invalid term snapshot index (${issue?.message ?? "unknown format"}).`,
+        );
+      }
+      const rawItems = envelope.snapshots.items ?? {};
+      const sanitizedItems: Record<string, unknown> = {};
+      for (const meta of indexResult.data.snapshots) {
+        const rawPayload = Object.prototype.hasOwnProperty.call(rawItems, meta.id)
+          ? rawItems[meta.id]
+          : undefined;
+        if (!rawPayload) {
+          throw new Error(
+            `Workspace backup is missing snapshot data for "${meta.label}" (${meta.id}).`,
+          );
+        }
+        const payloadResult = termSnapshotPayloadSchema.safeParse(rawPayload);
+        if (!payloadResult.success) {
+          const issue = payloadResult.error.issues[0];
+          throw new Error(
+            `Workspace backup snapshot "${meta.label}" is invalid (${issue?.message ?? "unknown format"}).`,
+          );
+        }
+        sanitizedItems[meta.id] = {
+          ...payloadResult.data,
+          students: (payloadResult.data.students as StudentRecord[]).map(sanitizeStudentForSnapshot),
+          settings: sanitizeSettingsForSnapshot(
+            payloadResult.data.settings as unknown as SchoolSettings,
+          ),
+        };
+      }
+      normalizedSnapshots = {
+        index: indexResult.data,
+        items: sanitizedItems,
+      };
+    } else {
+      normalizedSnapshots = {
         ...(envelope.snapshots.index !== undefined ? { index: envelope.snapshots.index } : {}),
         ...(envelope.snapshots.items !== undefined ? { items: envelope.snapshots.items } : {}),
-      }
-    : undefined;
+      };
+    }
+  }
 
   return {
     backupFormat: WORKSPACE_BACKUP_FORMAT,
@@ -567,6 +622,21 @@ export async function importWorkspaceBackupAtomically(
       }
     }
   }
+  let prevSnapshotIndexResult: StorageLoadResult<unknown> | undefined;
+  if (replaceSnapshots) {
+    prevSnapshotIndexResult = await deps.load<unknown>(keys.snapshotIndexKey);
+    if (!allowUnreadableCurrent && prevSnapshotIndexResult.status === "error") {
+      throw new Error("Current data could not be read; nothing was changed.");
+    }
+    if (prevSnapshotIndexResult.status === "found") {
+      const parsedPrevSnapIndex = parseTermSnapshotIndex(prevSnapshotIndexResult.value);
+      if (parsedPrevSnapIndex.success) {
+        for (const snap of parsedPrevSnapIndex.data.snapshots) {
+          candidateKeys.add(keys.snapshotItemKey(snap.id));
+        }
+      }
+    }
+  }
   if (deps.listExistingWorkspaceKeys) {
     const discovered = await deps.listExistingWorkspaceKeys();
     for (const key of discovered) {
@@ -576,6 +646,9 @@ export async function importWorkspaceBackupAtomically(
 
   const priorMap = new Map<string, StorageLoadResult<unknown>>();
   priorMap.set(keys.workspaceIndexKey, prevIndexResult);
+  if (prevSnapshotIndexResult) {
+    priorMap.set(keys.snapshotIndexKey, prevSnapshotIndexResult);
+  }
 
   for (const key of candidateKeys) {
     if (priorMap.has(key)) continue;

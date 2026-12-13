@@ -76,6 +76,16 @@ export function getClassSettingsKey(classId: string): string {
 }
 
 /**
+ * Returns the `app-data` storage key for a persisted term snapshot (`ges_v2_snapshot:<snapshotId>`).
+ *
+ * @throws {Error} When `snapshotId` fails `isValidWorkspaceClassId`.
+ */
+export function getSnapshotStorageKey(snapshotId: string): string {
+  assertValidClassId(snapshotId);
+  return `${IDB_KEY_PREFIXES.SNAPSHOT}${snapshotId}`;
+}
+
+/**
  * Returns the `media-blobs` key prefix for a class's student photos.
  *
  * @throws {Error} When `classId` is empty or contains disallowed characters such as `:`.
@@ -195,7 +205,11 @@ let syncChannelCtor: typeof BroadcastChannel | null = null;
 
 function clearBlobCacheForKeys(keys: string[]): void {
   for (const key of keys) {
-    if (key === IDB_KEYS.WORKSPACE_INDEX) {
+    if (
+      key === IDB_KEYS.WORKSPACE_INDEX ||
+      key === IDB_KEYS.SNAPSHOT_INDEX ||
+      key.startsWith(IDB_KEY_PREFIXES.SNAPSHOT)
+    ) {
       continue;
     }
     const target = resolveMediaStorageTarget(key);
@@ -1100,7 +1114,10 @@ export async function loadWorkspaceSnapshotsForExport(): Promise<
           }
         });
 
-        if (indexValue === undefined && Object.keys(items).length === 0) {
+        if (
+          !isNonEmptySnapshotIndex(indexValue) &&
+          Object.keys(items).length === 0
+        ) {
           return undefined;
         }
         return {
@@ -1133,7 +1150,7 @@ export async function loadWorkspaceSnapshotsForExport(): Promise<
         // skip unreadable snapshot
       }
     }
-    if (indexValue === undefined && Object.keys(items).length === 0) {
+    if (!isNonEmptySnapshotIndex(indexValue) && Object.keys(items).length === 0) {
       return undefined;
     }
     return {
@@ -1722,7 +1739,9 @@ function isNonDefaultWorkspaceAppKey(key: string): boolean {
   return (
     key === IDB_KEYS.WORKSPACE_INDEX ||
     key.startsWith(IDB_KEY_PREFIXES.CLASS_STUDENTS) ||
-    key.startsWith(IDB_KEY_PREFIXES.CLASS_SETTINGS)
+    key.startsWith(IDB_KEY_PREFIXES.CLASS_SETTINGS) ||
+    key === IDB_KEYS.SNAPSHOT_INDEX ||
+    key.startsWith(IDB_KEY_PREFIXES.SNAPSHOT)
   );
 }
 

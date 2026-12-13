@@ -261,3 +261,59 @@ export interface WorkspaceIndex {
   levelGroups: LevelGroup[];
   updatedAt: string;
 }
+
+export type TermSnapshotSource = "manual" | "import" | "rollover" | "demo";
+
+export interface TermSnapshotSummary {
+  totalStudents: number;
+  gradedStudents: number;
+  completeStudents: number;
+  pendingStudents: number;
+  averageScore: number;
+  medianScore: number;
+  passRate: number;
+  excellenceRate: number;
+  /** Mean 6-subject GES aggregate across graded students; `null` for `KG` or when unavailable. */
+  meanAggregate: number | null;
+  subjectCount: number;
+}
+
+export interface TermSnapshotMeta {
+  id: string;
+  label: string;
+  /** Owning workspace class ID when captured from a workspace class. */
+  classId?: string;
+  className: string;
+  schoolName: string;
+  level: SchoolLevel;
+  academicYear: string;
+  term: AcademicPeriod;
+  examType: ExamType;
+  source: TermSnapshotSource;
+  /** Marks demo-seeded snapshots for one-click `"Clear all demo data"` cleanup. */
+  isDemo?: boolean;
+  summary: TermSnapshotSummary;
+  approxBytes?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TermSnapshotIndex {
+  /** Additive index stored in `app-data` under `ges_v2_snapshot_index`; never bumps IndexedDB schema version. */
+  version: 1;
+  snapshots: TermSnapshotMeta[];
+  updatedAt: string;
+}
+
+export interface TermSnapshotPayload {
+  version: 1;
+  id: string;
+  meta: TermSnapshotMeta;
+  /**
+   * Photo-free, SBA-component-free, derived-field-free student records.
+   * `SavedSubject.examScore` remains weighted on `0..settings.examScoreMax`.
+   */
+  students: StudentRecord[];
+  /** Media-free and SBA-config-free snapshot settings (`logoUrl`, signatures, and SBA maps stripped). */
+  settings: SchoolSettings;
+}
