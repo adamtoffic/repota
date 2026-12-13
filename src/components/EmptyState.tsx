@@ -71,14 +71,14 @@ export function EmptyState({
             disabled={isLoadingMultiClassDemo}
             onClick={onLoadMultiClassDemo}
             className="bg-background text-secondary border-border hover:border-primary/50 hover:bg-subtle inline-flex items-center justify-center gap-2 rounded-lg border-2 px-5 py-3 font-bold transition-colors disabled:opacity-50"
-            aria-label="Try Multi-Class Demo JHS 1A to 1C"
+            aria-label="Try Multi-Class Demo JHS 1A to 1C plus Previous Term"
             data-record="true"
           >
             <Layers className="text-primary-text h-4 w-4" />
             <span>
               {isLoadingMultiClassDemo
                 ? "Loading Demo..."
-                : "Try Multi-Class Demo (JHS 1A–C)"}
+                : "Try Multi-Class Demo (JHS 1A–C + Prev Term)"}
             </span>
           </button>
         )}

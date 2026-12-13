@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Fingerprint, Key, Lock, RotateCcw, Trash2, Users } from "lucide-react";
 import { DataBackup } from "../DataBackup";
 import { StorageMonitor } from "../StorageMonitor";
+import { TermHistoryPanel } from "./TermHistoryPanel";
 import { Alert, Button } from "../ui";
 import { isPinConfigured, PIN_CONFIG_CHANGED_EVENT } from "../../utils/pinSecurity";
 import { getBiometricName, isBiometricEnrolled } from "../../utils/biometricAuth";
@@ -216,6 +217,9 @@ export function SecurityBackupSection() {
 
       {/* STORAGE MONITORING */}
       <StorageMonitor />
+
+      {/* TERM HISTORY & SNAPSHOTS */}
+      <TermHistoryPanel variant="settings" />
 
       {/* BACKUP & DANGER ZONE */}
       <DataBackup />

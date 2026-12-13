@@ -3,6 +3,8 @@ import type { SchoolSettings, StudentRecord } from "../../../types";
 export interface LoadedBaselineDataset {
   loadId: string;
   fileName: string;
+  snapshotId?: string;
+  sourceKind?: "file" | "snapshot";
   students: StudentRecord[];
   settings: SchoolSettings;
 }

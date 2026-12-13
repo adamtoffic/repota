@@ -385,19 +385,27 @@ export function BackupModals({
                 </div>
               </label>
 
-              <label className="border-border bg-subtle/40 flex cursor-not-allowed items-start gap-3 rounded-xl border p-3 opacity-60">
+              <label
+                className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${
+                  workspaceImport.selectedMode === "save_to_history"
+                    ? "border-primary bg-primary/5 dark:bg-primary/15"
+                    : "border-border hover:bg-subtle"
+                }`}
+              >
                 <input
                   type="radio"
                   name="workspace-import-mode"
-                  disabled
-                  className="mt-0.5 h-4 w-4 shrink-0"
+                  checked={workspaceImport.selectedMode === "save_to_history"}
+                  onChange={() => workspaceImport.onSelectMode("save_to_history")}
+                  className="accent-primary mt-0.5 h-4 w-4 shrink-0"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="text-secondary text-xs font-bold" data-record="true">
-                    Save to Term History (Coming in v2.4)
+                  <p className="text-main text-xs font-bold" data-record="true">
+                    Save to Term History
                   </p>
                   <p className="text-muted mt-0.5 text-[11px]">
-                    Archive past-term backups directly into longitudinal term snapshots.
+                    Archive this past-term backup as a photo-free snapshot without altering your
+                    active classes.
                   </p>
                 </div>
               </label>
@@ -423,12 +431,16 @@ export function BackupModals({
                 }`}
               >
                 {isImporting
-                  ? "Importing..."
+                  ? workspaceImport.selectedMode === "save_to_history"
+                    ? "Saving..."
+                    : "Importing..."
                   : workspaceImport.selectedMode === "update_existing"
                     ? "Update Class"
                     : workspaceImport.selectedMode === "new_class"
                       ? "Import as New Class"
-                      : "Replace Current Class"}
+                      : workspaceImport.selectedMode === "save_to_history"
+                        ? "Save to Term History"
+                        : "Replace Current Class"}
               </button>
             </div>
           </div>

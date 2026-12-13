@@ -469,10 +469,11 @@ function ManageClassesModalContent({
               <div className="border-border bg-subtle/50 flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3">
                 <div className="min-w-0 flex-1">
                   <p className="text-main text-xs font-bold" data-record="true">
-                    Try Multi-Class Demo (JHS 1A–C)
+                    Try Multi-Class Demo (JHS 1A–C + Prev Term)
                   </p>
                   <p className="text-muted text-[11px]" data-record="true">
-                    Adds 3 distinct JHS 1 streams grouped for combined ranking &amp; analytics.
+                    Adds 3 distinct JHS 1 streams grouped for combined ranking plus a previous-term
+                    snapshot for Analytics Compare.
                   </p>
                 </div>
                 <button

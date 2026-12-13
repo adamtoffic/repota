@@ -7,6 +7,7 @@ import type { LockedBaselineFile } from "./compareShared";
 
 interface CompareBaselineLoaderProps {
   comparison: TermComparisonResult | null;
+  baselineSourceKind?: "file" | "snapshot";
   lockedFile: LockedBaselineFile | null;
   excludeDemoStudents: boolean;
   onFileSelected: (file: File) => Promise<void>;
@@ -21,6 +22,7 @@ interface CompareBaselineLoaderProps {
 
 export function CompareBaselineLoader({
   comparison,
+  baselineSourceKind = "file",
   lockedFile,
   excludeDemoStudents,
   onFileSelected,
@@ -186,7 +188,7 @@ export function CompareBaselineLoader({
               data-record="true"
               className="text-muted text-[11px] font-bold tracking-wider uppercase"
             >
-              Baseline Backup
+              {baselineSourceKind === "snapshot" ? "Saved Term Snapshot" : "Baseline Backup"}
             </p>
             <p className="text-main mt-0.5 truncate text-sm font-bold">
               {comparison.baseline.className} &bull; {comparison.baseline.term}

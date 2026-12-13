@@ -1,7 +1,11 @@
 import { DEFAULT_CLASS_ID } from "../schemas/workspaceSchema";
 import type { ClassWorkspaceMeta } from "../types";
 
-export type SingleClassImportMode = "update_existing" | "new_class" | "replace_current";
+export type SingleClassImportMode =
+  | "update_existing"
+  | "new_class"
+  | "replace_current"
+  | "save_to_history";
 
 export interface IncomingBackupMatchResult {
   matchedClass: ClassWorkspaceMeta | null;
