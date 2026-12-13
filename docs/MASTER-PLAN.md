@@ -247,11 +247,11 @@ Cross-term comparison supports two distinct analytical modes:
 **Goal:** Persist lightweight, photo-free historical term snapshots per class so teachers never lose past-term records when moving to a new term.
 - **Target Files:** `src/types/index.ts`, `src/schemas/workspaceSchema.ts`, `src/utils/termSnapshots.ts` (new), `src/components/settings/TermHistoryPanel.tsx` (new).
 - **Tasks:**
-  - [ ] Define `TermSnapshotMeta` and `TermSnapshotPayload` (stripped of `pictureUrl`, logo, signatures, and `classScoreComponents`; stores precomputed summary + raw `StudentRecord[]` scores) under `ges_v2_snapshot_index` and `ges_v2_snapshot:<snapshotId>`.
-  - [ ] Build `TermHistoryPanel.tsx` (accessible from Analytics Compare tab & Settings) to save current term as snapshot (warning/blocking on demo-only classes), import an external `.repota` directly into history, rename, or delete snapshots.
-  - [ ] Extend the Multi-Class Demo preset (`Batch 3A`) to seed a sample previous-term snapshot so Term Comparison can be demoed in one click.
-  - [ ] Include snapshots in Batch 2C v2 full-workspace backup export/restore; show soft storage warning when total snapshots exceed `24` (or `70%/90%` quota via `storageMonitor.ts`).
-  - [ ] Add tests verifying snapshots strip all media blobs/SBA task bloat and respect storage bounds + verify `lint`, `tsc -b`, `test`.
+  - [x] Define `TermSnapshotMeta` and `TermSnapshotPayload` (stripped of `pictureUrl`, logo, signatures, and `classScoreComponents`; stores precomputed summary + raw `StudentRecord[]` scores) under `ges_v2_snapshot_index` and `ges_v2_snapshot:<snapshotId>`.
+  - [x] Build `TermHistoryPanel.tsx` (accessible from Analytics Compare tab & Settings) to save current term as snapshot (warning/blocking on demo-only classes), import an external `.repota` directly into history, rename, or delete snapshots.
+  - [x] Extend the Multi-Class Demo preset (`Batch 3A`) to seed a sample previous-term snapshot so Term Comparison can be demoed in one click.
+  - [x] Include snapshots in Batch 2C v2 full-workspace backup export/restore; show soft storage warning when total snapshots exceed `24` (or `70%/90%` quota via `storageMonitor.ts`).
+  - [x] Add tests verifying snapshots strip all media blobs/SBA task bloat and respect storage bounds + verify `lint`, `tsc -b`, `test`.
 
 #### Batch 4B: End-of-Term Rollover Wizard *(High-Impact Pick #3)*
 **Goal:** Replace risky manual score-clearing with a safe 3-step end-of-term / end-of-year rollover flow that preserves student IDs & photos for longitudinal tracking.
