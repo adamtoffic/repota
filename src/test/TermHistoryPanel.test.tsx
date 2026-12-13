@@ -20,6 +20,7 @@ import type {
 import { createBackupPayload } from "../utils/backupValidation";
 import { encryptAppSealedBackup, encryptBackupFile } from "../utils/fileEncryption";
 import { processStudent } from "../utils/gradeCalculator";
+import { hasUnsavedChanges, setUnsavedChanges } from "../utils/preloadErrorHandler";
 import { buildTermSnapshot, loadTermSnapshotIndex } from "../utils/termSnapshots";
 
 const memoryDb = vi.hoisted(() => new Map<string, unknown>());
@@ -278,6 +279,48 @@ describe("Batch 4A — TermHistoryPanel, Analytics Compare, DataBackup & Demo In
     });
   });
 
+  it("disables Save, Import, Rename, and Delete while persistence/recovery lock is active and excludes panel from print", async () => {
+    const settings = makeJhsSettings();
+    const students = [
+      makeStudent("11111111-1111-4111-8111-000000000001", "Ama Serwaa", 84, "Female"),
+    ];
+    const snap = buildTermSnapshot({
+      students,
+      settings,
+      classId: DEFAULT_CLASS_ID,
+      label: "Locked Check Snapshot",
+      source: "manual",
+      nowIso: NOW,
+    });
+    memoryDb.set(`ges_v2_snapshot:${snap.meta.id}`, snap.payload);
+    memoryDb.set("ges_v2_snapshot_index", {
+      version: 1,
+      snapshots: [snap.meta],
+      updatedAt: NOW,
+    });
+
+    const { container } = render(
+      <SchoolContext.Provider
+        value={makeContext(students, settings, {
+          isPersistenceSuspended: true,
+        })}
+      >
+        <TermHistoryPanel variant="settings" />
+      </SchoolContext.Provider>,
+    );
+
+    expect(await screen.findByText("Locked Check Snapshot")).toBeInTheDocument();
+    expect(screen.getByText(/Term History edits are paused/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Save Current Term/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Import \.repota/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Rename Locked Check Snapshot/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Delete Locked Check Snapshot/i })).toBeDisabled();
+
+    const section = container.querySelector("section");
+    expect(section).toHaveAttribute("data-no-print", "true");
+    expect(section?.className).toContain("print:hidden");
+  });
+
   it("blocks saving manual snapshots on demo-only classes", async () => {
     const settings = makeJhsSettings();
     const demoStudents = [
@@ -454,16 +497,28 @@ describe("Batch 4A — TermHistoryPanel, Analytics Compare, DataBackup & Demo In
     expect(await screen.findByText(/Subject Score Change/i)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Most Improved \(1\)/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Declining \/ At-Risk \(1\)/i })).toBeInTheDocument();
+
+    // Auto-collapses into a compact bar while comparing; can re-expand and deleting active snapshot clears comparison
+    await user.click(screen.getByRole("button", { name: /Manage \/ Switch Snapshot/i }));
     expect(screen.getByRole("button", { name: /^Comparing$/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Delete JHS 2A • First Term • 2025\/2026/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /Delete Snapshot/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Subject Score Change/i)).not.toBeInTheDocument();
+    });
   });
 
-  it("supports 'Save to Term History' inside DataBackup single-class import without mutating active classes", async () => {
+  it("supports 'Save to Term History' inside DataBackup single-class import, links matched classId, and keeps unsaved active edits flagged", async () => {
     const user = userEvent.setup();
     const activeSettings = makeJhsSettings({ term: "Second Term" });
     const activeStudents = [
       makeStudent("11111111-1111-4111-8111-000000000001", "Current Student", 80, "Female"),
     ];
     const importClassBackupMock = vi.fn();
+    setUnsavedChanges("settings-form", true);
 
     const { container } = render(
       <SchoolContext.Provider
@@ -497,8 +552,11 @@ describe("Batch 4A — TermHistoryPanel, Analytics Compare, DataBackup & Demo In
       expect(idx.snapshots).toHaveLength(1);
       expect(idx.snapshots[0].source).toBe("import");
       expect(idx.snapshots[0].term).toBe("First Term");
+      expect(idx.snapshots[0].classId).toBe(DEFAULT_CLASS_ID);
     });
 
+    expect(hasUnsavedChanges()).toBe(true);
+    setUnsavedChanges("settings-form", false);
     expect(importClassBackupMock).not.toHaveBeenCalled();
   });
 

@@ -201,7 +201,13 @@ export function AnalyticsCompareTab({
       <TermHistoryPanel
         variant="analytics"
         activeBaselineSnapshotId={baseline?.snapshotId}
+        hasActiveBaseline={Boolean(baseline)}
         onSelectSnapshot={handleSelectSnapshot}
+        onSnapshotDeleted={(deletedId) => {
+          if (baseline?.snapshotId === deletedId) {
+            handleClear();
+          }
+        }}
       />
 
       <CompareBaselineLoader

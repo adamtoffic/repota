@@ -4,6 +4,8 @@ import {
   Archive,
   BookmarkPlus,
   Check,
+  ChevronDown,
+  ChevronUp,
   GitCompareArrows,
   Lock,
   Pencil,
@@ -13,6 +15,7 @@ import {
 } from "lucide-react";
 import { SettingsFormContext } from "../../context/SettingsFormContextDefinition";
 import {
+  useOptionalSchoolLifecycle,
   useOptionalSchoolWorkspace,
   useSchoolActions,
   useSchoolSettings,
@@ -34,6 +37,7 @@ import {
   loadTermSnapshotIndex,
   loadTermSnapshotPayload,
   renameTermSnapshot,
+  resolveSnapshotWorkspaceClassId,
   saveTermSnapshot,
   subscribeToSnapshotChanges,
 } from "../../utils/termSnapshots";
@@ -44,7 +48,9 @@ import { ConfirmModal } from "../ConfirmModal";
 interface TermHistoryPanelProps {
   variant?: "settings" | "analytics";
   activeBaselineSnapshotId?: string;
+  hasActiveBaseline?: boolean;
   onSelectSnapshot?: (payload: TermSnapshotPayload) => void;
+  onSnapshotDeleted?: (snapshotId: string) => void;
 }
 
 interface LockedSnapshotImport {
@@ -65,17 +71,23 @@ function formatSnapshotSize(bytes?: number): string {
 export function TermHistoryPanel({
   variant = "settings",
   activeBaselineSnapshotId,
+  hasActiveBaseline = false,
   onSelectSnapshot,
+  onSnapshotDeleted,
 }: TermHistoryPanelProps) {
   const students = useSchoolStudents();
   const settings = useSchoolSettings();
   const workspace = useOptionalSchoolWorkspace();
+  const lifecycle = useOptionalSchoolLifecycle();
   const { flushPendingWrites } = useSchoolActions();
   const settingsFormCtx = useContext(SettingsFormContext);
   const { showToast } = useToast();
 
   const effectiveSettings = (settingsFormCtx?.formData ?? settings) as SchoolSettings;
   const activeClassId = workspace?.activeClassId;
+  const isStorageLocked = Boolean(
+    lifecycle?.isPersistenceSuspended || lifecycle?.loadError || lifecycle?.isRollbackIncomplete,
+  );
   const isIOS = isIOSDevice();
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -83,6 +95,7 @@ export function TermHistoryPanel({
   const [isLoadingIndex, setIsLoadingIndex] = useState(true);
   const [advisory, setAdvisory] = useState<SnapshotStorageAdvisory | null>(null);
   const [scopeFilter, setScopeFilter] = useState<"all" | "this_class">("all");
+  const [isExpandedInCompare, setIsExpandedInCompare] = useState(false);
 
   // Save current term inline form state
   const [isSaveFormOpen, setIsSaveFormOpen] = useState(false);
@@ -102,6 +115,25 @@ export function TermHistoryPanel({
   const [pendingDeleteMeta, setPendingDeleteMeta] = useState<TermSnapshotMeta | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [loadingCompareId, setLoadingCompareId] = useState<string | null>(null);
+
+  // Reset open class-scoped drafts if user switches classes via ClassSwitcher while panel is mounted
+  const [prevClassId, setPrevClassId] = useState<string | undefined>(activeClassId);
+  if (activeClassId !== prevClassId) {
+    setPrevClassId(activeClassId);
+    setIsSaveFormOpen(false);
+    setDraftLabel("");
+    setEditingId(null);
+    setEditingLabel("");
+  }
+
+  // Auto-collapse panel in Analytics Compare once a comparison becomes active
+  const [prevHasBaseline, setPrevHasBaseline] = useState(hasActiveBaseline);
+  if (hasActiveBaseline !== prevHasBaseline) {
+    setPrevHasBaseline(hasActiveBaseline);
+    if (hasActiveBaseline) {
+      setIsExpandedInCompare(false);
+    }
+  }
 
   const refreshSnapshots = useCallback(async () => {
     try {
@@ -133,7 +165,7 @@ export function TermHistoryPanel({
     () => isDemoOnlyDataset(students, workspace?.activeClassMeta?.isDemo),
     [students, workspace?.activeClassMeta?.isDemo],
   );
-  const canSaveCurrent = students.length > 0 && !isDemoOnly;
+  const canSaveCurrent = students.length > 0 && !isDemoOnly && !isStorageLocked;
 
   const classScopedCount = useMemo(
     () => (activeClassId ? snapshots.filter((s) => s.classId === activeClassId).length : 0),
@@ -195,9 +227,15 @@ export function TermHistoryPanel({
   const saveValidatedBackupIntoHistory = async (validated: ValidatedBackupData) => {
     const importedSettings = validated.settings as unknown as SchoolSettings;
     const importedStudents = validated.students as StudentRecord[];
+    const matchedClassId = resolveSnapshotWorkspaceClassId({
+      sourceClassId: validated.sourceClassId,
+      settings: importedSettings,
+      workspaceClasses: workspace?.workspaceIndex.classes ?? [],
+    });
     const res = await saveTermSnapshot({
       students: importedStudents,
       settings: importedSettings,
+      ...(matchedClassId ? { classId: matchedClassId } : {}),
       source: "import",
       isDemo: isDemoOnlyDataset(importedStudents),
     });
@@ -308,6 +346,7 @@ export function TermHistoryPanel({
         school_level: target.level || "unknown",
       });
       setPendingDeleteMeta(null);
+      onSnapshotDeleted?.(target.id);
       showToast("Snapshot deleted from Term History.", "success");
     } finally {
       setIsDeleting(false);
@@ -334,10 +373,49 @@ export function TermHistoryPanel({
     }
   };
 
+  if (variant === "analytics" && hasActiveBaseline && !isExpandedInCompare) {
+    return (
+      <section
+        data-no-print="true"
+        aria-labelledby="term-history-collapsed-heading"
+        className="border-border bg-surface flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 shadow-xs print:hidden"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="rounded-lg bg-indigo-100 p-1.5 dark:bg-indigo-950/60">
+            <Archive className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+          </div>
+          <div className="min-w-0">
+            <h2
+              id="term-history-collapsed-heading"
+              className="text-main text-xs font-bold sm:text-sm"
+              data-record="true"
+            >
+              Term History &amp; Snapshots
+            </h2>
+          </div>
+          <span className="bg-subtle text-secondary rounded-full px-2 py-0.5 text-[11px] font-bold">
+            {snapshots.length} saved
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setIsExpandedInCompare(true)}
+          data-record="true"
+          className="border-border-strong bg-surface text-secondary hover:bg-subtle inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition"
+        >
+          <span>Manage / Switch Snapshot</span>
+          <ChevronDown className="h-3.5 w-3.5" />
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section
+      data-no-print="true"
       aria-labelledby="term-history-heading"
-      className="border-border bg-surface rounded-xl border p-5 shadow-sm sm:p-6"
+      className="border-border bg-surface rounded-xl border p-5 shadow-sm sm:p-6 print:hidden"
     >
       <input
         ref={importInputRef}
@@ -377,6 +455,17 @@ export function TermHistoryPanel({
         </div>
 
         <div data-no-print="true" className="flex flex-wrap items-center gap-2">
+          {variant === "analytics" && hasActiveBaseline && (
+            <button
+              type="button"
+              onClick={() => setIsExpandedInCompare(false)}
+              data-record="true"
+              className="border-border-strong bg-surface text-secondary hover:bg-subtle inline-flex min-h-10 items-center gap-1 rounded-lg border px-3 py-2 text-xs font-bold transition"
+            >
+              <span>Collapse</span>
+              <ChevronUp className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="button"
             disabled={!canSaveCurrent || isSavingSnapshot}
@@ -389,16 +478,29 @@ export function TermHistoryPanel({
           </button>
           <button
             type="button"
-            disabled={isImportingHistory}
+            disabled={isImportingHistory || isStorageLocked}
             onClick={() => importInputRef.current?.click()}
             data-record="true"
-            className="border-border-strong bg-surface text-secondary hover:bg-subtle inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition disabled:opacity-50"
+            className="border-border-strong bg-surface text-secondary hover:bg-subtle inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Upload className="h-3.5 w-3.5" />
             <span>{isImportingHistory ? "Importing..." : "Import .repota"}</span>
           </button>
         </div>
       </div>
+
+      {/* Persistence / rollback lock notice */}
+      {isStorageLocked && (
+        <div
+          role="status"
+          className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/45 dark:text-amber-200"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <p data-record="true">
+            Term History edits are paused while storage recovery or persistence lock is active.
+          </p>
+        </div>
+      )}
 
       {/* Demo-only & empty class notices */}
       {isDemoOnly && (
@@ -707,9 +809,10 @@ export function TermHistoryPanel({
                     {!isEditingThis && (
                       <button
                         type="button"
+                        disabled={isStorageLocked}
                         onClick={() => startRename(meta)}
                         aria-label={`Rename ${meta.label}`}
-                        className="border-border bg-surface text-secondary hover:bg-subtle inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold"
+                        className="border-border bg-surface text-secondary hover:bg-subtle inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                         <span data-record="true">Rename</span>
@@ -718,9 +821,10 @@ export function TermHistoryPanel({
 
                     <button
                       type="button"
+                      disabled={isStorageLocked}
                       onClick={() => setPendingDeleteMeta(meta)}
                       aria-label={`Delete ${meta.label}`}
-                      className="border-border bg-surface text-secondary hover:bg-subtle inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold hover:text-red-600 dark:hover:text-red-400"
+                      className="border-border bg-surface text-secondary hover:bg-subtle inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-red-400"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       <span data-record="true">Delete</span>

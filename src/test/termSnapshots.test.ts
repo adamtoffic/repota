@@ -129,6 +129,7 @@ import {
   loadTermSnapshotIndex,
   loadTermSnapshotPayload,
   renameTermSnapshot,
+  resolveSnapshotWorkspaceClassId,
   saveTermSnapshot,
 } from "../utils/termSnapshots";
 
@@ -519,8 +520,8 @@ describe("Batch 4A — TermSnapshot sanitization, storage, bounds, and workspace
       }),
     ).toThrow(/missing snapshot data/i);
 
-    // Atomic workspace restore replaces snapshots cleanly
-    const incomingEmptySnapPayload = createWorkspaceBackupPayload({
+    // Atomic workspace restore clears existing snapshots even when incoming v2 backup omits `snapshots`
+    const incomingNoSnapshotsPayload = createWorkspaceBackupPayload({
       workspaceIndex,
       classes: {
         [DEFAULT_CLASS_ID]: {
@@ -529,12 +530,8 @@ describe("Batch 4A — TermSnapshot sanitization, storage, bounds, and workspace
         },
       },
       includeStudentPhotos: false,
-      snapshots: {
-        index: { version: 1, snapshots: [], updatedAt: NOW },
-        items: {},
-      },
     });
-    await importWorkspaceBackupAtomically(incomingEmptySnapPayload, {
+    await importWorkspaceBackupAtomically(incomingNoSnapshotsPayload, {
       load: loadFromStorageResult,
       save: saveToStorage,
       remove: deleteFromStorage,
@@ -556,5 +553,103 @@ describe("Batch 4A — TermSnapshot sanitization, storage, bounds, and workspace
     await deleteAllWorkspaceEntries();
     expect(harness.appData.has(IDB_KEYS.SNAPSHOT_INDEX)).toBe(false);
     expect(harness.appData.has(getSnapshotStorageKey(savedAgain.meta!.id))).toBe(false);
+  });
+
+  it("fails closed when snapshot index in storage is corrupted and resolves workspace class links safely", async () => {
+    const settings = makeJhsSettings();
+    const students = makeRichStudents(2, ["English Language", "Mathematics"]);
+
+    // Corrupted index refuses overwrite instead of orphaning prior snapshots
+    await saveToStorage(IDB_KEYS.SNAPSHOT_INDEX, { version: 99, corrupted: true });
+    const res = await saveTermSnapshot({
+      students,
+      settings,
+      classId: DEFAULT_CLASS_ID,
+      source: "manual",
+      nowIso: NOW,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/invalid/i);
+    expect(harness.appData.get(IDB_KEYS.SNAPSHOT_INDEX)).toEqual({ version: 99, corrupted: true });
+
+    // Workspace class linking: sourceClassId -> default identity -> unique className+level -> undefined
+    const workspaceClasses = [
+      {
+        id: DEFAULT_CLASS_ID,
+        name: "JHS 1A",
+        level: "JHS" as const,
+        academicYear: "2025/2026",
+        term: "Second Term" as const,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+      {
+        id: "cls-1b",
+        name: "JHS 1B",
+        level: "JHS" as const,
+        academicYear: "2025/2026",
+        term: "Second Term" as const,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+      {
+        id: "cls-dup-1",
+        name: "JHS 2A",
+        level: "JHS" as const,
+        academicYear: "2025/2026",
+        term: "First Term" as const,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+      {
+        id: "cls-dup-2",
+        name: "JHS 2A",
+        level: "JHS" as const,
+        academicYear: "2024/2025",
+        term: "Third Term" as const,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+    ];
+
+    expect(
+      resolveSnapshotWorkspaceClassId({
+        sourceClassId: "cls-1b",
+        settings: { className: "JHS 1B", level: "JHS" },
+        workspaceClasses,
+      }),
+    ).toBe("cls-1b");
+
+    // "default" sourceClassId only links when className + level align
+    expect(
+      resolveSnapshotWorkspaceClassId({
+        sourceClassId: DEFAULT_CLASS_ID,
+        settings: { className: "JHS 1A", level: "JHS" },
+        workspaceClasses,
+      }),
+    ).toBe(DEFAULT_CLASS_ID);
+    expect(
+      resolveSnapshotWorkspaceClassId({
+        sourceClassId: DEFAULT_CLASS_ID,
+        settings: { className: "JHS 3C", level: "JHS" },
+        workspaceClasses,
+      }),
+    ).toBeUndefined();
+
+    // Unique normalized className + level match
+    expect(
+      resolveSnapshotWorkspaceClassId({
+        settings: { className: "jhs1 b", level: "JHS" },
+        workspaceClasses,
+      }),
+    ).toBe("cls-1b");
+
+    // Ambiguous duplicate className + level stays unlinked
+    expect(
+      resolveSnapshotWorkspaceClassId({
+        settings: { className: "JHS 2A", level: "JHS" },
+        workspaceClasses,
+      }),
+    ).toBeUndefined();
   });
 });

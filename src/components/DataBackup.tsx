@@ -40,6 +40,7 @@ import { setUnsavedChanges } from "../utils/preloadErrorHandler";
 import { stripDerivedStudentFields } from "../utils/studentSanitizer";
 import {
   isDemoOnlyDataset,
+  resolveSnapshotWorkspaceClassId,
   saveTermSnapshot,
   subscribeToSnapshotChanges,
 } from "../utils/termSnapshots";
@@ -859,9 +860,15 @@ export function DataBackup({
         if (selectedImportMode === "save_to_history") {
           const incomingStudents = decryptedBackupData.students as StudentRecord[];
           const incomingSettings = decryptedBackupData.settings as unknown as SchoolSettings;
+          const matchedClassId = resolveSnapshotWorkspaceClassId({
+            sourceClassId: decryptedBackupData.sourceClassId,
+            settings: incomingSettings,
+            workspaceClasses: workspace.workspaceIndex.classes,
+          });
           const snapRes = await saveTermSnapshot({
             students: incomingStudents,
             settings: incomingSettings,
+            ...(matchedClassId ? { classId: matchedClassId } : {}),
             source: "import",
             isDemo: isDemoOnlyDataset(incomingStudents),
           });
@@ -876,7 +883,6 @@ export function DataBackup({
             school_level: incomingSettings.level || "unknown",
             source: "import",
           });
-          setUnsavedChanges(false);
           isImportingRef.current = false;
           setIsImporting(false);
           releaseImportRecoveryOwnership();

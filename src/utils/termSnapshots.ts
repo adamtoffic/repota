@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CLASS_ID,
   isValidWorkspaceClassId,
   parseTermSnapshotIndex,
   parseTermSnapshotPayload,
@@ -7,6 +8,7 @@ import {
   termSnapshotPayloadSchema,
 } from "../schemas/workspaceSchema";
 import type {
+  ClassWorkspaceMeta,
   ExamType,
   SavedSubject,
   SchoolSettings,
@@ -23,6 +25,7 @@ import * as idbStorageApi from "./idbStorage";
 import { isDemoStudent } from "./reportAnalytics";
 import { stripDerivedStudentFields } from "./studentSanitizer";
 import { isStudentPending } from "./studentValidation";
+import { normalizeClassIdentityKey } from "./workspaceImportMatcher";
 
 export const SNAPSHOTS_UPDATED_EVENT = "repota:snapshots-updated";
 
@@ -254,8 +257,9 @@ export function buildTermSnapshot(input: BuildTermSnapshotInput): {
   const cleanStudents = input.students.map(sanitizeStudentForSnapshot);
   const cleanSettings = sanitizeSettingsForSnapshot(input.settings);
   const summary = computeSnapshotSummary(cleanStudents, cleanSettings);
-  const className = cleanSettings.className?.trim() || "Class";
-  const schoolName = cleanSettings.schoolName?.trim() || "School";
+  const className = (cleanSettings.className?.trim() || "Class").slice(0, 80);
+  const schoolName = (cleanSettings.schoolName?.trim() || "School").slice(0, 150);
+  const academicYear = (cleanSettings.academicYear?.trim() || "2025/2026").slice(0, 30);
   const label = (input.label?.trim() || buildDefaultSnapshotLabel(cleanSettings)).slice(0, 120);
   const validClassId =
     input.classId && isValidWorkspaceClassId(input.classId) ? input.classId : undefined;
@@ -268,7 +272,7 @@ export function buildTermSnapshot(input: BuildTermSnapshotInput): {
     className,
     schoolName,
     level: cleanSettings.level,
-    academicYear: cleanSettings.academicYear?.trim() || "2025/2026",
+    academicYear,
     term: cleanSettings.term,
     examType: cleanSettings.examType ?? "TERMLY",
     source: input.source,
@@ -301,6 +305,58 @@ export function buildTermSnapshot(input: BuildTermSnapshotInput): {
   }) as TermSnapshotPayload;
 
   return { meta, payload };
+}
+
+/**
+ * Resolves which workspace class an imported `.repota` snapshot belongs to for the
+ * `"This Class"` filter:
+ * 1. Explicit non-default `sourceClassId` in `workspaceClasses` (or `"default"` when normalized `className` + `level` align).
+ * 2. Unique normalized `className + level` match in `workspaceClasses`.
+ * Otherwise returns `undefined` so the snapshot stays visible under `"All"` without mis-attaching.
+ */
+export function resolveSnapshotWorkspaceClassId({
+  sourceClassId,
+  settings,
+  workspaceClasses,
+}: {
+  sourceClassId?: string;
+  settings: Partial<Pick<SchoolSettings, "className" | "level">>;
+  workspaceClasses: ClassWorkspaceMeta[];
+}): string | undefined {
+  if (workspaceClasses.length === 0) return undefined;
+  const incomingNameKey = normalizeClassIdentityKey(settings.className ?? "");
+  const incomingLevel = settings.level;
+
+  if (sourceClassId && sourceClassId !== DEFAULT_CLASS_ID) {
+    const byId = workspaceClasses.find((cls) => cls.id === sourceClassId);
+    if (byId) return byId.id;
+  }
+
+  if (sourceClassId === DEFAULT_CLASS_ID) {
+    const defaultClass = workspaceClasses.find((cls) => cls.id === DEFAULT_CLASS_ID);
+    if (
+      defaultClass &&
+      incomingNameKey &&
+      incomingLevel &&
+      normalizeClassIdentityKey(defaultClass.name) === incomingNameKey &&
+      defaultClass.level === incomingLevel
+    ) {
+      return defaultClass.id;
+    }
+  }
+
+  if (incomingNameKey && incomingLevel) {
+    const identityMatches = workspaceClasses.filter(
+      (cls) =>
+        normalizeClassIdentityKey(cls.name) === incomingNameKey &&
+        cls.level === incomingLevel,
+    );
+    if (identityMatches.length === 1) {
+      return identityMatches[0].id;
+    }
+  }
+
+  return undefined;
 }
 
 function createEmptySnapshotIndex(nowIso = new Date().toISOString()): TermSnapshotIndex {
@@ -412,12 +468,20 @@ export async function saveTermSnapshot(
       return { ok: false, error: "Could not read Term History index from storage." };
     }
 
-    const parsedExisting =
-      existingRes.status === "found" ? parseTermSnapshotIndex(existingRes.value) : null;
-    const baseIndex =
-      parsedExisting && parsedExisting.success
-        ? parsedExisting.data
-        : createEmptySnapshotIndex(meta.updatedAt);
+    let baseIndex: TermSnapshotIndex;
+    if (existingRes.status === "found") {
+      const parsedExisting = parseTermSnapshotIndex(existingRes.value);
+      if (!parsedExisting.success) {
+        return {
+          ok: false,
+          error:
+            "Term History index in storage is invalid. Restore a backup or clear Term History before saving.",
+        };
+      }
+      baseIndex = parsedExisting.data;
+    } else {
+      baseIndex = createEmptySnapshotIndex(meta.updatedAt);
+    }
 
     const nextIndex = termSnapshotIndexSchema.parse({
       version: 1,
@@ -510,19 +574,27 @@ export async function deleteTermSnapshot(
   }
 
   const indexKey = resolveSnapshotIndexKey();
-  const currentIndex = await loadTermSnapshotIndex();
+  const indexRes = await safeLoadFromStorage<unknown>(indexKey);
+  if (indexRes.status === "error") {
+    return { ok: false, error: "Could not read Term History index from storage." };
+  }
   const nowIso = new Date().toISOString();
-  const nextSnapshots = currentIndex.snapshots.filter((item) => item.id !== snapshotId);
-
-  if (nextSnapshots.length !== currentIndex.snapshots.length) {
-    const nextIndex = termSnapshotIndexSchema.parse({
-      version: 1,
-      snapshots: nextSnapshots,
-      updatedAt: nowIso,
-    });
-    const saved = await safeSaveSingle(indexKey, nextIndex);
-    if (!saved) {
-      return { ok: false, error: "Could not update Term History index." };
+  if (indexRes.status === "found") {
+    const parsedIndex = parseTermSnapshotIndex(indexRes.value);
+    if (!parsedIndex.success) {
+      return { ok: false, error: "Term History index in storage is invalid." };
+    }
+    const nextSnapshots = parsedIndex.data.snapshots.filter((item) => item.id !== snapshotId);
+    if (nextSnapshots.length !== parsedIndex.data.snapshots.length) {
+      const nextIndex = termSnapshotIndexSchema.parse({
+        version: 1,
+        snapshots: nextSnapshots,
+        updatedAt: nowIso,
+      });
+      const saved = await safeSaveSingle(indexKey, nextIndex);
+      if (!saved) {
+        return { ok: false, error: "Could not update Term History index." };
+      }
     }
   }
 

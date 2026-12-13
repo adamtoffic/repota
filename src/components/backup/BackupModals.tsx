@@ -228,12 +228,12 @@ export function BackupModals({
             <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-800/70 dark:bg-red-950/45 dark:text-red-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
               <div data-record="true">
-                <p className="font-bold">Replaces all classes on this device</p>
+                <p className="font-bold">Replaces all classes &amp; Term History on this device</p>
                 <p className="mt-0.5 text-[11px]">
                   All {workspaceRestore.currentClassCount} current{" "}
-                  {workspaceRestore.currentClassCount === 1 ? "class" : "classes"} will be replaced
-                  atomically with this workspace backup. Your PIN lock and theme preferences stay
-                  intact.
+                  {workspaceRestore.currentClassCount === 1 ? "class" : "classes"} and saved Term
+                  History snapshots will be replaced atomically with this workspace backup. Your PIN
+                  lock and theme preferences stay intact.
                 </p>
               </div>
             </div>

@@ -558,7 +558,7 @@ export async function importWorkspaceBackupAtomically(
     entries.push({ key: keys.classSettingsKey(meta.id), value: classData.settings });
   }
 
-  const replaceSnapshots = validated.snapshots !== undefined;
+  const replaceSnapshots = true;
   if (validated.snapshots) {
     if (validated.snapshots.index !== undefined) {
       entries.push({ key: keys.snapshotIndexKey, value: validated.snapshots.index });
