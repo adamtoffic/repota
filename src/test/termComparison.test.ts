@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { SchoolSettings, StudentRecord } from "../types";
-import { buildTermComparisonCSVContent, compareTermDatasets } from "../utils/termComparison";
+import {
+  buildMultiTermTrajectory,
+  buildMultiTermTrajectoryCSVContent,
+  buildTermComparisonCSVContent,
+  compareTermDatasets,
+  sortTrajectoryCheckpoints,
+  type MultiTermCheckpointInput,
+} from "../utils/termComparison";
 
 function makeSettings(overrides: Partial<SchoolSettings> = {}): SchoolSettings {
   return {
@@ -562,5 +569,471 @@ describe("termComparison", () => {
 
     const csv = buildTermComparisonCSVContent(optInResult);
     expect(csv).toContain("Matched (Pending - Shared Subjects)");
+  });
+});
+
+describe("multiTermTrajectory", () => {
+  it("sorts checkpoints chronologically across Terms, Semesters, Mocks, Academic Years, and active current term", () => {
+    const termlyMixed: MultiTermCheckpointInput[] = [
+      {
+        id: "t3",
+        sourceKind: "current",
+        students: [],
+        settings: makeSettings({ academicYear: "2025/2026", term: "Third Term" }),
+      },
+      {
+        id: "t1",
+        sourceKind: "snapshot",
+        students: [],
+        settings: makeSettings({ academicYear: "2025/2026", term: "First Term" }),
+      },
+      {
+        id: "t2-prev",
+        sourceKind: "snapshot",
+        students: [],
+        settings: makeSettings({ academicYear: "2024/2025", term: "Third Term" }),
+      },
+      {
+        id: "t2",
+        sourceKind: "snapshot",
+        students: [],
+        settings: makeSettings({ academicYear: "2025/2026", term: "Second Term" }),
+      },
+    ];
+    expect(sortTrajectoryCheckpoints(termlyMixed).map((c) => c.id)).toEqual([
+      "t2-prev",
+      "t1",
+      "t2",
+      "t3",
+    ]);
+
+    const mocksOutOfOrder: MultiTermCheckpointInput[] = [
+      {
+        id: "m3",
+        label: "Mock 3 • Third Term • 2025/2026",
+        sourceKind: "current",
+        students: [],
+        settings: makeSettings({
+          academicYear: "2025/2026",
+          term: "Second Term",
+          examType: "MOCK",
+          classScoreMax: 0,
+          examScoreMax: 100,
+        }),
+      },
+      {
+        id: "m1",
+        label: "Mock 1 • Second Term • 2025/2026",
+        sourceKind: "snapshot",
+        students: [],
+        settings: makeSettings({
+          academicYear: "2025/2026",
+          term: "Second Term",
+          examType: "MOCK",
+          classScoreMax: 0,
+          examScoreMax: 100,
+        }),
+      },
+      {
+        id: "m2",
+        label: "2nd Mock • Second Term • 2025/2026",
+        sourceKind: "snapshot",
+        students: [],
+        settings: makeSettings({
+          academicYear: "2025/2026",
+          term: "Second Term",
+          examType: "MOCK",
+          classScoreMax: 0,
+          examScoreMax: 100,
+        }),
+      },
+    ];
+    expect(sortTrajectoryCheckpoints(mocksOutOfOrder).map((c) => c.id)).toEqual([
+      "m1",
+      "m2",
+      "m3",
+    ]);
+
+    const semestersSamePeriodCurrent: MultiTermCheckpointInput[] = [
+      {
+        id: "s1-curr",
+        sourceKind: "current",
+        students: [],
+        settings: makeSettings({ academicYear: "2025/2026", term: "First Semester" }),
+      },
+      {
+        id: "s1-snap",
+        sourceKind: "snapshot",
+        students: [],
+        settings: makeSettings({ academicYear: "2025/2026", term: "First Semester" }),
+      },
+    ];
+    expect(sortTrajectoryCheckpoints(semestersSamePeriodCurrent).map((c) => c.id)).toEqual([
+      "s1-snap",
+      "s1-curr",
+    ]);
+  });
+
+  it("computes multi-point class & subject series across 4 checkpoints and emits null (not 0) for ungraded post-rollover terms", () => {
+    const s1 = makeStudent("s1", "Ama Serwaa", makeFullScores(60));
+    const s2 = makeStudent("s2", "Kofi Mensah", makeFullScores(70));
+    const t1 = makeStudent("s1", "Ama Serwaa", makeFullScores(70));
+    const t1b = makeStudent("s2", "Kofi Mensah", makeFullScores(70));
+    const t2 = makeStudent("s1", "Ama Serwaa", makeFullScores(80));
+    const t2b = makeStudent("s2", "Kofi Mensah", makeFullScores(80));
+
+    const result = buildMultiTermTrajectory([
+      {
+        id: "cp-3",
+        sourceKind: "snapshot",
+        students: [t2, t2b],
+        settings: makeSettings({ academicYear: "2025/2026", term: "Third Term" }),
+      },
+      {
+        id: "cp-1",
+        sourceKind: "snapshot",
+        students: [s1, s2],
+        settings: makeSettings({ academicYear: "2025/2026", term: "First Term" }),
+      },
+      {
+        id: "cp-2",
+        sourceKind: "snapshot",
+        students: [t1, t1b],
+        settings: makeSettings({ academicYear: "2025/2026", term: "Second Term" }),
+      },
+      {
+        id: "cp-4-rollover",
+        sourceKind: "current",
+        students: [makeStudent("s1", "Ama Serwaa", {}), makeStudent("s2", "Kofi Mensah", {})],
+        settings: makeSettings({ academicYear: "2026/2027", term: "First Term" }),
+      },
+    ]);
+
+    expect(result.checkpoints.map((c) => c.id)).toEqual(["cp-1", "cp-2", "cp-3", "cp-4-rollover"]);
+    expect(result.classOverviewSeries.map((p) => p.averageScore)).toEqual([65, 70, 80, null]);
+    expect(result.classOverviewSeries[3].meanAggregate).toBeNull();
+    expect(result.overallDeltas.hasComparableSpan).toBe(true);
+    expect(result.overallDeltas.averageScore).toBe(15);
+    expect(result.overallDeltas.fromLabel).toBe("T1 '25/26");
+    expect(result.overallDeltas.toLabel).toBe("T3 '25/26");
+
+    expect(result.subjectChartData).toHaveLength(4);
+    expect(result.subjectChartData[3].Mathematics).toBeNull();
+  });
+
+  it("matches students across 3+ terms deterministically and leaves null gaps for absent checkpoints", () => {
+    const result = buildMultiTermTrajectory([
+      {
+        id: "t1",
+        sourceKind: "snapshot",
+        settings: makeSettings({ term: "First Term" }),
+        students: [
+          makeStudent("uuid-ama", "Ama Serwaa", makeFullScores(60), { gender: "Female" }),
+          makeStudent("t1-yaw", "Yaw Appiah", makeFullScores(62), {
+            gender: "Male",
+            admissionNumber: " adm-101 ",
+          }),
+          makeStudent("t1-rev", "Kwame Mensah", makeFullScores(55), { gender: "Male" }),
+          makeStudent("t1-h1", "Abena Osei", makeFullScores(70), {
+            gender: "Female",
+            dateOfBirth: "2012-03-14",
+          }),
+          makeStudent("t1-h2", "Abena Osei", makeFullScores(50), {
+            gender: "Female",
+            dateOfBirth: "2012-11-02",
+          }),
+          makeStudent("t1-left", "Esi Left", makeFullScores(64), { gender: "Female" }),
+        ],
+      },
+      {
+        id: "t2",
+        sourceKind: "snapshot",
+        settings: makeSettings({ term: "Second Term" }),
+        students: [
+          // Ama is absent in Term 2!
+          makeStudent("t2-yaw", "Yaw K. Appiah", makeFullScores(72), {
+            gender: "Male",
+            admissionNumber: "ADM-101",
+          }),
+          makeStudent("t2-rev", "Mensah Kwame", makeFullScores(65), { gender: "Male" }),
+          makeStudent("t2-h1", "Abena Osei", makeFullScores(76), {
+            gender: "Female",
+            dateOfBirth: "2012-03-14",
+          }),
+          makeStudent("t2-h2", "Abena Osei", makeFullScores(58), {
+            gender: "Female",
+            dateOfBirth: "2012-11-02",
+          }),
+        ],
+      },
+      {
+        id: "t3",
+        sourceKind: "current",
+        settings: makeSettings({ term: "Third Term" }),
+        students: [
+          makeStudent("uuid-ama", "Ama Serwaa-Boateng", makeFullScores(78), { gender: "Female" }),
+          makeStudent("t3-yaw", "Yaw Appiah", makeFullScores(80), {
+            gender: "Male",
+            admissionNumber: "ADM-101",
+          }),
+          makeStudent("t3-rev", "Kwame Mensah", makeFullScores(75), { gender: "Male" }),
+          makeStudent("t3-h1", "Abena Osei", makeFullScores(84), {
+            gender: "Female",
+            dateOfBirth: "2012-03-14",
+          }),
+          makeStudent("t3-h2", "Abena Osei", makeFullScores(62), {
+            gender: "Female",
+            dateOfBirth: "2012-11-02",
+          }),
+          makeStudent("t3-new", "Kojo New", makeFullScores(69), { gender: "Male" }),
+        ],
+      },
+    ]);
+
+    expect(result.effectiveMode).toBe("longitudinal");
+    expect(result.studentTrajectories).toHaveLength(5);
+    expect(result.singleCheckpointStudents.map((s) => s.id).sort()).toEqual(["t1-left", "t3-new"]);
+
+    const ama = result.studentTrajectories.find((s) => s.name.startsWith("Ama Serwaa"))!;
+    expect(ama.presentCount).toBe(2);
+    expect(ama.hasAttendanceGaps).toBe(true);
+    expect(ama.points.map((p) => p.averageScore)).toEqual([60, null, 78]);
+    expect(ama.points[1].status).toBe("absent");
+    expect(ama.points[1].present).toBe(false);
+    expect(ama.netDeltaAverage).toBe(18);
+    expect(ama.trendDirection).toBe("improving");
+    expect(ama.alternateNames).toContain("Ama Serwaa");
+
+    const yaw = result.studentTrajectories.find((s) => s.admissionNumber === "ADM-101")!;
+    expect(yaw.presentCount).toBe(3);
+    expect(yaw.points.map((p) => p.averageScore)).toEqual([62, 72, 80]);
+    expect(yaw.matchMethods).toEqual(["admission_number", "admission_number"]);
+
+    const kwame = result.studentTrajectories.find((s) => s.name === "Kwame Mensah")!;
+    expect(kwame.points.map((p) => p.averageScore)).toEqual([55, 65, 75]);
+    expect(kwame.matchMethods).toEqual(["name_tokens_gender", "name_tokens_gender"]);
+
+    // Homonyms disambiguated cleanly by DOB across all 3 terms
+    const abenas = result.studentTrajectories.filter((s) => s.name === "Abena Osei");
+    expect(abenas).toHaveLength(2);
+    expect(abenas.map((a) => a.points.map((p) => p.averageScore)).sort()).toEqual([
+      [50, 58, 62],
+      [70, 76, 84],
+    ]);
+
+    expect(result.cohortSummary?.partialAttendanceCount).toBe(1);
+    expect(result.cohortSummary?.fullAttendanceCount).toBe(4);
+    expect(result.cohortSummary?.singleCheckpointCount).toBe(2);
+  });
+
+  it("supports multi-term manual links across non-adjacent terms while ignoring stale links", () => {
+    const result = buildMultiTermTrajectory(
+      [
+        {
+          id: "cp-1",
+          sourceKind: "snapshot",
+          settings: makeSettings({ term: "First Term" }),
+          students: [makeStudent("s-a", "Kofi A.", makeFullScores(60), { gender: "Male" })],
+        },
+        {
+          id: "cp-2",
+          sourceKind: "snapshot",
+          settings: makeSettings({ term: "Second Term" }),
+          students: [makeStudent("s-other", "Other Student", makeFullScores(70), { gender: "Female" })],
+        },
+        {
+          id: "cp-3",
+          sourceKind: "current",
+          settings: makeSettings({ term: "Third Term" }),
+          students: [makeStudent("s-b", "Kofi A.-Mensah", makeFullScores(78), { gender: "Male" })],
+        },
+      ],
+      {
+        manualLinks: [
+          {
+            sourceCheckpointId: "cp-1",
+            sourceStudentId: "s-a",
+            targetCheckpointId: "cp-3",
+            targetStudentId: "s-b",
+          },
+          {
+            sourceCheckpointId: "cp-1",
+            sourceStudentId: "non-existent",
+            targetCheckpointId: "cp-3",
+            targetStudentId: "s-b",
+          },
+        ],
+      },
+    );
+
+    expect(result.effectiveMode).toBe("longitudinal");
+    expect(result.studentTrajectories).toHaveLength(1);
+    expect(result.studentTrajectories[0].points.map((p) => p.averageScore)).toEqual([60, null, 78]);
+    expect(result.studentTrajectories[0].matchMethods).toEqual(["manual"]);
+    expect(result.cohortSummary?.manualLinksAppliedCount).toBe(1);
+  });
+
+  it("supports Aggregate / YoY mode across years, aligns GES aliases, and keeps subject gaps null", () => {
+    const result = buildMultiTermTrajectory(
+      [
+        {
+          id: "y23",
+          sourceKind: "snapshot",
+          settings: makeSettings({
+            academicYear: "2023/2024",
+            term: "First Term",
+            defaultSubjects: ["English Language", "Maths", "R.M.E.", "French"],
+          }),
+          students: [
+            makeStudent("y23-1", "Cohort 2023", {
+              "English Language": [20, 40],
+              Maths: [18, 42],
+              "R.M.E.": [24, 56],
+              French: [18, 42],
+            }),
+          ],
+        },
+        {
+          id: "y24",
+          sourceKind: "snapshot",
+          settings: makeSettings({
+            academicYear: "2024/2025",
+            term: "First Term",
+            defaultSubjects: ["English Language", "Mathematics", "RME"],
+          }),
+          students: [
+            makeStudent("y24-1", "Cohort 2024", {
+              "English Language": [21, 49],
+              Mathematics: [21, 49],
+              RME: [24, 56],
+            }),
+          ],
+        },
+        {
+          id: "y25",
+          sourceKind: "current",
+          settings: makeSettings({
+            academicYear: "2025/2026",
+            term: "First Term",
+            defaultSubjects: ["English Language", "Mathematics", "RME", "Computing"],
+          }),
+          students: [
+            makeStudent("y25-1", "Cohort 2025", {
+              "English Language": [24, 56],
+              Mathematics: [24, 56],
+              RME: [27, 63],
+              Computing: [24, 56],
+            }),
+          ],
+        },
+      ],
+      { mode: "aggregate" },
+    );
+
+    expect(result.effectiveMode).toBe("aggregate");
+    expect(result.cohortSummary).toBeNull();
+    expect(result.studentTrajectories).toHaveLength(0);
+    expect(result.checkpoints.map((c) => c.shortLabel)).toEqual([
+      "2023/2024",
+      "2024/2025",
+      "2025/2026",
+    ]);
+
+    const math = result.subjectTrends.find((s) => s.subjectName === "Mathematics")!;
+    expect(math.points.map((p) => p.average)).toEqual([60, 70, 80]);
+    expect(math.netDelta).toBe(20);
+
+    const computing = result.subjectTrends.find((s) => s.subjectName === "Computing")!;
+    expect(computing.points.map((p) => p.average)).toEqual([null, null, 80]);
+    expect(computing.netDelta).toBeNull();
+  });
+
+  it("handles pending students cleanly, disables KG/mixed aggregate trends, excludes demo records, and formula-escapes CSV", () => {
+    const pendingTerm1 = makeStudent("p1", "=CMD('x')", {
+      ...makeFullScores(60),
+      Computing: [0, 0], // 5 scored subjects at 60, Computing unscored -> pending
+    });
+    const completeTerm2 = makeStudent("p1", "=CMD('x')", makeFullScores(75));
+    const completeTerm3 = makeStudent("p1", "=CMD('x')", makeFullScores(85));
+
+    const strict = buildMultiTermTrajectory([
+      {
+        id: "c1",
+        sourceKind: "snapshot",
+        settings: makeSettings({ term: "First Term" }),
+        students: [pendingTerm1, makeStudent("demo-1", "Demo", makeFullScores(99))],
+      },
+      {
+        id: "c2",
+        sourceKind: "snapshot",
+        settings: makeSettings({ term: "Second Term" }),
+        students: [completeTerm2],
+      },
+      {
+        id: "c3",
+        sourceKind: "current",
+        settings: makeSettings({ term: "Third Term" }),
+        students: [completeTerm3],
+      },
+    ]);
+
+    expect(strict.hasMixedDemoAndReal).toBe(true);
+    const strictTrack = strict.studentTrajectories.find((t) => t.name === "=CMD('x')")!;
+    expect(strictTrack.points[0].status).toBe("pending");
+    expect(strictTrack.points[0].averageScore).toBeNull();
+    expect(strictTrack.netDeltaAverage).toBe(10); // 75 -> 85
+
+    const optIn = buildMultiTermTrajectory(
+      [
+        {
+          id: "c1",
+          sourceKind: "snapshot",
+          settings: makeSettings({ term: "First Term" }),
+          students: [pendingTerm1, makeStudent("demo-1", "Demo", makeFullScores(99))],
+        },
+        {
+          id: "c2",
+          sourceKind: "snapshot",
+          settings: makeSettings({ term: "Second Term" }),
+          students: [completeTerm2],
+        },
+        {
+          id: "c3",
+          sourceKind: "current",
+          settings: makeSettings({ term: "Third Term" }),
+          students: [completeTerm3],
+        },
+      ],
+      { excludeDemoStudents: true, includePendingStudents: true },
+    );
+
+    expect(optIn.excludedDemoCount).toBe(1);
+    const optInTrack = optIn.studentTrajectories.find((t) => t.name === "=CMD('x')")!;
+    expect(optInTrack.points[0].averageScore).toBe(60); // strictly over 5 scored subjects
+    expect(optInTrack.netDeltaAverage).toBe(25); // 60 -> 85
+
+    const csv = buildMultiTermTrajectoryCSVContent(optIn);
+    expect(csv).toContain(`"'=CMD('x')"`);
+    expect(csv).toContain("Class Overview Trajectory");
+    expect(csv).toContain("Student Longitudinal Trajectory");
+
+    // Mixed levels disable aggregate trend and emit warning
+    const mixedLevels = buildMultiTermTrajectory([
+      {
+        id: "p",
+        sourceKind: "snapshot",
+        settings: makeSettings({ level: "PRIMARY" }),
+        students: [makeStudent("a", "Ama", makeFullScores(70))],
+      },
+      {
+        id: "j",
+        sourceKind: "current",
+        settings: makeSettings({ level: "JHS" }),
+        students: [makeStudent("a", "Ama", makeFullScores(65))],
+      },
+    ]);
+    expect(mixedLevels.supportsAggregateTrend).toBe(false);
+    expect(mixedLevels.warnings.some((w) => w.code === "DIFFERENT_SCHOOL_LEVEL")).toBe(true);
+    expect(mixedLevels.overallDeltas.meanAggregate).toBeNull();
   });
 });
