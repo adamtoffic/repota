@@ -8,6 +8,9 @@ import type { ProcessedStudent, SchoolSettings, StudentRecord } from "../types";
 import { createBackupPayload } from "../utils/backupValidation";
 import { encryptAppSealedBackup, encryptBackupFile } from "../utils/fileEncryption";
 import { processStudent } from "../utils/gradeCalculator";
+import { buildTermSnapshot } from "../utils/termSnapshots";
+
+const memoryDb = vi.hoisted(() => new Map<string, unknown>());
 
 const analyticsMock = vi.hoisted(() => ({
   captureEvent: vi.fn(),
@@ -33,12 +36,50 @@ vi.mock("../utils/fileDownload", () => ({
   downloadBlob: downloadMock.downloadBlob,
 }));
 
+vi.mock("../utils/idbStorage", async () => {
+  const actual = await vi.importActual<typeof import("../utils/idbStorage")>("../utils/idbStorage");
+  return {
+    ...actual,
+    subscribeToStorageSync: vi.fn(() => () => {}),
+    loadFromStorageResult: vi.fn(async (key: string) => {
+      if (!memoryDb.has(key)) return { status: "empty" as const };
+      return { status: "found" as const, value: memoryDb.get(key) };
+    }),
+    saveToStorage: vi.fn(async (key: string, value: unknown) => {
+      memoryDb.set(key, value);
+      return true;
+    }),
+    saveEntriesToStorage: vi.fn(async (entries: Array<{ key: string; value: unknown }>) => {
+      for (const entry of entries) {
+        memoryDb.set(entry.key, entry.value);
+      }
+      return true;
+    }),
+    deleteFromStorage: vi.fn(async (key: string) => {
+      memoryDb.delete(key);
+      return true;
+    }),
+  };
+});
+
 vi.mock("recharts", () => ({
   ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   BarChart: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="recharts-bar">{children}</div>
   ),
   Bar: () => null,
+  LineChart: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="recharts-line">{children}</div>
+  ),
+  Line: ({ dataKey }: { dataKey?: string }) => (
+    <div data-testid="recharts-line-series" data-key={dataKey ?? ""} />
+  ),
+  AreaChart: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="recharts-area">{children}</div>
+  ),
+  Area: ({ dataKey }: { dataKey?: string }) => (
+    <div data-testid="recharts-area-series" data-key={dataKey ?? ""} />
+  ),
   PieChart: () => <div data-testid="recharts-pie" />,
   Pie: () => null,
   Cell: () => null,
@@ -143,6 +184,7 @@ function renderAnalyticsWithContext(overrideCtx: Partial<SchoolContextType> = {}
 
 describe("AnalyticsCompareTab", () => {
   beforeEach(() => {
+    memoryDb.clear();
     analyticsMock.captureEvent.mockClear();
     downloadMock.downloadBlob.mockClear();
   });
@@ -456,5 +498,256 @@ describe("AnalyticsCompareTab", () => {
         value: originalUserAgent,
       });
     }
+  });
+
+  it("shows empty snapshot guidance when switching to Multi-Term Trends with 0 saved snapshots", async () => {
+    const user = userEvent.setup();
+    renderAnalyticsWithContext();
+
+    await user.click(screen.getByRole("tab", { name: /Compare/i }));
+    await user.click(screen.getByRole("button", { name: /Multi-Term Trends \(3\+ Terms\)/i }));
+
+    expect(await screen.findByText("No Saved Term Snapshots Yet")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Term History & Snapshots/i })).toBeInTheDocument();
+  });
+
+  it("renders 3-term chronological trajectory charts, subject filter toggling, Longitudinal/Aggregate switching, clickable student drill-down, CSV export, and zero-PII telemetry", async () => {
+    const user = userEvent.setup();
+
+    const term1Snap = buildTermSnapshot({
+      id: "snap-t1",
+      label: "JHS 2A • First Term • 2025/2026",
+      students: [
+        makeStudent("s1", "Ama Serwaa", 60, "Female"),
+        makeStudent("s2", "Kofi Mensah", 52, "Male"),
+        makeStudent("s-gap", "Yaw Gap", 64, "Male"),
+        makeStudent("s-partial", "Kwame Partial", 66, "Male"),
+      ],
+      settings: { ...currentSettings, term: "First Term" },
+      source: "manual",
+      nowIso: "2025-12-01T10:00:00.000Z",
+    });
+
+    const term2Snap = buildTermSnapshot({
+      id: "snap-t2",
+      label: "JHS 2A • Second Term • 2025/2026",
+      students: [
+        makeStudent("s1", "Ama Serwaa", 74, "Female"),
+        makeStudent("s2", "Kofi Mensah", 62, "Male"),
+        makeStudent("s-partial", "Kwame Partial", 70, "Male"),
+        // Yaw Gap is intentionally absent in Term 2!
+      ],
+      settings: { ...currentSettings, term: "Second Term" },
+      source: "rollover",
+      nowIso: "2026-04-01T10:00:00.000Z",
+    });
+
+    memoryDb.set(`ges_v2_snapshot:${term1Snap.meta.id}`, term1Snap.payload);
+    memoryDb.set(`ges_v2_snapshot:${term2Snap.meta.id}`, term2Snap.payload);
+    memoryDb.set("ges_v2_snapshot_index", {
+      version: 1,
+      snapshots: [term2Snap.meta, term1Snap.meta],
+      updatedAt: "2026-04-01T10:00:00.000Z",
+    });
+
+    const term3CurrentStudents: ProcessedStudent[] = [
+      processStudent(makeStudent("s1", "Ama Serwaa", 88, "Female"), currentSettings.level),
+      processStudent(makeStudent("s2", "Kofi Mensah", 70, "Male"), currentSettings.level),
+      processStudent(makeStudent("s-gap", "Yaw Gap", 78, "Male"), currentSettings.level),
+      processStudent(makeStudent("s-new", "New Akua", 76, "Female"), currentSettings.level),
+    ];
+
+    renderAnalyticsWithContext({
+      students: term3CurrentStudents,
+      settings: { ...currentSettings, term: "Third Term" },
+    });
+
+    await user.click(screen.getByRole("tab", { name: /Compare/i }));
+    await user.click(screen.getByRole("button", { name: /Multi-Term Trends \(3\+ Terms\)/i }));
+
+    // Chronological charts and timeline rendered
+    expect(await screen.findByRole("heading", { name: /Class Performance Trajectory/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Mean Aggregate Trajectory/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Subject Average Trends/i })).toBeInTheDocument();
+    expect(screen.getAllByTestId("recharts-line").length).toBeGreaterThanOrEqual(3);
+
+    // Zero-PII view event emitted without any student, school, or class names
+    await waitFor(() => {
+      expect(analyticsMock.captureEvent).toHaveBeenCalledWith("Class_Tool_Used", {
+        tool: "multi_term_trends_viewed",
+        checkpoints_count: 3,
+        comparison_mode: "longitudinal",
+        school_level: "JHS",
+      });
+    });
+
+    // Subject filter toggling: Social Studies is 6th alphabetically so initially off in Top 5
+    const toggleGroup = screen.getByRole("group", { name: /Toggle subject trend lines/i });
+    const socialPill = within(toggleGroup).getByRole("button", { name: /Social Studies/i });
+    expect(socialPill).toHaveAttribute("aria-pressed", "false");
+    await user.click(socialPill);
+    expect(socialPill).toHaveAttribute("aria-pressed", "true");
+
+    const subjectChartCard = screen
+      .getByRole("heading", { name: /Subject Average Trends/i })
+      .closest("div")!;
+    expect(
+      subjectChartCard.querySelector('[data-testid="recharts-line-series"][data-key="Social Studies"]'),
+    ).toBeInTheDocument();
+
+    // Switching to Aggregate mode hides student trajectories, switching back restores them
+    const modeGroup = screen.getByRole("group", { name: /Multi-term comparison mode/i });
+    await user.click(within(modeGroup).getByRole("button", { name: /Class \/ YoY Aggregate/i }));
+    expect(screen.queryByRole("heading", { name: /Student Trajectory Breakdown/i })).not.toBeInTheDocument();
+
+    await user.click(within(modeGroup).getByRole("button", { name: /Longitudinal \(Same Cohort\)/i }));
+    expect(screen.getByRole("heading", { name: /Student Trajectory Breakdown/i })).toBeInTheDocument();
+
+    // Click student with absent Term 2 gap ("Yaw Gap") -> opens modal dialog
+    await user.click(screen.getByRole("button", { name: /Yaw Gap/i }));
+    const detailDialog = await screen.findByRole("dialog", {
+      name: "Individual student trajectory",
+    });
+    expect(within(detailDialog).getByText(/Present in 2 of 3 checkpoints/i)).toBeInTheDocument();
+    expect(within(detailDialog).getAllByText(/Absent/i).length).toBeGreaterThanOrEqual(1);
+    expect(
+      within(detailDialog).getByRole("heading", { name: /Student Average Trajectory/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(detailDialog).getByRole("heading", { name: /Subject Score Progression/i }),
+    ).toBeInTheDocument();
+
+    // Privacy invariant: no student name or school name may have or sit inside data-record="true"
+    for (const sensitiveText of ["Yaw Gap", "Ama Serwaa", "Heritage Model JHS"]) {
+      const matches = screen.getAllByText(new RegExp(sensitiveText, "i"));
+      for (const el of matches) {
+        expect(el.closest('[data-record="true"]')).toBeNull();
+      }
+    }
+
+    // Close modal cleanly
+    await user.click(within(detailDialog).getByRole("button", { name: /Close student trajectory/i }));
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Individual student trajectory" }),
+      ).not.toBeInTheDocument();
+    });
+
+    // Manage / Import Snapshots toggle is available even with 2+ snapshots and expands TermHistoryPanel
+    await user.click(screen.getByRole("button", { name: /Manage \/ Import Snapshots/i }));
+    expect(screen.getByRole("heading", { name: /Term History & Snapshots/i })).toBeInTheDocument();
+
+    // Manual Pairing allows attaching New Akua (Term 3) to an existing partial trajectory (Kwame Partial, absent Term 3) and shows student names
+    await user.click(screen.getByRole("button", { name: /New \/ Left & Manual Pairing/i }));
+    const sourceSelect = screen.getByLabelText(/Select unmatched student/i);
+    const akuaOption = within(sourceSelect).getByRole("option", { name: /New Akua/i });
+    await user.selectOptions(sourceSelect, (akuaOption as HTMLOptionElement).value);
+    const targetSelect = screen.getByLabelText(/Select matching student or trajectory/i);
+    const partialOption = within(targetSelect).getByRole("option", {
+      name: /Trajectory:.*Kwame Partial/i,
+    });
+    await user.selectOptions(targetSelect, (partialOption as HTMLOptionElement).value);
+    await user.click(screen.getByRole("button", { name: /Pair Students/i }));
+    expect(screen.getByText(/Kwame Partial.*New Akua|New Akua.*Kwame Partial/i)).toBeInTheDocument();
+
+    // Export Multi-Term CSV
+    await user.click(screen.getByRole("button", { name: /Export Trends CSV/i }));
+    expect(downloadMock.downloadBlob).toHaveBeenCalledTimes(1);
+    const [, exportedFilename] = downloadMock.downloadBlob.mock.calls[0];
+    expect(exportedFilename).toMatch(/^Trends_JHS_2A_.*\.csv$/);
+    expect(analyticsMock.captureEvent).toHaveBeenCalledWith("Class_Tool_Used", {
+      tool: "multi_term_trends_csv_export",
+      checkpoints_count: 3,
+      students_count: 4,
+      school_level: "JHS",
+    });
+
+    // Verify no captureEvent payload leaked PII
+    const serializedCalls = JSON.stringify(analyticsMock.captureEvent.mock.calls);
+    expect(serializedCalls).not.toContain("Ama Serwaa");
+    expect(serializedCalls).not.toContain("Yaw Gap");
+    expect(serializedCalls).not.toContain("Heritage Model JHS");
+    expect(serializedCalls).not.toContain("JHS 2A");
+  });
+
+  it("handles missing/corrupted snapshot payloads without infinite loading and keeps Mean Aggregate KPI consistent when latest term is pending", async () => {
+    const user = userEvent.setup();
+
+    const goodSnap1 = buildTermSnapshot({
+      id: "snap-g1",
+      label: "JHS 2A • First Term • 2025/2026",
+      students: [makeStudent("s1", "Ama Serwaa", 70, "Female")],
+      settings: { ...currentSettings, term: "First Term" },
+      source: "manual",
+      nowIso: "2025-12-01T10:00:00.000Z",
+    });
+    const goodSnap2 = buildTermSnapshot({
+      id: "snap-g2",
+      label: "JHS 2A • Second Term • 2025/2026",
+      students: [makeStudent("s1", "Ama Serwaa", 85, "Female")],
+      settings: { ...currentSettings, term: "Second Term" },
+      source: "manual",
+      nowIso: "2026-03-01T10:00:00.000Z",
+    });
+    const missingSnap = buildTermSnapshot({
+      id: "snap-corrupt",
+      label: "Corrupted Snapshot",
+      students: [makeStudent("s1", "Ama Serwaa", 65, "Female")],
+      settings: { ...currentSettings, term: "First Term", academicYear: "2024/2025" },
+      source: "import",
+      nowIso: "2025-01-01T10:00:00.000Z",
+    });
+
+    memoryDb.set(`ges_v2_snapshot:${goodSnap1.meta.id}`, goodSnap1.payload);
+    memoryDb.set(`ges_v2_snapshot:${goodSnap2.meta.id}`, goodSnap2.payload);
+    // Intentionally omit `ges_v2_snapshot:snap-corrupt` so loadTermSnapshotPayload returns null
+    memoryDb.set("ges_v2_snapshot_index", {
+      version: 1,
+      snapshots: [goodSnap2.meta, goodSnap1.meta, missingSnap.meta],
+      updatedAt: "2026-03-01T10:00:00.000Z",
+    });
+
+    // Active Term 3 has a graded student with only 5 of 6 subjects -> gradedStudents=1, meanAggregate === null in Term 3
+    const pendingTerm3 = [
+      processStudent(
+        {
+          id: "s1",
+          name: "Ama Serwaa",
+          className: "JHS 2A",
+          gender: "Female",
+          subjects: makeScores(90).slice(0, 5),
+        },
+        currentSettings.level,
+      ),
+    ];
+
+    renderAnalyticsWithContext({
+      students: pendingTerm3,
+      settings: { ...currentSettings, term: "Third Term" },
+    });
+
+    await user.click(screen.getByRole("tab", { name: /Compare/i }));
+    await user.click(screen.getByRole("button", { name: /Multi-Term Trends \(3\+ Terms\)/i }));
+
+    // Settles cleanly with unavailable-snapshot warning instead of looping on "Loading..."
+    const alertBanner = await screen.findByRole("alert");
+    expect(
+      within(alertBanner).getByText(/Could not read 1 selected snapshot from storage:/i),
+    ).toBeInTheDocument();
+    expect(within(alertBanner).getByText(/Corrupted Snapshot/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Loading selected snapshot data/i)).not.toBeInTheDocument();
+
+    // Mean Aggregate card uses latest non-null aggregate (Second Term: 12.0) rather than N/A
+    const aggHeading = screen.getByText("Mean Aggregate").closest("div")!.parentElement!;
+    expect(within(aggHeading).getByText("12.0")).toBeInTheDocument();
+    expect(within(aggHeading).queryByText("N/A")).not.toBeInTheDocument();
+
+    // Clicking Deselect unavailable clears the warning
+    await user.click(screen.getByRole("button", { name: /Deselect unavailable/i }));
+    await waitFor(() => {
+      expect(
+        screen.queryByText(/Could not read 1 selected snapshot from storage:/i),
+      ).not.toBeInTheDocument();
+    });
   });
 });

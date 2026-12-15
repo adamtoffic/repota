@@ -72,6 +72,14 @@ vi.mock("recharts", () => ({
   PolarAngleAxis: () => null,
   PolarRadiusAxis: () => null,
   ComposedChart: () => <div data-testid="recharts-composed" />,
+  LineChart: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="recharts-line">{children}</div>
+  ),
+  Line: () => null,
+  AreaChart: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="recharts-area">{children}</div>
+  ),
+  Area: () => null,
   XAxis: () => null,
   YAxis: () => null,
   CartesianGrid: () => null,

@@ -267,9 +267,9 @@ Cross-term comparison supports two distinct analytical modes:
 **Goal:** Upgrade Analytics `Compare` tab from 2-term head-to-head to multi-term / multi-mock trend lines and individual student trajectory inspection.
 - **Target Files:** `src/utils/termComparison.ts`, `src/components/analytics/AnalyticsCompareTab.tsx`.
 - **Tasks:**
-  - [ ] Extend `termComparison.ts` to compute multi-point series across 2–6 selected `TermSnapshot`s + current term (e.g., Term 1 → Term 2 → Term 3, Mock 1 → Mock 2 → Mock 3, or Same-Term across 3 years).
-  - [ ] Render Recharts line/area trajectory charts (Class Avg, Pass Rate, Mean Aggregate, Subject Trends) and clickable Student Trajectory breakdown.
-  - [ ] Add unit tests for multi-term ordering and partial-cohort attendance across terms + verify `lint`, `tsc -b`, `test`.
+  - [x] Extend `termComparison.ts` to compute multi-point series across 2–6 selected `TermSnapshot`s + current term (e.g., Term 1 → Term 2 → Term 3, Mock 1 → Mock 2 → Mock 3, or Same-Term across 3 years).
+  - [x] Render Recharts line/area trajectory charts (Class Avg, Pass Rate, Mean Aggregate, Subject Trends) and clickable Student Trajectory breakdown.
+  - [x] Add unit tests for multi-term ordering and partial-cohort attendance across terms + verify `lint`, `tsc -b`, `test`.
 
 ---
 

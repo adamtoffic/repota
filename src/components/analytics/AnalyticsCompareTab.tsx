@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { CalendarRange, GitCompareArrows } from "lucide-react";
 import type { SchoolSettings, StudentRecord, TermSnapshotPayload } from "../../types";
 import { captureEvent } from "../../utils/analytics";
 import { stripDerivedStudentFields } from "../../utils/studentSanitizer";
@@ -13,18 +14,26 @@ import { TermHistoryPanel } from "../settings/TermHistoryPanel";
 import { CompareBaselineLoader } from "./compare/CompareBaselineLoader";
 import { CompareCohortSection } from "./compare/CompareCohortSection";
 import { CompareMetricsSection } from "./compare/CompareMetricsSection";
+import { MultiTermTrendsView } from "./compare/MultiTermTrendsView";
 import {
+  DEFAULT_MULTI_TERM_STATE,
   readBrowserFileText,
   sanitizeFilenamePart,
   type LoadedBaselineDataset,
   type LockedBaselineFile,
+  type MultiTermCompareState,
 } from "./compare/compareShared";
 
 export type { LoadedBaselineDataset };
+export type CompareViewMode = "head_to_head" | "multi_term";
 
 interface AnalyticsCompareTabProps {
   students: StudentRecord[];
   settings: SchoolSettings;
+  compareViewMode?: CompareViewMode;
+  onCompareViewModeChange?: (mode: CompareViewMode) => void;
+  multiTermState?: MultiTermCompareState;
+  onMultiTermStateChange?: Dispatch<SetStateAction<MultiTermCompareState>>;
   baseline: LoadedBaselineDataset | null;
   onSetBaseline: (next: LoadedBaselineDataset) => void;
   onClearBaseline: () => void;
@@ -42,6 +51,10 @@ interface AnalyticsCompareTabProps {
 export function AnalyticsCompareTab({
   students,
   settings,
+  compareViewMode,
+  onCompareViewModeChange,
+  multiTermState,
+  onMultiTermStateChange,
   baseline,
   onSetBaseline,
   onClearBaseline,
@@ -55,6 +68,14 @@ export function AnalyticsCompareTab({
   onIncludePendingChange,
   showToast,
 }: AnalyticsCompareTabProps) {
+  const [internalViewMode, setInternalViewMode] = useState<CompareViewMode>("head_to_head");
+  const [internalMultiTermState, setInternalMultiTermState] = useState<MultiTermCompareState>(
+    DEFAULT_MULTI_TERM_STATE,
+  );
+  const activeCompareViewMode = compareViewMode ?? internalViewMode;
+  const setCompareViewMode = onCompareViewModeChange ?? setInternalViewMode;
+  const activeMultiTermState = multiTermState ?? internalMultiTermState;
+  const setMultiTermState = onMultiTermStateChange ?? setInternalMultiTermState;
   const [lockedFile, setLockedFile] = useState<LockedBaselineFile | null>(null);
 
   const comparison = useMemo(() => {
@@ -198,47 +219,104 @@ export function AnalyticsCompareTab({
 
   return (
     <>
-      <TermHistoryPanel
-        variant="analytics"
-        activeBaselineSnapshotId={baseline?.snapshotId}
-        hasActiveBaseline={Boolean(baseline)}
-        onSelectSnapshot={handleSelectSnapshot}
-        onSnapshotDeleted={(deletedId) => {
-          if (baseline?.snapshotId === deletedId) {
-            handleClear();
-          }
-        }}
-      />
+      <div
+        data-no-print="true"
+        className="border-border bg-surface flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 shadow-xs print:hidden"
+      >
+        <div
+          role="group"
+          aria-label="Comparison view"
+          className="border-border bg-subtle inline-flex flex-wrap rounded-lg border p-0.5"
+        >
+          <button
+            type="button"
+            onClick={() => setCompareViewMode("head_to_head")}
+            aria-pressed={activeCompareViewMode === "head_to_head"}
+            data-record="true"
+            className={`inline-flex min-h-10 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-bold transition sm:min-h-0 ${
+              activeCompareViewMode === "head_to_head"
+                ? "bg-primary text-white shadow-xs"
+                : "text-secondary hover:text-main"
+            }`}
+          >
+            <GitCompareArrows className="h-3.5 w-3.5" />
+            <span>Head-to-Head (2 Terms)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCompareViewMode("multi_term")}
+            aria-pressed={activeCompareViewMode === "multi_term"}
+            data-record="true"
+            className={`inline-flex min-h-10 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-bold transition sm:min-h-0 ${
+              activeCompareViewMode === "multi_term"
+                ? "bg-primary text-white shadow-xs"
+                : "text-secondary hover:text-main"
+            }`}
+          >
+            <CalendarRange className="h-3.5 w-3.5" />
+            <span>Multi-Term Trends (3+ Terms)</span>
+          </button>
+        </div>
+        <p data-record="true" className="text-muted text-xs">
+          {activeCompareViewMode === "multi_term"
+            ? "Track 2–6 saved snapshots + current term chronologically"
+            : "Compare current class against one snapshot or .repota file"}
+        </p>
+      </div>
 
-      <CompareBaselineLoader
-        comparison={comparison}
-        baselineSourceKind={baseline?.sourceKind}
-        lockedFile={lockedFile}
-        excludeDemoStudents={excludeDemoStudents}
-        onFileSelected={handleFileSelected}
-        onLockedPasswordChange={(password) =>
-          setLockedFile((prev) => (prev ? { ...prev, password, error: undefined } : null))
-        }
-        onUnlockLockedFile={handleUnlockLockedFile}
-        onCancelLockedFile={() => setLockedFile(null)}
-        onClearBaseline={handleClear}
-        onExportComparisonCsv={handleExportComparisonCsv}
-        onModeOverrideChange={onModeOverrideChange}
-        onExcludeDemoChange={onExcludeDemoChange}
-      />
-
-      {comparison && baseline && (
+      {activeCompareViewMode === "multi_term" ? (
+        <MultiTermTrendsView
+          students={students}
+          settings={settings}
+          state={activeMultiTermState}
+          onStateChange={setMultiTermState}
+          showToast={showToast}
+        />
+      ) : (
         <>
-          <CompareMetricsSection comparison={comparison} />
-          <CompareCohortSection
-            key={baseline.loadId}
-            comparison={comparison}
-            manualPairs={manualPairs}
-            onManualPairsChange={onManualPairsChange}
-            includePendingStudents={includePendingStudents}
-            onIncludePendingChange={onIncludePendingChange}
-            showToast={showToast}
+          <TermHistoryPanel
+            variant="analytics"
+            activeBaselineSnapshotId={baseline?.snapshotId}
+            hasActiveBaseline={Boolean(baseline)}
+            onSelectSnapshot={handleSelectSnapshot}
+            onSnapshotDeleted={(deletedId) => {
+              if (baseline?.snapshotId === deletedId) {
+                handleClear();
+              }
+            }}
           />
+
+          <CompareBaselineLoader
+            comparison={comparison}
+            baselineSourceKind={baseline?.sourceKind}
+            lockedFile={lockedFile}
+            excludeDemoStudents={excludeDemoStudents}
+            onFileSelected={handleFileSelected}
+            onLockedPasswordChange={(password) =>
+              setLockedFile((prev) => (prev ? { ...prev, password, error: undefined } : null))
+            }
+            onUnlockLockedFile={handleUnlockLockedFile}
+            onCancelLockedFile={() => setLockedFile(null)}
+            onClearBaseline={handleClear}
+            onExportComparisonCsv={handleExportComparisonCsv}
+            onModeOverrideChange={onModeOverrideChange}
+            onExcludeDemoChange={onExcludeDemoChange}
+          />
+
+          {comparison && baseline && (
+            <>
+              <CompareMetricsSection comparison={comparison} />
+              <CompareCohortSection
+                key={baseline.loadId}
+                comparison={comparison}
+                manualPairs={manualPairs}
+                onManualPairsChange={onManualPairsChange}
+                includePendingStudents={includePendingStudents}
+                onIncludePendingChange={onIncludePendingChange}
+                showToast={showToast}
+              />
+            </>
+          )}
         </>
       )}
     </>
