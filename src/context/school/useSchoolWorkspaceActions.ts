@@ -3,6 +3,7 @@ import { DEFAULT_FACTORY_SETTINGS } from "../../constants/defaultSettings";
 import type { ToastType } from "../../hooks/useToast";
 import {
   DEFAULT_CLASS_ID,
+  parseTermSnapshotIndex,
   termSnapshotIndexSchema,
   workspaceIndexSchema,
 } from "../../schemas/workspaceSchema";
@@ -11,6 +12,7 @@ import type {
   LevelGroup,
   SchoolSettings,
   StudentRecord,
+  TermSnapshotMeta,
   WorkspaceIndex,
 } from "../../types";
 import { captureEvent } from "../../utils/analytics";
@@ -28,11 +30,21 @@ import { stripDerivedStudentFields } from "../../utils/studentSanitizer";
 import {
   buildTermSnapshot,
   deleteDemoTermSnapshots,
+  isDemoOnlyDataset,
   loadTermSnapshotIndex,
   notifySnapshotsUpdated,
   resolveSnapshotIndexKey,
   resolveSnapshotKey,
 } from "../../utils/termSnapshots";
+import {
+  applyClassRollover,
+  validateRolloverAcademicYear,
+  type TermRolloverClassSummary,
+  type TermRolloverOptions,
+  type TermRolloverResult,
+  type TermRolloverUndoClassState,
+  type TermRolloverUndoSnapshot,
+} from "../../utils/termRollover";
 import type {
   ApplySettingsScope,
   CreateClassOptions,
@@ -1724,6 +1736,426 @@ export function useSchoolWorkspaceActions({
     workspaceIndexRef,
   ]);
 
+  const rolloverTerms = useCallback(
+    async (options: TermRolloverOptions): Promise<TermRolloverResult> => {
+      const emptyFailure = (error: string): TermRolloverResult => ({
+        ok: false,
+        error,
+        rolledOverClasses: [],
+        savedSnapshotIds: [],
+        totalStudentsKept: 0,
+        totalStudentsExcluded: 0,
+      });
+
+      if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
+        return emptyFailure("Workspace is locked or storage persistence is paused.");
+      }
+      if (isSwitchingClassRef.current) {
+        return emptyFailure("Another workspace operation is in progress.");
+      }
+
+      const yearError = validateRolloverAcademicYear(options.targetAcademicYear);
+      if (yearError) {
+        showToastRef.current(yearError, "error");
+        return emptyFailure(yearError);
+      }
+
+      const activeId = activeClassIdRef.current;
+      const uniqueTargets = Array.from(new Set([activeId, ...options.targetClassIds]));
+      const currentIndex = workspaceIndexRef.current;
+      const classMetaById = new Map(currentIndex.classes.map((cls) => [cls.id, cls]));
+
+      for (const targetId of uniqueTargets) {
+        if (!classMetaById.has(targetId)) {
+          const msg = "One or more selected classes could not be found.";
+          showToastRef.current(msg, "error");
+          return emptyFailure(msg);
+        }
+      }
+
+      if (options.mode === "promote_class") {
+        if (uniqueTargets.length !== 1 || uniqueTargets[0] !== activeId) {
+          const msg = "Promote Class only supports the active class.";
+          showToastRef.current(msg, "error");
+          return emptyFailure(msg);
+        }
+        const trimmedTargetName = options.targetClassName?.trim() ?? "";
+        if (!trimmedTargetName) {
+          const msg = "Next class name is required for promotion.";
+          showToastRef.current(msg, "error");
+          return emptyFailure(msg);
+        }
+        if (trimmedTargetName.length > 50) {
+          const msg = "Class name must be 50 characters or fewer.";
+          showToastRef.current(msg, "error");
+          return emptyFailure(msg);
+        }
+      }
+
+      isSwitchingClassRef.current = true;
+      setIsSwitchingClass(true);
+
+      try {
+        runBeforeClassSwitchFlushers();
+        const flushed = await flushPendingWrites();
+        if (!flushed) {
+          const msg = "Could not save pending changes before rollover.";
+          showToastRef.current(msg, "error");
+          return emptyFailure(msg);
+        }
+
+        const snapshotIndexKey = resolveSnapshotIndexKey();
+        const existingSnapIndexRes = await loadFromStorageResult<unknown>(snapshotIndexKey);
+        if (existingSnapIndexRes.status === "error") {
+          const msg = "Could not read Term History index from storage.";
+          showToastRef.current(msg, "error");
+          return emptyFailure(msg);
+        }
+
+        let baseSnapshots: TermSnapshotMeta[] = [];
+        if (existingSnapIndexRes.status === "found") {
+          const parsedSnapIndex = parseTermSnapshotIndex(existingSnapIndexRes.value);
+          if (!parsedSnapIndex.success) {
+            const msg =
+              "Term History index in storage is invalid. Restore a backup or clear Term History before rolling over.";
+            showToastRef.current(msg, "error");
+            return emptyFailure(msg);
+          }
+          baseSnapshots = parsedSnapIndex.data.snapshots;
+        }
+
+        const loadedClassData: Array<{
+          classId: string;
+          meta: ClassWorkspaceMeta;
+          students: StudentRecord[];
+          settings: SchoolSettings;
+        }> = [];
+
+        for (const targetId of uniqueTargets) {
+          const meta = classMetaById.get(targetId)!;
+          let clsStudents: StudentRecord[] | null = null;
+          let clsSettings: SchoolSettings | null = null;
+
+          if (targetId === activeId) {
+            clsStudents = studentsRef.current;
+            clsSettings = settingsRef.current;
+          } else {
+            // Load full hydrated records (never read-only) so media-blobs refs stay intact on save
+            const [stuRes, cfgRes] = await Promise.all([
+              loadFromStorageResult<StudentRecord[]>(resolveClassStudentsStorageKey(targetId)),
+              loadFromStorageResult<SchoolSettings>(resolveClassSettingsStorageKey(targetId)),
+            ]);
+            if (stuRes.status === "error" || cfgRes.status === "error") {
+              const msg = `Could not load "${meta.name}" from storage before rollover.`;
+              showToastRef.current(msg, "error");
+              return emptyFailure(msg);
+            }
+            clsStudents =
+              stuRes.status === "found" ? parseHydratedStudentsValue(stuRes.value, true) : [];
+            clsSettings =
+              cfgRes.status === "found"
+                ? parseHydratedSettingsValue(cfgRes.value, "term rollover")
+                : DEFAULT_FACTORY_SETTINGS;
+          }
+
+          if (!clsStudents || !clsSettings) {
+            const msg = `Class "${meta.name}" has invalid data and cannot be rolled over.`;
+            showToastRef.current(msg, "error");
+            return emptyFailure(msg);
+          }
+
+          if (clsStudents.length === 0) {
+            const msg = `Add at least one student to "${meta.name}" before rolling over.`;
+            showToastRef.current(msg, "error");
+            return emptyFailure(msg);
+          }
+
+          if (isDemoOnlyDataset(clsStudents, meta.isDemo)) {
+            const msg = `Demo-only class "${meta.name}" cannot be rolled over. Clear demo data or add real students first.`;
+            showToastRef.current(msg, "error");
+            return emptyFailure(msg);
+          }
+
+          loadedClassData.push({
+            classId: targetId,
+            meta,
+            students: clsStudents,
+            settings: clsSettings,
+          });
+        }
+
+        const nowIso = new Date().toISOString();
+        const trimmedTargetYear = options.targetAcademicYear.trim();
+        const undoClasses: TermRolloverUndoClassState[] = [];
+        const savedSnapshotMetas: TermSnapshotMeta[] = [];
+        const savedSnapshotIds: string[] = [];
+        const rolledOverClasses: TermRolloverClassSummary[] = [];
+        const entries: Array<{ key: string; value: unknown }> = [];
+        const updatedMetaByClassId = new Map<string, ClassWorkspaceMeta>();
+
+        let nextActiveStudents = studentsRef.current;
+        let nextActiveSettings = settingsRef.current;
+        let totalStudentsKept = 0;
+        let totalStudentsExcluded = 0;
+
+        for (const item of loadedClassData) {
+          undoClasses.push({
+            classId: item.classId,
+            students: structuredClone(item.students),
+            settings: structuredClone(item.settings),
+          });
+
+          const { meta: snapMeta, payload: snapPayload } = buildTermSnapshot({
+            students: item.students,
+            settings: item.settings,
+            classId: item.classId,
+            ...(item.classId === activeId && options.activeSnapshotLabel?.trim()
+              ? { label: options.activeSnapshotLabel.trim() }
+              : {}),
+            source: "rollover",
+            nowIso,
+          });
+
+          savedSnapshotMetas.push(snapMeta);
+          savedSnapshotIds.push(snapMeta.id);
+          entries.push({ key: resolveSnapshotKey(snapMeta.id), value: snapPayload });
+
+          const rolled = applyClassRollover({
+            students: item.students,
+            settings: item.settings,
+            mode: options.mode,
+            targetTerm: options.targetTerm,
+            targetAcademicYear: trimmedTargetYear,
+            targetClassName: item.classId === activeId ? options.targetClassName : undefined,
+            nextTermStarts: options.nextTermStarts,
+            excludeRepeated: options.excludeRepeated,
+            excludeWithdrawn: options.excludeWithdrawn,
+            carryForwardFeeArrears: options.carryForwardFeeArrears ?? true,
+          });
+
+          entries.push(
+            { key: resolveClassStudentsStorageKey(item.classId), value: rolled.nextStudents },
+            { key: resolveClassSettingsStorageKey(item.classId), value: rolled.nextSettings },
+          );
+
+          updatedMetaByClassId.set(
+            item.classId,
+            syncClassMetaFromData(item.meta, rolled.nextSettings, rolled.nextStudents.length, nowIso),
+          );
+
+          if (item.classId === activeId) {
+            nextActiveStudents = rolled.nextStudents;
+            nextActiveSettings = rolled.nextSettings;
+          }
+
+          totalStudentsKept += rolled.keptCount;
+          totalStudentsExcluded += rolled.excludedCount;
+
+          rolledOverClasses.push({
+            classId: item.classId,
+            previousName: item.settings.className?.trim() || item.meta.name,
+            nextName: rolled.nextSettings.className?.trim() || item.meta.name,
+            previousTerm: item.settings.term,
+            nextTerm: rolled.nextSettings.term,
+            previousAcademicYear: item.settings.academicYear,
+            nextAcademicYear: rolled.nextSettings.academicYear,
+            studentsKept: rolled.keptCount,
+            studentsExcluded: rolled.excludedCount,
+            snapshotId: snapMeta.id,
+          });
+        }
+
+        const createdIdSet = new Set(savedSnapshotIds);
+        const nextSnapIndex = termSnapshotIndexSchema.parse({
+          version: 1,
+          snapshots: [
+            ...savedSnapshotMetas,
+            ...baseSnapshots.filter((snap) => !createdIdSet.has(snap.id)),
+          ],
+          updatedAt: nowIso,
+        });
+
+        const nextWorkspaceIndex = workspaceIndexSchema.parse({
+          ...currentIndex,
+          classes: currentIndex.classes.map((cls) => updatedMetaByClassId.get(cls.id) ?? cls),
+          updatedAt: nowIso,
+        });
+
+        entries.push(
+          { key: snapshotIndexKey, value: nextSnapIndex },
+          { key: getWorkspaceIndexStorageKey(), value: nextWorkspaceIndex },
+        );
+
+        const saved = await saveEntriesToStorage(entries);
+        if (!saved) {
+          const msg = "Could not complete rollover. Check device storage.";
+          showToastRef.current(msg, "error");
+          return emptyFailure(msg);
+        }
+
+        const undoSnapshot: TermRolloverUndoSnapshot = {
+          activeClassId: activeId,
+          workspaceIndex: structuredClone(currentIndex),
+          classes: undoClasses,
+          createdSnapshotIds: [...savedSnapshotIds],
+        };
+
+        notifySnapshotsUpdated();
+        applyActiveClassState(activeId, nextActiveStudents, nextActiveSettings, nextWorkspaceIndex);
+        createBackupHeartbeat();
+        setLastSaved(new Date());
+
+        return {
+          ok: true,
+          rolledOverClasses,
+          savedSnapshotIds,
+          totalStudentsKept,
+          totalStudentsExcluded,
+          undoSnapshot,
+        };
+      } catch (err) {
+        if (err instanceof Error && err.name === "StorageBatchRollbackError") {
+          markIncompleteRollback();
+        }
+        console.error("rolloverTerms failed:", err);
+        const msg = err instanceof Error ? err.message : "Could not complete term rollover.";
+        showToastRef.current(msg, "error");
+        return emptyFailure(msg);
+      } finally {
+        isSwitchingClassRef.current = false;
+        setIsSwitchingClass(false);
+      }
+    },
+    [
+      activeClassIdRef,
+      applyActiveClassState,
+      flushPendingWrites,
+      isDataLoaded,
+      isLockedRef,
+      isSwitchingClassRef,
+      markIncompleteRollback,
+      persistenceSuspendedRef,
+      runBeforeClassSwitchFlushers,
+      setIsSwitchingClass,
+      setLastSaved,
+      settingsRef,
+      showToastRef,
+      studentsRef,
+      workspaceIndexRef,
+    ],
+  );
+
+  const undoTermRollover = useCallback(
+    async (undoSnapshot: TermRolloverUndoSnapshot): Promise<boolean> => {
+      if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
+        return false;
+      }
+      if (isSwitchingClassRef.current) {
+        return false;
+      }
+
+      isSwitchingClassRef.current = true;
+      setIsSwitchingClass(true);
+
+      try {
+        runBeforeClassSwitchFlushers();
+        const flushed = await flushPendingWrites();
+        if (!flushed) {
+          showToastRef.current("Could not save pending changes before undoing rollover.", "error");
+          return false;
+        }
+
+        const snapshotIndexKey = resolveSnapshotIndexKey();
+        const existingSnapIndexRes = await loadFromStorageResult<unknown>(snapshotIndexKey);
+        if (existingSnapIndexRes.status === "error") {
+          showToastRef.current("Could not read Term History index to undo rollover.", "error");
+          return false;
+        }
+
+        const createdIdSet = new Set(undoSnapshot.createdSnapshotIds);
+        const entries: Array<{ key: string; value: unknown }> = [];
+
+        if (existingSnapIndexRes.status === "found") {
+          const parsedSnapIndex = parseTermSnapshotIndex(existingSnapIndexRes.value);
+          if (parsedSnapIndex.success) {
+            const nextSnapIndex = termSnapshotIndexSchema.parse({
+              version: 1,
+              snapshots: parsedSnapIndex.data.snapshots.filter((s) => !createdIdSet.has(s.id)),
+              updatedAt: new Date().toISOString(),
+            });
+            entries.push({ key: snapshotIndexKey, value: nextSnapIndex });
+          }
+        }
+
+        for (const clsState of undoSnapshot.classes) {
+          entries.push(
+            { key: resolveClassStudentsStorageKey(clsState.classId), value: clsState.students },
+            { key: resolveClassSettingsStorageKey(clsState.classId), value: clsState.settings },
+          );
+        }
+
+        const validatedWorkspaceIndex = workspaceIndexSchema.parse(undoSnapshot.workspaceIndex);
+        entries.push({ key: getWorkspaceIndexStorageKey(), value: validatedWorkspaceIndex });
+
+        const saved = await saveEntriesToStorage(entries);
+        if (!saved) {
+          showToastRef.current("Could not undo rollover. Check device storage.", "error");
+          return false;
+        }
+
+        if (
+          Object.prototype.hasOwnProperty.call(idbStorageApi, "deleteFromStorage") &&
+          typeof idbStorageApi.deleteFromStorage === "function"
+        ) {
+          for (const snapId of undoSnapshot.createdSnapshotIds) {
+            await idbStorageApi.deleteFromStorage(resolveSnapshotKey(snapId));
+          }
+        }
+
+        const activeUndo =
+          undoSnapshot.classes.find((item) => item.classId === undoSnapshot.activeClassId) ??
+          undoSnapshot.classes[0];
+        if (activeUndo) {
+          applyActiveClassState(
+            undoSnapshot.activeClassId,
+            activeUndo.students,
+            activeUndo.settings,
+            validatedWorkspaceIndex,
+          );
+        }
+
+        notifySnapshotsUpdated();
+        createBackupHeartbeat();
+        setLastSaved(new Date());
+        showToastRef.current("Rollover undone — previous term restored.", "info");
+        return true;
+      } catch (err) {
+        if (err instanceof Error && err.name === "StorageBatchRollbackError") {
+          markIncompleteRollback();
+        }
+        console.error("undoTermRollover failed:", err);
+        showToastRef.current("Could not undo rollover. Please try again.", "error");
+        return false;
+      } finally {
+        isSwitchingClassRef.current = false;
+        setIsSwitchingClass(false);
+      }
+    },
+    [
+      applyActiveClassState,
+      flushPendingWrites,
+      isDataLoaded,
+      isLockedRef,
+      isSwitchingClassRef,
+      markIncompleteRollback,
+      persistenceSuspendedRef,
+      runBeforeClassSwitchFlushers,
+      setIsSwitchingClass,
+      setLastSaved,
+      showToastRef,
+    ],
+  );
+
   return {
     applyActiveClassState,
     switchClass,
@@ -1736,5 +2168,7 @@ export function useSchoolWorkspaceActions({
     saveLevelGroup,
     deleteLevelGroup,
     loadMultiClassDemo,
+    rolloverTerms,
+    undoTermRollover,
   };
 }

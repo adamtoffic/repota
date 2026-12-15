@@ -949,6 +949,8 @@ export function useSchoolStorageLifecycle({
     saveLevelGroup,
     deleteLevelGroup,
     loadMultiClassDemo,
+    rolloverTerms,
+    undoTermRollover,
   } = useSchoolWorkspaceActions({
     isDataLoaded,
     isLockedRef,
@@ -1272,6 +1274,8 @@ export function useSchoolStorageLifecycle({
     saveLevelGroup,
     deleteLevelGroup,
     loadMultiClassDemo,
+    rolloverTerms,
+    undoTermRollover,
     registerBeforeClassSwitchFlush,
     getActiveClassId,
     resetAllAppData,
