@@ -1,5 +1,14 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Download, FolderCog, Layers, Plus, Printer } from "lucide-react";
+import { Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  CalendarClock,
+  Check,
+  ChevronDown,
+  Download,
+  FolderCog,
+  Layers,
+  Plus,
+  Printer,
+} from "lucide-react";
 import type { SchoolWorkspaceType } from "../../context/SchoolContextDefinition";
 import { useLevelGroupActions } from "../../hooks/useLevelGroupActions";
 import {
@@ -8,9 +17,16 @@ import {
   useSchoolSettings,
   useSchoolStudents,
 } from "../../hooks/useSchoolData";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { ConfirmModal } from "../ConfirmModal";
 import { LevelGroupModal } from "./LevelGroupModal";
 import { ManageClassesModal } from "./ManageClassesModal";
+
+const TermRolloverModal = lazyWithRetry(() =>
+  import("../TermRolloverModal").then((module) => ({
+    default: module.TermRolloverModal,
+  })),
+);
 
 interface ClassSwitcherProps {
   variant: "sidebar" | "mobile-header";
@@ -55,6 +71,7 @@ function ClassSwitcherInner({
     view: "list" | "create";
   }>({ open: false, view: "list" });
   const [showLevelGroupModal, setShowLevelGroupModal] = useState(false);
+  const [showTermRolloverModal, setShowTermRolloverModal] = useState(false);
 
   const {
     activeLevelGroup,
@@ -288,6 +305,18 @@ function ClassSwitcherInner({
               <Layers className="h-3.5 w-3.5 shrink-0" />
               <span>Level Groups</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false);
+                setShowTermRolloverModal(true);
+              }}
+              className="text-secondary hover:bg-subtle hover:text-main flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+              data-record="true"
+            >
+              <CalendarClock className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+              <span>End-of-Term Rollover</span>
+            </button>
           </div>
         </div>
       )}
@@ -302,6 +331,15 @@ function ClassSwitcherInner({
         isOpen={showLevelGroupModal}
         onClose={() => setShowLevelGroupModal(false)}
       />
+
+      {showTermRolloverModal && (
+        <Suspense fallback={null}>
+          <TermRolloverModal
+            isOpen={showTermRolloverModal}
+            onClose={() => setShowTermRolloverModal(false)}
+          />
+        </Suspense>
+      )}
 
       <ConfirmModal
         isOpen={Boolean(pendingWarningConfirm)}

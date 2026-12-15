@@ -55,6 +55,11 @@ const BulkPromotionModal = lazyWithRetry(() =>
     default: module.BulkPromotionModal,
   })),
 );
+const TermRolloverModal = lazyWithRetry(() =>
+  import("../components/TermRolloverModal").then((module) => ({
+    default: module.TermRolloverModal,
+  })),
+);
 import { useToast } from "../hooks/useToast";
 
 import { triggerHaptic } from "../utils/iosInteraction";
@@ -120,6 +125,7 @@ export function Dashboard() {
   }>({});
   const [showBulkAttendanceModal, setShowBulkAttendanceModal] = useState(false);
   const [showBulkPromotionModal, setShowBulkPromotionModal] = useState(false);
+  const [showTermRolloverModal, setShowTermRolloverModal] = useState(false);
   const [remarksProgress, setRemarksProgress] = useState<{
     isOpen: boolean;
     current: number;
@@ -709,6 +715,7 @@ export function Dashboard() {
               onBulkPromotion={() => setShowBulkPromotionModal(true)}
               onDeletePending={() => setConfirmCleanModal(true)}
               onAutoRemarks={handleAutoRemarksAction}
+              onTermRollover={() => setShowTermRolloverModal(true)}
               onClearScores={() => setConfirmClearScoresModal(true)}
               onExportStudentList={() => {
                 // Export simple student names list as text file
@@ -936,6 +943,16 @@ export function Dashboard() {
           <BulkPromotionModal
             isOpen={showBulkPromotionModal}
             onClose={() => setShowBulkPromotionModal(false)}
+          />
+        </Suspense>
+      )}
+
+      {/* ✅ END-OF-TERM ROLLOVER WIZARD */}
+      {showTermRolloverModal && (
+        <Suspense fallback={null}>
+          <TermRolloverModal
+            isOpen={showTermRolloverModal}
+            onClose={() => setShowTermRolloverModal(false)}
           />
         </Suspense>
       )}
