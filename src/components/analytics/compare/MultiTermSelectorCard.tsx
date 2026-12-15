@@ -1,8 +1,12 @@
 import { useMemo, useState } from "react";
 import {
+  AlertTriangle,
+  Archive,
   ArrowRight,
   CalendarRange,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   FileSpreadsheet,
   Info,
   Sparkles,
@@ -25,11 +29,13 @@ interface MultiTermSelectorCardProps {
   selectedSnapshotIds: string[];
   includeCurrentTerm: boolean;
   isLoadingPayloads: boolean;
+  failedSnapshotLabels?: string[];
   excludeDemoStudents: boolean;
   result: MultiTermTrajectoryResult | null;
   onToggleSnapshot: (snapshotId: string) => void;
   onSelectLatestForClass: () => void;
   onClearSelection: () => void;
+  onDeselectUnavailable?: () => void;
   onToggleIncludeCurrent: (include: boolean) => void;
   onModeOverrideChange: (mode: ComparisonMode) => void;
   onExcludeDemoChange: (exclude: boolean) => void;
@@ -45,17 +51,31 @@ export function MultiTermSelectorCard({
   selectedSnapshotIds,
   includeCurrentTerm,
   isLoadingPayloads,
+  failedSnapshotLabels = [],
   excludeDemoStudents,
   result,
   onToggleSnapshot,
   onSelectLatestForClass,
   onClearSelection,
+  onDeselectUnavailable,
   onToggleIncludeCurrent,
   onModeOverrideChange,
   onExcludeDemoChange,
   onExportCsv,
 }: MultiTermSelectorCardProps) {
   const [scopeFilter, setScopeFilter] = useState<"all" | "this_class">("all");
+  const [managerExpandedOverride, setManagerExpandedOverride] = useState<boolean | null>(null);
+
+  const classRelevantCount = useMemo(
+    () =>
+      activeClassId
+        ? snapshots.filter((s) => s.classId === activeClassId).length
+        : snapshots.length,
+    [activeClassId, snapshots],
+  );
+  const shouldAutoExpandManager =
+    !isLoadingIndex && (snapshots.length < 2 || classRelevantCount < 2);
+  const isManagerExpanded = managerExpandedOverride ?? shouldAutoExpandManager;
 
   const hasOtherClassSnapshots = useMemo(
     () => Boolean(activeClassId && snapshots.some((s) => s.classId !== activeClassId)),
@@ -95,18 +115,35 @@ export function MultiTermSelectorCard({
             </div>
           </div>
 
-          {result && (
+          <div data-no-print="true" className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              data-no-print="true"
-              onClick={onExportCsv}
+              onClick={() => setManagerExpandedOverride(!isManagerExpanded)}
+              aria-expanded={isManagerExpanded}
               data-record="true"
-              className="bg-primary hover:bg-primary/90 inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold text-white shadow-xs transition sm:min-h-0"
+              className="border-border-strong bg-surface text-secondary hover:bg-subtle inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition sm:min-h-0"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              <span>Export Trends CSV</span>
+              <Archive className="h-3.5 w-3.5" />
+              <span>{isManagerExpanded ? "Hide Snapshot Manager" : "Manage / Import Snapshots"}</span>
+              {isManagerExpanded ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
             </button>
-          )}
+            {result && (
+              <button
+                type="button"
+                data-no-print="true"
+                onClick={onExportCsv}
+                data-record="true"
+                className="bg-primary hover:bg-primary/90 inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold text-white shadow-xs transition sm:min-h-0"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span>Export Trends CSV</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Include Current Term + Quick Actions */}
@@ -286,11 +323,39 @@ export function MultiTermSelectorCard({
           </div>
         )}
 
-        {/* Minimum-checkpoint / 2-checkpoint guidance */}
+        {/* Minimum-checkpoint / failed-load / 2-checkpoint guidance */}
         {isLoadingPayloads && (
           <p data-record="true" className="text-muted text-xs">
             Loading selected snapshot data...
           </p>
+        )}
+
+        {failedSnapshotLabels.length > 0 && (
+          <div
+            role="alert"
+            className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                <span data-record="true">
+                  Could not read {failedSnapshotLabels.length} selected snapshot
+                  {failedSnapshotLabels.length === 1 ? "" : "s"} from storage:
+                </span>{" "}
+                {failedSnapshotLabels.join(", ")}.
+              </span>
+            </div>
+            {onDeselectUnavailable && (
+              <button
+                type="button"
+                onClick={onDeselectUnavailable}
+                data-record="true"
+                className="border-amber-300 bg-white/80 text-amber-900 hover:bg-white shrink-0 rounded-lg border px-2.5 py-1 text-xs font-bold dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-100"
+              >
+                Deselect unavailable
+              </button>
+            )}
+          </div>
         )}
 
         {!isLoadingIndex && snapshots.length > 0 && totalSelectedCount < 2 && (
@@ -372,8 +437,8 @@ export function MultiTermSelectorCard({
         )}
       </Card>
 
-      {/* Inline Snapshot Manager when user needs to save/import snapshots */}
-      {snapshots.length < 2 && <TermHistoryPanel variant="analytics" />}
+      {/* Collapsible Snapshot Manager */}
+      {isManagerExpanded && <TermHistoryPanel variant="analytics" />}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { CalendarRange, GitCompareArrows } from "lucide-react";
 import type { SchoolSettings, StudentRecord, TermSnapshotPayload } from "../../types";
 import { captureEvent } from "../../utils/analytics";
@@ -16,10 +16,12 @@ import { CompareCohortSection } from "./compare/CompareCohortSection";
 import { CompareMetricsSection } from "./compare/CompareMetricsSection";
 import { MultiTermTrendsView } from "./compare/MultiTermTrendsView";
 import {
+  DEFAULT_MULTI_TERM_STATE,
   readBrowserFileText,
   sanitizeFilenamePart,
   type LoadedBaselineDataset,
   type LockedBaselineFile,
+  type MultiTermCompareState,
 } from "./compare/compareShared";
 
 export type { LoadedBaselineDataset };
@@ -30,6 +32,8 @@ interface AnalyticsCompareTabProps {
   settings: SchoolSettings;
   compareViewMode?: CompareViewMode;
   onCompareViewModeChange?: (mode: CompareViewMode) => void;
+  multiTermState?: MultiTermCompareState;
+  onMultiTermStateChange?: Dispatch<SetStateAction<MultiTermCompareState>>;
   baseline: LoadedBaselineDataset | null;
   onSetBaseline: (next: LoadedBaselineDataset) => void;
   onClearBaseline: () => void;
@@ -49,6 +53,8 @@ export function AnalyticsCompareTab({
   settings,
   compareViewMode,
   onCompareViewModeChange,
+  multiTermState,
+  onMultiTermStateChange,
   baseline,
   onSetBaseline,
   onClearBaseline,
@@ -63,8 +69,13 @@ export function AnalyticsCompareTab({
   showToast,
 }: AnalyticsCompareTabProps) {
   const [internalViewMode, setInternalViewMode] = useState<CompareViewMode>("head_to_head");
+  const [internalMultiTermState, setInternalMultiTermState] = useState<MultiTermCompareState>(
+    DEFAULT_MULTI_TERM_STATE,
+  );
   const activeCompareViewMode = compareViewMode ?? internalViewMode;
   const setCompareViewMode = onCompareViewModeChange ?? setInternalViewMode;
+  const activeMultiTermState = multiTermState ?? internalMultiTermState;
+  const setMultiTermState = onMultiTermStateChange ?? setInternalMultiTermState;
   const [lockedFile, setLockedFile] = useState<LockedBaselineFile | null>(null);
 
   const comparison = useMemo(() => {
@@ -254,7 +265,13 @@ export function AnalyticsCompareTab({
       </div>
 
       {activeCompareViewMode === "multi_term" ? (
-        <MultiTermTrendsView students={students} settings={settings} showToast={showToast} />
+        <MultiTermTrendsView
+          students={students}
+          settings={settings}
+          state={activeMultiTermState}
+          onStateChange={setMultiTermState}
+          showToast={showToast}
+        />
       ) : (
         <>
           <TermHistoryPanel

@@ -103,9 +103,14 @@ export function MultiTermOverviewSection({ result }: MultiTermOverviewSectionPro
   const gradedSeries = result.classOverviewSeries.filter((p) => p.averageScore !== null);
   const firstPoint = gradedSeries[0] ?? null;
   const latestPoint = gradedSeries[gradedSeries.length - 1] ?? null;
-  const hasAggregatePoints =
-    result.supportsAggregateTrend &&
-    result.classOverviewSeries.some((p) => p.meanAggregate !== null);
+  const aggSeries = result.classOverviewSeries.filter((p) => p.meanAggregate !== null);
+  const firstAggPoint = aggSeries[0] ?? null;
+  const latestAggPoint = aggSeries[aggSeries.length - 1] ?? null;
+  const hasAggregatePoints = result.supportsAggregateTrend && aggSeries.length > 0;
+  const aggValues = aggSeries.map((p) => p.meanAggregate!);
+  const aggYMin = aggValues.length > 0 ? Math.max(6, Math.floor(Math.min(...aggValues) - 2)) : 6;
+  const aggYMax =
+    aggValues.length > 0 ? Math.max(aggYMin + 2, Math.ceil(Math.max(...aggValues) + 2)) : 36;
 
   return (
     <div className="space-y-4">
@@ -206,18 +211,18 @@ export function MultiTermOverviewSection({ result }: MultiTermOverviewSectionPro
           </div>
           <p className="text-main text-2xl font-black tabular-nums">
             {result.supportsAggregateTrend &&
-            latestPoint?.meanAggregate !== null &&
-            latestPoint?.meanAggregate !== undefined
-              ? latestPoint.meanAggregate.toFixed(1)
+            latestAggPoint?.meanAggregate !== null &&
+            latestAggPoint?.meanAggregate !== undefined
+              ? latestAggPoint.meanAggregate.toFixed(1)
               : "N/A"}
           </p>
           <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
             <span className="text-muted tabular-nums">
               {result.supportsAggregateTrend &&
-              firstPoint?.meanAggregate !== null &&
-              firstPoint?.meanAggregate !== undefined &&
-              firstPoint !== latestPoint
-                ? `${firstPoint.shortLabel}: ${firstPoint.meanAggregate.toFixed(1)}`
+              firstAggPoint?.meanAggregate !== null &&
+              firstAggPoint?.meanAggregate !== undefined &&
+              firstAggPoint !== latestAggPoint
+                ? `${firstAggPoint.shortLabel}: ${firstAggPoint.meanAggregate.toFixed(1)}`
                 : "Lower is stronger"}
             </span>
             <DeltaBadge
@@ -335,7 +340,8 @@ export function MultiTermOverviewSection({ result }: MultiTermOverviewSectionPro
                   />
                   <YAxis
                     reversed={true}
-                    domain={["dataMin - 2", "dataMax + 2"]}
+                    domain={[aggYMin, aggYMax]}
+                    allowDecimals={false}
                     tick={{ fill: chartColors.axis, fontSize: 11 }}
                     tickLine={false}
                     axisLine={false}

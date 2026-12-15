@@ -102,11 +102,51 @@ export function MultiTermStudentSection({
 
   const parsedSource = decodeStudentRef(sourceRef);
   const targetOptions = useMemo(() => {
-    if (!parsedSource) return result.singleCheckpointStudents;
-    return result.singleCheckpointStudents.filter(
-      (s) => s.checkpointId !== parsedSource.checkpointId,
+    if (!parsedSource) return [];
+    const singleTargets = result.singleCheckpointStudents
+      .filter((s) => s.checkpointId !== parsedSource.checkpointId)
+      .map((s) => ({
+        value: encodeStudentRef(s.checkpointId, s.id),
+        label: `[${s.checkpointShortLabel}] ${s.name}${s.averageScore !== null ? ` (${s.averageScore}%)` : ""}`,
+      }));
+
+    const trackTargets = result.studentTrajectories
+      .filter((track) => {
+        if (!track.hasAttendanceGaps) return false;
+        const pointInSourceCp = track.points.find(
+          (p) => p.checkpointId === parsedSource.checkpointId,
+        );
+        return Boolean(pointInSourceCp && !pointInSourceCp.present);
+      })
+      .map((track) => {
+        const presentPoints = track.points.filter((p) => p.present && p.studentId);
+        const anchor = presentPoints[0];
+        if (!anchor || !anchor.studentId) return null;
+        const termList = presentPoints.map((p) => p.shortLabel).join(", ");
+        return {
+          value: encodeStudentRef(anchor.checkpointId, anchor.studentId),
+          label: `[Trajectory: ${termList}] ${track.name}`,
+        };
+      })
+      .filter((item): item is { value: string; label: string } => item !== null);
+
+    return [...singleTargets, ...trackTargets];
+  }, [parsedSource, result.singleCheckpointStudents, result.studentTrajectories]);
+
+  const canPairAnyStudent = useMemo(() => {
+    if (result.singleCheckpointStudents.length === 0) return false;
+    if (result.singleCheckpointStudents.length >= 2) {
+      const uniqueCps = new Set(result.singleCheckpointStudents.map((s) => s.checkpointId));
+      if (uniqueCps.size >= 2) return true;
+    }
+    return result.singleCheckpointStudents.some((single) =>
+      result.studentTrajectories.some((track) => {
+        if (!track.hasAttendanceGaps) return false;
+        const pt = track.points.find((p) => p.checkpointId === single.checkpointId);
+        return Boolean(pt && !pt.present);
+      }),
     );
-  }, [parsedSource, result.singleCheckpointStudents]);
+  }, [result.singleCheckpointStudents, result.studentTrajectories]);
 
   if (result.effectiveMode !== "longitudinal" || !cohortSummary) {
     return null;
@@ -148,11 +188,19 @@ export function MultiTermStudentSection({
     showToast("Students linked across checkpoints.", "success");
   };
 
-  const handleRemoveLink = (index: number) => {
-    onManualLinksChange(manualLinks.filter((_, i) => i !== index));
+  const handleRemoveLink = (targetLink: MultiTermManualLink) => {
+    onManualLinksChange(
+      manualLinks.filter(
+        (item) =>
+          !(
+            item.sourceCheckpointId === targetLink.sourceCheckpointId &&
+            item.sourceStudentId === targetLink.sourceStudentId &&
+            item.targetCheckpointId === targetLink.targetCheckpointId &&
+            item.targetStudentId === targetLink.targetStudentId
+          ),
+      ),
+    );
   };
-
-  const labelByCheckpointId = new Map(result.checkpoints.map((cp) => [cp.id, cp.shortLabel]));
 
   return (
     <div className="space-y-4">
@@ -429,25 +477,25 @@ export function MultiTermStudentSection({
 
           {showUnmatchedPanel && (
             <div className="border-border space-y-4 border-t pt-3">
-              {manualLinks.length > 0 && (
+              {result.resolvedManualLinks.length > 0 && (
                 <div className="space-y-2">
                   <p data-record="true" className="text-secondary text-xs font-bold">
                     Manual Links
                   </p>
                   <div className="space-y-1.5">
-                    {manualLinks.map((link, idx) => (
+                    {result.resolvedManualLinks.map((resolved) => (
                       <div
-                        key={`${link.sourceCheckpointId}:${link.sourceStudentId}:${link.targetCheckpointId}:${link.targetStudentId}`}
+                        key={`${resolved.link.sourceCheckpointId}:${resolved.link.sourceStudentId}:${resolved.link.targetCheckpointId}:${resolved.link.targetStudentId}`}
                         className="border-border bg-subtle/40 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
                       >
                         <span className="text-main font-semibold">
-                          {labelByCheckpointId.get(link.sourceCheckpointId) ?? "Checkpoint"} &harr;{" "}
-                          {labelByCheckpointId.get(link.targetCheckpointId) ?? "Checkpoint"}
+                          [{resolved.sourceCheckpointShortLabel}] {resolved.sourceName} &harr; [
+                          {resolved.targetCheckpointShortLabel}] {resolved.targetName}
                         </span>
                         <button
                           type="button"
                           data-no-print="true"
-                          onClick={() => handleRemoveLink(idx)}
+                          onClick={() => handleRemoveLink(resolved.link)}
                           data-record="true"
                           className="inline-flex min-h-9 items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700 hover:bg-red-100 sm:min-h-0 dark:border-red-800/70 dark:bg-red-950/50 dark:text-red-300"
                         >
@@ -460,17 +508,17 @@ export function MultiTermStudentSection({
                 </div>
               )}
 
-              {result.singleCheckpointStudents.length >= 2 && (
+              {canPairAnyStudent && (
                 <div
                   data-no-print="true"
                   className="border-border bg-subtle/40 space-y-2.5 rounded-xl border p-3"
                 >
                   <p data-record="true" className="text-main text-xs font-bold">
-                    Link the same student across different checkpoints
+                    Link an unmatched student with another checkpoint or existing trajectory
                   </p>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <select
-                      aria-label="Select earlier unmatched student"
+                      aria-label="Select unmatched student"
                       value={sourceRef}
                       onChange={(e) => {
                         setSourceRef(e.target.value);
@@ -478,7 +526,7 @@ export function MultiTermStudentSection({
                       }}
                       className="border-border-strong bg-input text-main rounded-lg border px-2.5 py-2 text-base sm:py-1.5 sm:text-xs"
                     >
-                      <option value="">Select first student...</option>
+                      <option value="">Select unmatched student...</option>
                       {result.singleCheckpointStudents.map((s) => (
                         <option
                           key={encodeStudentRef(s.checkpointId, s.id)}
@@ -490,20 +538,16 @@ export function MultiTermStudentSection({
                       ))}
                     </select>
                     <select
-                      aria-label="Select matching student from another checkpoint"
+                      aria-label="Select matching student or trajectory"
                       value={targetRef}
                       onChange={(e) => setTargetRef(e.target.value)}
                       disabled={!sourceRef}
                       className="border-border-strong bg-input text-main rounded-lg border px-2.5 py-2 text-base disabled:opacity-60 sm:py-1.5 sm:text-xs"
                     >
-                      <option value="">Select second student...</option>
-                      {targetOptions.map((s) => (
-                        <option
-                          key={encodeStudentRef(s.checkpointId, s.id)}
-                          value={encodeStudentRef(s.checkpointId, s.id)}
-                        >
-                          [{s.checkpointShortLabel}] {s.name}
-                          {s.averageScore !== null ? ` (${s.averageScore}%)` : ""}
+                      <option value="">Select matching student or track...</option>
+                      {targetOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
                         </option>
                       ))}
                     </select>

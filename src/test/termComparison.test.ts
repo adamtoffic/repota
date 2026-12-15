@@ -811,7 +811,7 @@ describe("multiTermTrajectory", () => {
 
     const kwame = result.studentTrajectories.find((s) => s.name === "Kwame Mensah")!;
     expect(kwame.points.map((p) => p.averageScore)).toEqual([55, 65, 75]);
-    expect(kwame.matchMethods).toEqual(["name_tokens_gender", "name_tokens_gender"]);
+    expect(kwame.matchMethods).toEqual(["name_tokens_gender", "name_gender"]);
 
     // Homonyms disambiguated cleanly by DOB across all 3 terms
     const abenas = result.studentTrajectories.filter((s) => s.name === "Abena Osei");
@@ -1035,5 +1035,96 @@ describe("multiTermTrajectory", () => {
     expect(mixedLevels.supportsAggregateTrend).toBe(false);
     expect(mixedLevels.warnings.some((w) => w.code === "DIFFERENT_SCHOOL_LEVEL")).toBe(true);
     expect(mixedLevels.overallDeltas.meanAggregate).toBeNull();
+  });
+
+  it("orders unnamed active MOCK checkpoint after numbered mocks as 'Current Mock' and resolves manual link names across multi-member tracks", () => {
+    const mockResult = buildMultiTermTrajectory([
+      {
+        id: "m-curr",
+        sourceKind: "current",
+        settings: makeSettings({
+          academicYear: "2025/2026",
+          term: "First Term",
+          examType: "MOCK",
+          classScoreMax: 0,
+          examScoreMax: 100,
+        }),
+        students: [makeStudent("s1", "Ama Serwaa", makeFullScores(82))],
+      },
+      {
+        id: "m2",
+        label: "Mock 2 • Second Term • 2025/2026",
+        sourceKind: "snapshot",
+        settings: makeSettings({
+          academicYear: "2025/2026",
+          term: "Second Term",
+          examType: "MOCK",
+          classScoreMax: 0,
+          examScoreMax: 100,
+        }),
+        students: [makeStudent("s1", "Ama Serwaa", makeFullScores(74))],
+      },
+      {
+        id: "m1",
+        label: "Mock 1 • First Term • 2025/2026",
+        sourceKind: "snapshot",
+        settings: makeSettings({
+          academicYear: "2025/2026",
+          term: "First Term",
+          examType: "MOCK",
+          classScoreMax: 0,
+          examScoreMax: 100,
+        }),
+        students: [makeStudent("s1", "Ama Serwaa", makeFullScores(65))],
+      },
+    ]);
+
+    expect(mockResult.checkpoints.map((c) => c.id)).toEqual(["m1", "m2", "m-curr"]);
+    expect(mockResult.checkpoints.map((c) => c.shortLabel)).toEqual([
+      "Mock 1",
+      "Mock 2",
+      "Current Mock",
+    ]);
+
+    // Attaching an unmatched Term 3 student into an existing Term 1-2 track AND matching Term 2-only renamed member
+    const linked = buildMultiTermTrajectory(
+      [
+        {
+          id: "t1",
+          sourceKind: "snapshot",
+          settings: makeSettings({ term: "First Term" }),
+          students: [makeStudent("s-1", "Kofi Mensah", makeFullScores(60), { gender: "Male" })],
+        },
+        {
+          id: "t2",
+          sourceKind: "snapshot",
+          settings: makeSettings({ term: "Second Term" }),
+          students: [makeStudent("s-2", "Kofi Mensah-Adu", makeFullScores(70), { gender: "Male" })],
+        },
+        {
+          id: "t3",
+          sourceKind: "current",
+          settings: makeSettings({ term: "Third Term" }),
+          students: [makeStudent("s-3", "Kofi Mensah", makeFullScores(82), { gender: "Male" })],
+        },
+      ],
+      {
+        manualLinks: [
+          {
+            sourceCheckpointId: "t1",
+            sourceStudentId: "s-1",
+            targetCheckpointId: "t2",
+            targetStudentId: "s-2",
+          },
+        ],
+      },
+    );
+
+    expect(linked.studentTrajectories).toHaveLength(1);
+    expect(linked.studentTrajectories[0].points.map((p) => p.averageScore)).toEqual([60, 70, 82]);
+    expect(linked.resolvedManualLinks).toHaveLength(1);
+    expect(linked.resolvedManualLinks[0].sourceName).toBe("Kofi Mensah");
+    expect(linked.resolvedManualLinks[0].targetName).toBe("Kofi Mensah-Adu");
+    expect(linked.resolvedManualLinks[0].applied).toBe(true);
   });
 });

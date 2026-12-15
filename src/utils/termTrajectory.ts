@@ -45,6 +45,15 @@ export interface MultiTermManualLink {
   targetStudentId: string;
 }
 
+export interface ResolvedMultiTermManualLink {
+  link: MultiTermManualLink;
+  sourceName: string;
+  sourceCheckpointShortLabel: string;
+  targetName: string;
+  targetCheckpointShortLabel: string;
+  applied: boolean;
+}
+
 export interface BuildMultiTermOptions {
   mode?: ComparisonMode;
   manualLinks?: MultiTermManualLink[];
@@ -227,6 +236,7 @@ export interface MultiTermTrajectoryResult {
   subjectChartData: SubjectTrajectoryChartRow[];
   studentTrajectories: StudentTrajectory[];
   singleCheckpointStudents: SingleCheckpointStudent[];
+  resolvedManualLinks: ResolvedMultiTermManualLink[];
   cohortSummary: MultiTermCohortSummary | null;
 }
 
@@ -332,6 +342,12 @@ export function sortTrajectoryCheckpoints<T extends MultiTermCheckpointInput>(ch
         if (a.mockNumber !== null && b.mockNumber !== null && a.mockNumber !== b.mockNumber) {
           return a.mockNumber - b.mockNumber;
         }
+        if (
+          (a.mockNumber !== null && b.mockNumber === null && b.isCurrent === 1) ||
+          (b.mockNumber !== null && a.mockNumber === null && a.isCurrent === 1)
+        ) {
+          return a.isCurrent - b.isCurrent;
+        }
         if (a.termOrder !== b.termOrder) {
           return a.termOrder - b.termOrder;
         }
@@ -366,6 +382,9 @@ function buildShortLabels(sorted: MultiTermCheckpointInput[]): string[] {
   const sameYear = uniqueYears.size <= 1;
   const sameTermYoy = uniqueTerms.size === 1 && uniqueYears.size > 1;
   const hasMixedExamTypes = uniqueExamTypes.size > 1;
+  const hasNumberedMock = sorted.some(
+    (c) => (c.settings.examType ?? "TERMLY") === "MOCK" && parseMockNumber(c) !== null,
+  );
 
   const baseLabels = sorted.map((item) => {
     if (item.shortLabel && item.shortLabel.trim()) {
@@ -374,6 +393,10 @@ function buildShortLabels(sorted: MultiTermCheckpointInput[]): string[] {
     const examType: ExamType = item.settings.examType ?? "TERMLY";
     const mockNum = parseMockNumber(item);
     const year = item.settings.academicYear.trim();
+
+    if (examType === "MOCK" && mockNum === null && item.sourceKind === "current" && hasNumberedMock) {
+      return sameYear ? "Current Mock" : `Current Mock ${formatCompactYear(year)}`.trim();
+    }
 
     if (sameTermYoy) {
       if (examType === "MOCK" && mockNum !== null) {
@@ -712,6 +735,7 @@ export function buildMultiTermTrajectory(
       subjectChartData,
       studentTrajectories: [],
       singleCheckpointStudents: [],
+      resolvedManualLinks: [],
       cohortSummary: null,
     };
   }
@@ -742,6 +766,28 @@ export function buildMultiTermTrajectory(
   const tracks: InternalTrack[] = [];
   let trackCounter = 0;
   let manualLinksAppliedCount = 0;
+  const appliedManualPairs = new Set<string>();
+
+  const makeCanonicalPairKey = (a: string, b: string) => (a < b ? `${a}<->${b}` : `${b}<->${a}`);
+
+  const getTrackDob = (track: InternalTrack): string | undefined => {
+    const members = Array.from(track.membersByIndex.values());
+    for (let i = members.length - 1; i >= 0; i--) {
+      if (normalizeDob(members[i].raw.dateOfBirth)) {
+        return members[i].raw.dateOfBirth;
+      }
+    }
+    return track.latestEntry.raw.dateOfBirth;
+  };
+
+  const trackHasConflictingDob = (track: InternalTrack, candidateDob?: string): boolean => {
+    for (const member of track.membersByIndex.values()) {
+      if (hasConflictingDob(member.raw.dateOfBirth, candidateDob)) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   const addEntryToTrack = (
     track: InternalTrack,
@@ -824,6 +870,7 @@ export function buildMultiTermTrajectory(
             if (targetIdx !== undefined && !matchedEntryIndices.has(targetIdx)) {
               recordMatch(track, targetIdx, "manual");
               manualLinksAppliedCount += 1;
+              appliedManualPairs.add(makeCanonicalPairKey(mKey, targetKey));
               linked = true;
               break;
             }
@@ -874,12 +921,21 @@ export function buildMultiTermTrajectory(
       }
     }
 
-    // Pass 3: Normalized name + gender (with DOB homonym disambiguation & conflict guard)
+    // Pass 3: Normalized name + gender across any member of each track (with DOB homonym disambiguation & conflict guard)
     {
-      const trackGroups = groupByKey(remainingTracks(), (track) => {
-        const norm = normalizePersonName(track.latestEntry.raw.name);
-        return norm ? `${norm}|${track.latestEntry.raw.gender}` : null;
-      });
+      const trackGroups = new Map<string, InternalTrack[]>();
+      for (const track of remainingTracks()) {
+        const trackKeys = new Set<string>();
+        for (const member of track.membersByIndex.values()) {
+          const norm = normalizePersonName(member.raw.name);
+          if (norm) trackKeys.add(`${norm}|${member.raw.gender}`);
+        }
+        for (const key of trackKeys) {
+          const list = trackGroups.get(key) ?? [];
+          list.push(track);
+          trackGroups.set(key, list);
+        }
+      }
       const entryGroups = groupByKey(remainingEntries(), (item) => {
         const norm = normalizePersonName(item.entry.raw.name);
         return norm ? `${norm}|${item.entry.raw.gender}` : null;
@@ -890,12 +946,7 @@ export function buildMultiTermTrajectory(
         if (!entryList) continue;
 
         if (trackList.length === 1 && entryList.length === 1) {
-          if (
-            !hasConflictingDob(
-              trackList[0].latestEntry.raw.dateOfBirth,
-              entryList[0].entry.raw.dateOfBirth,
-            )
-          ) {
+          if (!trackHasConflictingDob(trackList[0], entryList[0].entry.raw.dateOfBirth)) {
             recordMatch(trackList[0], entryList[0].idx, "name_gender");
           }
           continue;
@@ -903,7 +954,7 @@ export function buildMultiTermTrajectory(
 
         const trackDobGroups = groupByKey(
           trackList,
-          (track) => normalizeDob(track.latestEntry.raw.dateOfBirth) || null,
+          (track) => normalizeDob(getTrackDob(track)) || null,
         );
         const entryDobGroups = groupByKey(
           entryList,
@@ -918,12 +969,21 @@ export function buildMultiTermTrajectory(
       }
     }
 
-    // Pass 4: Unique token-sorted reversed names + gender
+    // Pass 4: Unique token-sorted reversed names + gender across any member of each track
     {
-      const trackGroups = groupByKey(remainingTracks(), (track) => {
-        const tokenKey = buildSortedTokensKey(normalizePersonName(track.latestEntry.raw.name));
-        return tokenKey ? `${tokenKey}|${track.latestEntry.raw.gender}` : null;
-      });
+      const trackGroups = new Map<string, InternalTrack[]>();
+      for (const track of remainingTracks()) {
+        const trackKeys = new Set<string>();
+        for (const member of track.membersByIndex.values()) {
+          const tokenKey = buildSortedTokensKey(normalizePersonName(member.raw.name));
+          if (tokenKey) trackKeys.add(`${tokenKey}|${member.raw.gender}`);
+        }
+        for (const key of trackKeys) {
+          const list = trackGroups.get(key) ?? [];
+          list.push(track);
+          trackGroups.set(key, list);
+        }
+      }
       const entryGroups = groupByKey(remainingEntries(), (item) => {
         const tokenKey = buildSortedTokensKey(normalizePersonName(item.entry.raw.name));
         return tokenKey ? `${tokenKey}|${item.entry.raw.gender}` : null;
@@ -934,12 +994,7 @@ export function buildMultiTermTrajectory(
         if (!entryList) continue;
 
         if (trackList.length === 1 && entryList.length === 1) {
-          if (
-            !hasConflictingDob(
-              trackList[0].latestEntry.raw.dateOfBirth,
-              entryList[0].entry.raw.dateOfBirth,
-            )
-          ) {
+          if (!trackHasConflictingDob(trackList[0], entryList[0].entry.raw.dateOfBirth)) {
             recordMatch(trackList[0], entryList[0].idx, "name_tokens_gender");
           }
           continue;
@@ -947,7 +1002,7 @@ export function buildMultiTermTrajectory(
 
         const trackDobGroups = groupByKey(
           trackList,
-          (track) => normalizeDob(track.latestEntry.raw.dateOfBirth) || null,
+          (track) => normalizeDob(getTrackDob(track)) || null,
         );
         const entryDobGroups = groupByKey(
           entryList,
@@ -1230,6 +1285,44 @@ export function buildMultiTermTrajectory(
     matchBreakdown,
   };
 
+  const memberLookup = new Map<string, { name: string; shortLabel: string }>();
+  periods.forEach((period, cpIdx) => {
+    const cpId = sortedInputs[cpIdx].id;
+    const shortLabel = shortLabels[cpIdx];
+    for (const entry of period.entries) {
+      const mKey = makeMemberKey(cpId, entry.raw.id);
+      if (!memberLookup.has(mKey)) {
+        memberLookup.set(mKey, { name: entry.raw.name, shortLabel });
+      }
+    }
+  });
+
+  const resolvedManualLinks: ResolvedMultiTermManualLink[] = [];
+  for (const link of options.manualLinks ?? []) {
+    if (
+      !link.sourceCheckpointId ||
+      !link.sourceStudentId ||
+      !link.targetCheckpointId ||
+      !link.targetStudentId ||
+      link.sourceCheckpointId === link.targetCheckpointId
+    ) {
+      continue;
+    }
+    const keyA = makeMemberKey(link.sourceCheckpointId, link.sourceStudentId);
+    const keyB = makeMemberKey(link.targetCheckpointId, link.targetStudentId);
+    const srcInfo = memberLookup.get(keyA);
+    const tgtInfo = memberLookup.get(keyB);
+    if (!srcInfo || !tgtInfo) continue;
+    resolvedManualLinks.push({
+      link,
+      sourceName: srcInfo.name,
+      sourceCheckpointShortLabel: srcInfo.shortLabel,
+      targetName: tgtInfo.name,
+      targetCheckpointShortLabel: tgtInfo.shortLabel,
+      applied: appliedManualPairs.has(makeCanonicalPairKey(keyA, keyB)),
+    });
+  }
+
   return {
     effectiveMode,
     suggestedMode,
@@ -1245,6 +1338,7 @@ export function buildMultiTermTrajectory(
     subjectChartData,
     studentTrajectories,
     singleCheckpointStudents,
+    resolvedManualLinks,
     cohortSummary,
   };
 }

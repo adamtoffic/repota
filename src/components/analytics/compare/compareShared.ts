@@ -1,4 +1,23 @@
 import type { SchoolSettings, StudentRecord } from "../../../types";
+import type { ComparisonMode, MultiTermManualLink } from "../../../utils/termComparison";
+
+export interface MultiTermCompareState {
+  selectedSnapshotIds: string[] | null;
+  includeCurrentTerm: boolean;
+  modeOverride: ComparisonMode;
+  manualLinks: MultiTermManualLink[];
+  excludeDemoStudents: boolean;
+  includePendingStudents: boolean;
+}
+
+export const DEFAULT_MULTI_TERM_STATE: MultiTermCompareState = {
+  selectedSnapshotIds: null,
+  includeCurrentTerm: true,
+  modeOverride: "auto",
+  manualLinks: [],
+  excludeDemoStudents: false,
+  includePendingStudents: false,
+};
 
 export interface LoadedBaselineDataset {
   loadId: string;

@@ -19,7 +19,7 @@ import {
   type TrajectoryCheckpointSummary,
 } from "../../../utils/termComparison";
 import { getChartThemeColors } from "../../../utils/theme";
-import { Card } from "../../ui/Card";
+import { Modal } from "../../ui/Modal";
 import { ChartCard } from "../ChartCard";
 import { DeltaBadge } from "./DeltaBadge";
 import { TRAJECTORY_SERIES_COLORS } from "./compareShared";
@@ -190,8 +190,13 @@ export function StudentTrajectoryDetailCard({
   };
 
   return (
-    <section aria-label="Individual student trajectory">
-      <Card padding="md" className="border-primary/40 space-y-4 border-2">
+    <Modal
+      isOpen={true}
+      onClose={onClose}
+      ariaLabel="Individual student trajectory"
+      className="max-h-[90dvh] max-w-3xl overflow-y-auto p-4 sm:p-6"
+    >
+      <div className="space-y-4">
       {/* Header — strictly no data-record="true" on student identity or scores */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-1">
@@ -454,7 +459,7 @@ export function StudentTrajectoryDetailCard({
           </div>
         </div>
       )}
-    </Card>
-    </section>
+      </div>
+    </Modal>
   );
 }
