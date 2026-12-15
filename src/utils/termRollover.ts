@@ -1,6 +1,7 @@
 import type {
   AcademicPeriod,
   ClassWorkspaceMeta,
+  ExamType,
   SavedSubject,
   SchoolLevel,
   SchoolSettings,
@@ -128,6 +129,54 @@ export function validateRolloverAcademicYear(academicYear: string): string | nul
   const end = Number(match[2]);
   if (end !== start + 1) {
     return "End year must be start year + 1.";
+  }
+  return null;
+}
+
+/**
+ * Prevents accidental no-op rollovers that would wipe scores without advancing term, year, or class.
+ */
+export function validateRolloverTransition({
+  mode,
+  currentTerm,
+  currentAcademicYear,
+  currentClassName,
+  targetTerm,
+  targetAcademicYear,
+  targetClassName,
+}: {
+  mode: RolloverMode;
+  currentTerm: AcademicPeriod;
+  currentAcademicYear: string;
+  currentClassName: string;
+  targetTerm: AcademicPeriod;
+  targetAcademicYear: string;
+  targetClassName?: string;
+}): string | null {
+  const yearError = validateRolloverAcademicYear(targetAcademicYear);
+  if (yearError) return yearError;
+
+  const curYear = currentAcademicYear.trim();
+  const nextYear = targetAcademicYear.trim();
+
+  if (mode === "next_term") {
+    if (targetTerm === currentTerm && nextYear === curYear) {
+      return 'Choose a different target term or academic year to roll over (use "Clear All Scores" if you only want to reset the current term).';
+    }
+    return null;
+  }
+
+  const trimmedTargetClass = (targetClassName ?? "").trim();
+  if (!trimmedTargetClass) {
+    return "Enter the next class name before continuing.";
+  }
+  if (trimmedTargetClass.length > 50) {
+    return "Class name must be 50 characters or fewer.";
+  }
+  const curClass = currentClassName.trim().toLowerCase();
+  const nextClass = trimmedTargetClass.toLowerCase();
+  if (targetTerm === currentTerm && nextYear === curYear && nextClass === curClass) {
+    return 'Promotion must change the class name, academic year, or term (use "Clear All Scores" if you only want to reset the current term).';
   }
   return null;
 }
@@ -563,7 +612,8 @@ export function applyClassRollover({
 
 /**
  * Evaluates sibling classes for the optional `"Advance multiple classes to Next Term (same year)"`
- * checklist (Locked Decision D14), excluding demo-only, empty, different-year, or mismatched-term classes.
+ * checklist (Locked Decision D14), excluding demo-only, empty, mismatched `examType`,
+ * different-year, or mismatched-term classes.
  */
 export function getMultiClassRolloverEligibility(
   classes: ClassWorkspaceMeta[],
@@ -571,6 +621,7 @@ export function getMultiClassRolloverEligibility(
   activeTerm: AcademicPeriod,
   activeAcademicYear: string,
   targetTerm: AcademicPeriod,
+  activeExamType: ExamType = "TERMLY",
 ): MultiClassRolloverEligibility[] {
   const trimmedActiveYear = activeAcademicYear.trim();
   return classes
@@ -581,6 +632,14 @@ export function getMultiClassRolloverEligibility(
       }
       if ((cls.studentCount ?? 0) === 0) {
         return { classMeta: cls, eligible: false, reason: "No students" };
+      }
+      const clsExamType = cls.examType ?? "TERMLY";
+      if (clsExamType !== activeExamType) {
+        return {
+          classMeta: cls,
+          eligible: false,
+          reason: clsExamType === "MOCK" ? "Mock exam mode" : "Termly exam mode",
+        };
       }
       if (cls.academicYear.trim() !== trimmedActiveYear) {
         return { classMeta: cls, eligible: false, reason: `Year ${cls.academicYear}` };

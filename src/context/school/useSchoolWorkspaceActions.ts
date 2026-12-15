@@ -39,6 +39,7 @@ import {
 import {
   applyClassRollover,
   validateRolloverAcademicYear,
+  validateRolloverTransition,
   type TermRolloverClassSummary,
   type TermRolloverOptions,
   type TermRolloverResult,
@@ -1804,6 +1805,22 @@ export function useSchoolWorkspaceActions({
           return emptyFailure(msg);
         }
 
+        const activeMeta = classMetaById.get(activeId)!;
+        const activeSettings = settingsRef.current;
+        const transitionError = validateRolloverTransition({
+          mode: options.mode,
+          currentTerm: activeSettings.term,
+          currentAcademicYear: activeSettings.academicYear,
+          currentClassName: activeSettings.className?.trim() || activeMeta.name,
+          targetTerm: options.targetTerm,
+          targetAcademicYear: options.targetAcademicYear,
+          targetClassName: options.targetClassName,
+        });
+        if (transitionError) {
+          showToastRef.current(transitionError, "error");
+          return emptyFailure(transitionError);
+        }
+
         const snapshotIndexKey = resolveSnapshotIndexKey();
         const existingSnapIndexRes = await loadFromStorageResult<unknown>(snapshotIndexKey);
         if (existingSnapIndexRes.status === "error") {
@@ -1872,6 +1889,15 @@ export function useSchoolWorkspaceActions({
 
           if (isDemoOnlyDataset(clsStudents, meta.isDemo)) {
             const msg = `Demo-only class "${meta.name}" cannot be rolled over. Clear demo data or add real students first.`;
+            showToastRef.current(msg, "error");
+            return emptyFailure(msg);
+          }
+
+          if (
+            targetId !== activeId &&
+            (clsSettings.examType ?? "TERMLY") !== (activeSettings.examType ?? "TERMLY")
+          ) {
+            const msg = `Class "${meta.name}" uses a different exam mode and cannot be rolled over together.`;
             showToastRef.current(msg, "error");
             return emptyFailure(msg);
           }

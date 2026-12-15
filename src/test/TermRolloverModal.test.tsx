@@ -426,7 +426,7 @@ describe("TermRolloverModal integration", () => {
     await user.click(screen.getByRole("button", { name: /^Next$/i }));
     await user.click(screen.getByRole("button", { name: /^Next$/i }));
 
-    const arrearsCheckbox = screen.getByLabelText(/Carry forward unpaid feeArrears balances/i);
+    const arrearsCheckbox = screen.getByLabelText(/Carry forward unpaid fee arrears balances/i);
     expect(arrearsCheckbox).toBeChecked();
 
     await user.click(screen.getByRole("button", { name: /Confirm & Roll Over/i }));
@@ -455,7 +455,7 @@ describe("TermRolloverModal integration", () => {
     await screen.findByDisplayValue(/JHS 1A • First Term/);
     await user.click(screen.getByRole("button", { name: /^Next$/i }));
     await user.click(screen.getByRole("button", { name: /^Next$/i }));
-    await user.click(screen.getByLabelText(/Carry forward unpaid feeArrears balances/i));
+    await user.click(screen.getByLabelText(/Carry forward unpaid fee arrears balances/i));
     await user.click(screen.getByRole("button", { name: /Confirm & Roll Over/i }));
     await screen.findByText(/Rollover Complete/i);
 
@@ -500,6 +500,17 @@ describe("TermRolloverModal integration", () => {
           createdAt: NOW,
           updatedAt: NOW,
         },
+        {
+          id: "cls-mock",
+          name: "JHS 3A Mock",
+          level: "JHS",
+          academicYear: "2025/2026",
+          term: "First Term",
+          examType: "MOCK",
+          studentCount: 1,
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
       ],
       levelGroups: [],
       updatedAt: NOW,
@@ -521,6 +532,17 @@ describe("TermRolloverModal integration", () => {
     );
     memoryDb.set("ges_v2_class_students:cls-demo", [makeStudent("demo-1", { className: "JHS 1C" })]);
     memoryDb.set("ges_v2_class_settings:cls-demo", makeSettings({ className: "JHS 1C", term: "First Term" }));
+    memoryDb.set("ges_v2_class_students:cls-mock", [makeStudent("stu-m1", { className: "JHS 3A Mock" })]);
+    memoryDb.set(
+      "ges_v2_class_settings:cls-mock",
+      makeSettings({
+        className: "JHS 3A Mock",
+        term: "First Term",
+        examType: "MOCK",
+        classScoreMax: 0,
+        examScoreMax: 100,
+      }),
+    );
 
     render(
       <SchoolProvider>
@@ -535,11 +557,14 @@ describe("TermRolloverModal integration", () => {
     expect(screen.getByText(/Advance multiple classes to Next Term/i)).toBeInTheDocument();
     const demoCheckbox = screen.getByRole("checkbox", { name: /JHS 1C/i });
     expect(demoCheckbox).toBeDisabled();
+    const mockCheckbox = screen.getByRole("checkbox", { name: /JHS 3A Mock/i });
+    expect(mockCheckbox).toBeDisabled();
 
     const siblingCheckbox = screen.getByRole("checkbox", { name: /JHS 1B/i });
     await user.click(siblingCheckbox);
 
     await user.click(screen.getByRole("button", { name: /^Next$/i }));
+    expect(screen.getByRole("button", { name: /Download Workspace \.repota/i })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Confirm & Roll Over/i }));
     await screen.findByText(/Rollover Complete/i);
 
@@ -575,8 +600,8 @@ describe("TermRolloverModal integration", () => {
     await screen.findByDisplayValue(/JHS 1A • First Term/);
     await user.click(screen.getByRole("button", { name: /Dirty Head Teacher Draft/i }));
 
-    await user.click(screen.getByRole("button", { name: /Download \.repota/i }));
-    await screen.findByText(/Backup Saved/i);
+    await user.click(screen.getByRole("button", { name: /Download Class \.repota/i }));
+    await screen.findByText(/Class Backup Saved/i);
     expect(downloadBlobMock).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole("button", { name: /^Next$/i }));
@@ -678,5 +703,57 @@ describe("TermRolloverModal integration", () => {
     await user.click(screen.getByRole("button", { name: /Class Tools/i }));
     await user.click(screen.getByRole("menuitem", { name: /End-of-Term Rollover/i }));
     await screen.findByRole("dialog", { name: /End-of-Term Rollover Wizard/i });
+  });
+
+  it("keeps Rollover Complete and Undo Rollover accessible when all students are excluded during promotion", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    memoryDb.set("ges_v1_students", [
+      makeStudent("stu-1", { promotionStatus: "Repeated JHS 1A" }),
+      makeStudent("stu-2", { promotionStatus: "Withdrawn" }),
+    ]);
+    memoryDb.set("ges_v1_settings", makeSettings({ term: "Third Term", className: "JHS 1A" }));
+
+    render(
+      <SchoolProvider>
+        <StateInspector />
+        <TermRolloverModal isOpen={true} onClose={onClose} />
+      </SchoolProvider>,
+    );
+
+    await screen.findByDisplayValue(/JHS 1A • Third Term/);
+    await user.click(screen.getByRole("button", { name: /^Next$/i }));
+    await user.click(screen.getByRole("button", { name: /^Next$/i }));
+    await user.click(screen.getByRole("button", { name: /Confirm & Roll Over/i }));
+
+    await screen.findByText(/Rollover Complete/i);
+    expect(screen.queryByText(/No Students in This Class Yet/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("inspected-count")).toHaveTextContent("0");
+
+    await user.click(screen.getByRole("button", { name: /Undo Rollover/i }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(screen.getByTestId("inspected-count")).toHaveTextContent("2");
+  });
+
+  it("blocks advancing to Step 3 when target term and academic year match the current term", async () => {
+    const user = userEvent.setup();
+    memoryDb.set("ges_v1_students", [makeStudent("stu-1")]);
+    memoryDb.set("ges_v1_settings", makeSettings({ term: "First Term", academicYear: "2025/2026" }));
+
+    render(
+      <SchoolProvider>
+        <TermRolloverModal isOpen={true} onClose={vi.fn()} />
+      </SchoolProvider>,
+    );
+
+    await screen.findByDisplayValue(/JHS 1A • First Term/);
+    await user.click(screen.getByRole("button", { name: /^Next$/i }));
+
+    const termSelect = screen.getByLabelText(/Target Term \/ Semester/i);
+    await user.selectOptions(termSelect, "First Term");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Clear All Scores/i);
+    expect(screen.getByRole("button", { name: /^Next$/i })).toBeDisabled();
   });
 });

@@ -96,6 +96,7 @@ import {
   resetStudentForNewTerm,
   suggestPromotedClassName,
   validateRolloverAcademicYear,
+  validateRolloverTransition,
 } from "../utils/termRollover";
 
 function makeRichStudent(overrides: Partial<StudentRecord> = {}): StudentRecord {
@@ -179,6 +180,42 @@ describe("termRollover pure engine", () => {
     expect(validateRolloverAcademicYear("2026/2027")).toBeNull();
     expect(validateRolloverAcademicYear("2026/2028")).toContain("start year + 1");
     expect(validateRolloverAcademicYear("2026")).toContain("YYYY/YYYY");
+  });
+
+  it("blocks accidental no-op transitions when term, year, and class are unchanged", () => {
+    expect(
+      validateRolloverTransition({
+        mode: "next_term",
+        currentTerm: "First Term",
+        currentAcademicYear: "2025/2026",
+        currentClassName: "JHS 1A",
+        targetTerm: "First Term",
+        targetAcademicYear: "2025/2026",
+      }),
+    ).toContain("Clear All Scores");
+
+    expect(
+      validateRolloverTransition({
+        mode: "promote_class",
+        currentTerm: "Third Term",
+        currentAcademicYear: "2025/2026",
+        currentClassName: "JHS 1A",
+        targetTerm: "Third Term",
+        targetAcademicYear: "2025/2026",
+        targetClassName: "jhs 1a",
+      }),
+    ).toContain("Promotion must change");
+
+    expect(
+      validateRolloverTransition({
+        mode: "next_term",
+        currentTerm: "First Term",
+        currentAcademicYear: "2025/2026",
+        currentClassName: "JHS 1A",
+        targetTerm: "Second Term",
+        targetAcademicYear: "2025/2026",
+      }),
+    ).toBeNull();
   });
 
   it("advances both Termly and Semester systems accurately", () => {
@@ -409,6 +446,17 @@ describe("termRollover pure engine", () => {
         createdAt: now,
         updatedAt: now,
       },
+      {
+        id: "cls-mock",
+        name: "JHS 3A Mock",
+        level: "JHS",
+        academicYear: "2025/2026",
+        term: "First Term",
+        examType: "MOCK",
+        studentCount: 20,
+        createdAt: now,
+        updatedAt: now,
+      },
     ];
 
     const eligibility = getMultiClassRolloverEligibility(
@@ -417,12 +465,14 @@ describe("termRollover pure engine", () => {
       "First Term",
       "2025/2026",
       "Second Term",
+      "TERMLY",
     );
     expect(eligibility.map((e) => ({ id: e.classMeta.id, eligible: e.eligible, reason: e.reason }))).toEqual([
       { id: "cls-1b", eligible: true, reason: undefined },
       { id: "cls-demo", eligible: false, reason: "Demo class" },
       { id: "cls-empty", eligible: false, reason: "No students" },
       { id: "cls-t2", eligible: false, reason: "Already on Second Term" },
+      { id: "cls-mock", eligible: false, reason: "Mock exam mode" },
     ]);
   });
 

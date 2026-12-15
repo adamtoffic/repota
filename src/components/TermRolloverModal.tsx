@@ -45,6 +45,7 @@ import {
   partitionStudentsForPromotion,
   suggestPromotedClassName,
   validateRolloverAcademicYear,
+  validateRolloverTransition,
   type RolloverMode,
   type TermRolloverResult,
 } from "../utils/termRollover";
@@ -120,7 +121,8 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
   const [existingSnapshotCount, setExistingSnapshotCount] = useState(0);
   const [advisory, setAdvisory] = useState<SnapshotStorageAdvisory | null>(null);
   const [isDownloadingBackup, setIsDownloadingBackup] = useState(false);
-  const [backupDownloaded, setBackupDownloaded] = useState(false);
+  const [classBackupDownloaded, setClassBackupDownloaded] = useState(false);
+  const [workspaceBackupDownloaded, setWorkspaceBackupDownloaded] = useState(false);
 
   const [mode, setMode] = useState<RolloverMode>(defaultMode);
   const [targetTerm, setTargetTerm] = useState<AcademicPeriod>(() =>
@@ -186,11 +188,13 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
       effectiveSettings.term,
       effectiveSettings.academicYear,
       targetTerm,
+      effectiveSettings.examType ?? "TERMLY",
     );
   }, [
     activeClassId,
     classes,
     effectiveSettings.academicYear,
+    effectiveSettings.examType,
     effectiveSettings.term,
     isSameYearMultiClassWindow,
     targetTerm,
@@ -273,7 +277,17 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
           : null
       : null;
 
-  const isStep2Valid = !yearError && !classNameError;
+  const transitionError = validateRolloverTransition({
+    mode,
+    currentTerm: effectiveSettings.term,
+    currentAcademicYear: effectiveSettings.academicYear,
+    currentClassName: activeClassName,
+    targetTerm,
+    targetAcademicYear,
+    targetClassName,
+  });
+
+  const isStep2Valid = !yearError && !classNameError && !transitionError;
 
   const handleModeChange = (nextMode: RolloverMode) => {
     setMode(nextMode);
@@ -296,7 +310,7 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const handleDownloadOptionalBackup = async () => {
+  const handleDownloadOptionalBackup = async (scope: "class" | "workspace") => {
     if (isDownloadingBackup || !canRollover) return;
     setIsDownloadingBackup(true);
     try {
@@ -305,7 +319,7 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
       const flushedOk = flushPendingWrites ? await flushPendingWrites() : true;
       const cleanStudents = students.map(stripDerivedStudentFields);
 
-      if (workspace && effectiveTargetClassIds.length > 1) {
+      if (scope === "workspace" && workspace) {
         const mediaEstimate = await estimateWorkspaceMediaBytes();
         const includePhotos = mediaEstimate.totalMediaBytes < WORKSPACE_MEDIA_RAM_WARNING_BYTES;
         const [assembled, snapshots] = await Promise.all([
@@ -333,7 +347,7 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
         });
         const outcome = await deliverEncryptedBackupBlob(artifact);
         if (outcome !== "canceled") {
-          setBackupDownloaded(true);
+          setWorkspaceBackupDownloaded(true);
           showToast("Workspace .repota backup saved!", "success");
         }
       } else {
@@ -347,7 +361,7 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
         });
         const outcome = await deliverEncryptedBackupBlob(artifact);
         if (outcome !== "canceled") {
-          setBackupDownloaded(true);
+          setClassBackupDownloaded(true);
           showToast("Class .repota backup saved!", "success");
         }
       }
@@ -396,7 +410,7 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
         ...(effectiveSettings.schoolType === "PRIVATE"
           ? { carried_forward_arrears: carryForwardFeeArrears }
           : {}),
-        downloaded_backup: backupDownloaded,
+        downloaded_backup: classBackupDownloaded || workspaceBackupDownloaded,
       });
 
       showToast(
@@ -470,51 +484,8 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
           </button>
         </div>
 
-        {/* Guard / Blocked States */}
-        {!canRollover ? (
-          <div className="space-y-4 overflow-y-auto p-5">
-            {isStorageLocked ? (
-              <div className="rounded-xl border border-red-200 bg-red-50/80 p-4 dark:border-red-800/70 dark:bg-red-950/40">
-                <p className="flex items-center gap-2 text-sm font-bold text-red-900 dark:text-red-200">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  <span data-record="true">Storage Recovery Active</span>
-                </p>
-                <p className="mt-1 text-xs text-red-800 dark:text-red-300" data-record="true">
-                  Term rollover is paused while storage persistence is suspended or incomplete.
-                  Resolve storage recovery before rolling over.
-                </p>
-              </div>
-            ) : isDemoOnly ? (
-              <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 dark:border-amber-800/70 dark:bg-amber-950/40">
-                <p className="flex items-center gap-2 text-sm font-bold text-amber-900 dark:text-amber-200">
-                  <Sparkles className="h-4 w-4 shrink-0" />
-                  <span data-record="true">Demo-Only Class Blocked from Rollover</span>
-                </p>
-                <p className="mt-1 text-xs text-amber-800 dark:text-amber-300" data-record="true">
-                  Demo sample classes cannot be rolled over into Term History. Clear demo data or
-                  add real students first before running End-of-Term Rollover.
-                </p>
-              </div>
-            ) : (
-              <div className="border-border bg-subtle rounded-xl border p-4">
-                <p className="flex items-center gap-2 text-sm font-bold text-main">
-                  <Users className="text-primary-text h-4 w-4 shrink-0" />
-                  <span data-record="true">No Students in This Class Yet</span>
-                </p>
-                <p className="text-muted mt-1 text-xs" data-record="true">
-                  Add or import students before rolling over a term. If you just want to change the
-                  term or academic year on an empty class, update it in Academic Settings.
-                </p>
-              </div>
-            )}
-
-            <div className="flex justify-end">
-              <Button type="button" variant="secondary" onClick={onClose}>
-                Close
-              </Button>
-            </div>
-          </div>
-        ) : completedResult ? (
+        {/* Render completion/undo view before !canRollover so 0-student promotions can still undo */}
+        {completedResult ? (
           /* Completion / Undo View */
           <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-4 dark:border-emerald-800/70 dark:bg-emerald-950/40">
@@ -599,6 +570,49 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
             <div className="flex justify-end pt-1">
               <Button type="button" variant="primary" onClick={onClose} data-record="true">
                 Done
+              </Button>
+            </div>
+          </div>
+        ) : !canRollover ? (
+          <div className="space-y-4 overflow-y-auto p-5">
+            {isStorageLocked ? (
+              <div className="rounded-xl border border-red-200 bg-red-50/80 p-4 dark:border-red-800/70 dark:bg-red-950/40">
+                <p className="flex items-center gap-2 text-sm font-bold text-red-900 dark:text-red-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span data-record="true">Storage Recovery Active</span>
+                </p>
+                <p className="mt-1 text-xs text-red-800 dark:text-red-300" data-record="true">
+                  Term rollover is paused while storage persistence is suspended or incomplete.
+                  Resolve storage recovery before rolling over.
+                </p>
+              </div>
+            ) : isDemoOnly ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 dark:border-amber-800/70 dark:bg-amber-950/40">
+                <p className="flex items-center gap-2 text-sm font-bold text-amber-900 dark:text-amber-200">
+                  <Sparkles className="h-4 w-4 shrink-0" />
+                  <span data-record="true">Demo-Only Class Blocked from Rollover</span>
+                </p>
+                <p className="mt-1 text-xs text-amber-800 dark:text-amber-300" data-record="true">
+                  Demo sample classes cannot be rolled over into Term History. Clear demo data or
+                  add real students first before running End-of-Term Rollover.
+                </p>
+              </div>
+            ) : (
+              <div className="border-border bg-subtle rounded-xl border p-4">
+                <p className="flex items-center gap-2 text-sm font-bold text-main">
+                  <Users className="text-primary-text h-4 w-4 shrink-0" />
+                  <span data-record="true">No Students in This Class Yet</span>
+                </p>
+                <p className="text-muted mt-1 text-xs" data-record="true">
+                  Add or import students before rolling over a term. If you just want to change the
+                  term or academic year on an empty class, update it in Academic Settings.
+                </p>
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <Button type="button" variant="secondary" onClick={onClose}>
+                Close
               </Button>
             </div>
           </div>
@@ -689,12 +703,12 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
                   <div className="border-border bg-surface flex flex-col justify-between gap-3 rounded-xl border p-3.5 sm:flex-row sm:items-center">
                     <div className="min-w-0">
                       <p className="text-main text-xs font-bold" data-record="true">
-                        Optional: Save a .repota Backup File First
+                        Optional: Save a Class .repota Backup First
                       </p>
                       <p className="text-muted text-[11px]" data-record="true">
-                        {backupDownloaded
-                          ? "Encrypted backup downloaded ✓"
-                          : "Recommended if you want an external archive with full student photos."}
+                        {classBackupDownloaded
+                          ? "Encrypted class backup downloaded ✓"
+                          : "Recommended if you want an external archive of this class with full student photos."}
                       </p>
                     </div>
                     <Button
@@ -702,15 +716,17 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
                       variant="outline"
                       size="sm"
                       isLoading={isDownloadingBackup}
-                      onClick={() => void handleDownloadOptionalBackup()}
+                      onClick={() => void handleDownloadOptionalBackup("class")}
                       data-record="true"
                     >
-                      {backupDownloaded ? (
+                      {classBackupDownloaded ? (
                         <Check className="h-3.5 w-3.5 text-emerald-600" />
                       ) : (
                         <Download className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
                       )}
-                      <span>{backupDownloaded ? "Backup Saved" : "Download .repota"}</span>
+                      <span>
+                        {classBackupDownloaded ? "Class Backup Saved" : "Download Class .repota"}
+                      </span>
                     </Button>
                   </div>
                 </>
@@ -790,6 +806,16 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
                       className="font-semibold"
                     />
                   </div>
+
+                  {transitionError && !yearError && !classNameError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-xs font-medium text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
+                    >
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>{transitionError}</span>
+                    </div>
+                  )}
 
                   {mode === "promote_class" && (
                     <div className="space-y-3">
@@ -1017,12 +1043,12 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
                         />
                         <div>
                           <span data-record="true">
-                            Carry forward unpaid feeArrears balances
+                            Carry forward unpaid fee arrears balances
                           </span>
                           <p className="text-muted mt-0.5 font-normal" data-record="true">
                             {carryForwardFeeArrears
                               ? "Unpaid arrears balances remain attached to each student while Fee Status resets for the new term."
-                              : "Unchecked: all student feeArrears balances will be zeroed for the new term."}
+                              : "Unchecked: all student fee arrears balances will be zeroed for the new term."}
                           </p>
                           {activeArrearsSummary.count > 0 && (
                             <p className="mt-1 text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">
@@ -1037,6 +1063,40 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
                     </div>
                   )}
 
+                  {effectiveTargetClassIds.length > 1 && workspace && (
+                    <div className="border-border bg-surface flex flex-col justify-between gap-3 rounded-xl border p-3.5 sm:flex-row sm:items-center">
+                      <div className="min-w-0">
+                        <p className="text-main text-xs font-bold" data-record="true">
+                          Optional: Save a Full Workspace .repota Backup
+                        </p>
+                        <p className="text-muted text-[11px]" data-record="true">
+                          {workspaceBackupDownloaded
+                            ? "Encrypted workspace backup downloaded ✓"
+                            : "Backs up all selected classes together before advancing them."}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        isLoading={isDownloadingBackup}
+                        onClick={() => void handleDownloadOptionalBackup("workspace")}
+                        data-record="true"
+                      >
+                        {workspaceBackupDownloaded ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Download className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                        )}
+                        <span>
+                          {workspaceBackupDownloaded
+                            ? "Workspace Backup Saved"
+                            : "Download Workspace .repota"}
+                        </span>
+                      </Button>
+                    </div>
+                  )}
+
                   <div className="border-border bg-surface rounded-xl border p-3.5 text-xs">
                     <p
                       className="text-muted text-[11px] font-bold tracking-wider uppercase"
@@ -1047,8 +1107,8 @@ function TermRolloverModalContent({ onClose }: { onClose: () => void }) {
                     <p className="text-main mt-1 font-semibold">
                       {effectiveTargetClassIds.length === 1
                         ? `${activeClassName} → ${mode === "promote_class" ? trimmedNextClassName : activeClassName}`
-                        : `${effectiveTargetClassIds.length} classes advancing to ${targetTerm}`}{" "}
-                      &bull; {targetTerm} ({targetAcademicYear.trim()})
+                        : `${effectiveTargetClassIds.length} classes`}{" "}
+                      &rarr; {targetTerm} ({targetAcademicYear.trim()})
                     </p>
                     <p className="text-muted mt-0.5">
                       {mode === "promote_class"
