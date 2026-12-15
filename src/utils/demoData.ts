@@ -1,6 +1,13 @@
 import { DEFAULT_FACTORY_SETTINGS } from "../constants/defaultSettings";
 import { DEFAULT_SUBJECTS } from "../constants/defaultSubjects";
-import type { FeeStatus, SavedSubject, SchoolLevel, SchoolSettings, StudentRecord } from "../types";
+import type {
+  AcademicPeriod,
+  FeeStatus,
+  SavedSubject,
+  SchoolLevel,
+  SchoolSettings,
+  StudentRecord,
+} from "../types";
 
 /** Prefix shared by sample student IDs created by `loadDemoData`. */
 export const DEMO_STUDENT_PREFIX = "demo-";
@@ -224,14 +231,136 @@ const MULTI_CLASS_DEMO_STREAMS = [
   { className: "JHS 1C", streamIndex: 2, teacherName: "Mr. Isaac Tetteh" },
 ] as const;
 
+function shiftAcademicYearBack(academicYear: string): string {
+  const match = /^(\d{4})\/(\d{4})$/.exec(academicYear.trim());
+  if (!match) return "2024/2025";
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  return `${start - 1}/${end - 1}`;
+}
+
+export function resolvePreviousAcademicPeriod(
+  term: AcademicPeriod,
+  academicYear: string,
+): { term: AcademicPeriod; academicYear: string } {
+  const year = academicYear.trim() || "2025/2026";
+  if (term === "Second Term") return { term: "First Term", academicYear: year };
+  if (term === "Third Term") return { term: "Second Term", academicYear: year };
+  if (term === "First Term") {
+    return { term: "Third Term", academicYear: shiftAcademicYearBack(year) };
+  }
+  if (term === "Second Semester") return { term: "First Semester", academicYear: year };
+  return { term: "Second Semester", academicYear: shiftAcademicYearBack(year) };
+}
+
+export interface DemoPreviousTermSnapshotSeed {
+  students: StudentRecord[];
+  settings: SchoolSettings;
+  label: string;
+}
+
+/**
+ * Generates a realistic previous-term snapshot seed for Stream A (`JHS 1A`) preserving
+ * 9 of 10 `demo-<uuid>` student IDs (with longitudinal gains/drops), omitting 1 new arrival,
+ * and including 1 previous-only student so Cohort Tracking & "New / Left" work out of the box.
+ */
+export function createPreviousTermDemoSnapshotInput(
+  stream: MultiClassDemoStreamSpec,
+): DemoPreviousTermSnapshotSeed {
+  const prevPeriod = resolvePreviousAcademicPeriod(
+    stream.settings.term,
+    stream.settings.academicYear,
+  );
+  const classMax = stream.settings.classScoreMax || 50;
+  const examMax = stream.settings.examScoreMax || 50;
+
+  const clampClass = (val: number) => Math.max(1, Math.min(classMax, Math.round(val)));
+  const clampExam = (val: number) => Math.max(1, Math.min(examMax, Math.round(val)));
+
+  // Deterministic per-student shift in total score points (negative offset = student improved this term)
+  const totalPointShifts = [-12, -8, 10, -6, 9, -10, 6, -4, 8];
+
+  const cohortStudents: StudentRecord[] = stream.students.slice(0, 9).map((student, idx) => {
+    const shift = totalPointShifts[idx] ?? 0;
+    const classDelta = Math.round(shift * 0.45);
+    const examDelta = shift - classDelta;
+
+    const subjects: SavedSubject[] = student.subjects.map((sub, subIdx) => {
+      const nudge = subIdx % 2 === 0 ? 1 : -1;
+      const nextClass = clampClass(sub.classScore + classDelta + nudge);
+      const nextExam = clampExam(sub.examScore + examDelta - nudge);
+      const examRawScore =
+        examMax > 0 ? Math.min(100, Math.max(0, Math.round((nextExam / examMax) * 100))) : undefined;
+      return {
+        id: crypto.randomUUID(),
+        name: sub.name,
+        classScore: nextClass,
+        examScore: nextExam,
+        ...(examRawScore !== undefined ? { examRawScore } : {}),
+      };
+    });
+
+    return {
+      ...student,
+      subjects,
+      attendancePresent: Math.max(
+        40,
+        Math.min(
+          stream.settings.totalAttendanceDays ?? 70,
+          (student.attendancePresent ?? 62) - (shift > 0 ? -3 : 3),
+        ),
+      ),
+    };
+  });
+
+  // One student who left before the current term so "New / Left" shows both sides
+  const departedStudent: StudentRecord = {
+    id: `${DEMO_STUDENT_PREFIX}${crypto.randomUUID()}`,
+    name: "Kwaku Bonsu",
+    className: stream.className,
+    gender: "Male",
+    dateOfBirth: "2012-03-15",
+    admissionNumber: "ADM-25-A099",
+    conduct: "Transferred to another school",
+    interest: "Athletics",
+    attendancePresent: 58,
+    subjects: (stream.settings.defaultSubjects || []).map((subName) => {
+      const cls = clampClass(classMax * 0.64);
+      const exm = clampExam(examMax * 0.62);
+      return {
+        id: crypto.randomUUID(),
+        name: subName,
+        classScore: cls,
+        examScore: exm,
+        examRawScore: Math.round((exm / examMax) * 100),
+      };
+    }),
+  };
+
+  const prevSettings: SchoolSettings = {
+    ...stream.settings,
+    academicYear: prevPeriod.academicYear,
+    term: prevPeriod.term,
+    classSize: cohortStudents.length + 1,
+  };
+
+  return {
+    students: [...cohortStudents, departedStudent],
+    settings: prevSettings,
+    label: `${stream.className} • ${prevPeriod.term} • ${prevPeriod.academicYear} (Demo)`,
+  };
+}
+
 /**
  * Generates the 3-stream JHS 1 Multi-Class Demo preset (`JHS 1A`, `JHS 1B`, `JHS 1C`) with 10
- * distinct Ghanaian `demo-<uuid>` students per stream and a `"JHS 1"` `LevelGroup` label.
+ * distinct Ghanaian `demo-<uuid>` students per stream, a `"JHS 1"` `LevelGroup` label, and a
+ * matching previous-term snapshot seed for `JHS 1A` (Locked Decision D15).
  */
 export function createMultiClassDemoPreset(baseSettings: SchoolSettings): {
   groupName: string;
   level: SchoolLevel;
   streams: MultiClassDemoStreamSpec[];
+  previousTermSnapshot: DemoPreviousTermSnapshotSeed;
 } {
   const customSchoolName = baseSettings.schoolName?.trim();
   const schoolName =
@@ -280,5 +409,6 @@ export function createMultiClassDemoPreset(baseSettings: SchoolSettings): {
     groupName: "JHS 1",
     level: "JHS",
     streams,
+    previousTermSnapshot: createPreviousTermDemoSnapshotInput(streams[0]),
   };
 }

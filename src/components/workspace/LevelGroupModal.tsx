@@ -595,8 +595,8 @@ function LevelGroupModalContent({
                     Want to preview a full 3-stream school?
                   </p>
                   <p className="text-muted text-[11px]" data-record="true">
-                    Seeds JHS 1A, 1B &amp; 1C (30 sample students) grouped as JHS 1. Removable in one
-                    click.
+                    Seeds JHS 1A, 1B &amp; 1C (30 sample students) grouped as JHS 1 plus a previous
+                    term snapshot. Removable in one click.
                   </p>
                 </div>
                 <button
@@ -607,7 +607,7 @@ function LevelGroupModalContent({
                   className="border-border-strong bg-surface text-main hover:bg-subtle inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold disabled:opacity-50"
                 >
                   <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-                  <span>Try Multi-Class Demo (JHS 1A–C)</span>
+                  <span>Try Multi-Class Demo (JHS 1A–C + Prev Term)</span>
                 </button>
               </div>
             )}

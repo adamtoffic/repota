@@ -3,6 +3,7 @@ import { DEFAULT_FACTORY_SETTINGS } from "../../constants/defaultSettings";
 import type { ToastType } from "../../hooks/useToast";
 import {
   DEFAULT_CLASS_ID,
+  termSnapshotIndexSchema,
   workspaceIndexSchema,
 } from "../../schemas/workspaceSchema";
 import type {
@@ -24,6 +25,14 @@ import { validateLevelGroupCandidate } from "../../utils/levelRanking";
 import { setUnsavedChanges } from "../../utils/preloadErrorHandler";
 import { isDemoStudent } from "../../utils/reportAnalytics";
 import { stripDerivedStudentFields } from "../../utils/studentSanitizer";
+import {
+  buildTermSnapshot,
+  deleteDemoTermSnapshots,
+  loadTermSnapshotIndex,
+  notifySnapshotsUpdated,
+  resolveSnapshotIndexKey,
+  resolveSnapshotKey,
+} from "../../utils/termSnapshots";
 import type {
   ApplySettingsScope,
   CreateClassOptions,
@@ -1049,6 +1058,7 @@ export function useSchoolWorkspaceActions({
     ok: boolean;
     removedStudentsCount: number;
     removedClassesCount: number;
+    removedSnapshotsCount?: number;
   }> => {
     if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
       return { ok: false, removedStudentsCount: 0, removedClassesCount: 0 };
@@ -1218,10 +1228,15 @@ export function useSchoolWorkspaceActions({
         persistedIndex: hasPersistedWorkspaceIndexRef.current || nextClasses.length > 1,
       });
 
+      const snapshotCleanup = await deleteDemoTermSnapshots();
+
       return {
         ok: true,
         removedStudentsCount,
         removedClassesCount: deletedClassIds.size,
+        ...(snapshotCleanup.removedCount > 0
+          ? { removedSnapshotsCount: snapshotCleanup.removedCount }
+          : {}),
       };
     } catch (err) {
       if (err instanceof Error && err.name === "StorageBatchRollbackError") {
@@ -1499,6 +1514,7 @@ export function useSchoolWorkspaceActions({
     ok: boolean;
     groupId?: string;
     classIds?: string[];
+    snapshotId?: string;
   }> => {
     if (!isDataLoaded || isLockedRef.current || persistenceSuspendedRef.current) {
       return { ok: false };
@@ -1600,6 +1616,25 @@ export function useSchoolWorkspaceActions({
         updatedAt: nowIso,
       });
 
+      const demoSnapshot = buildTermSnapshot({
+        students: preset.previousTermSnapshot.students,
+        settings: preset.previousTermSnapshot.settings,
+        classId: classIds[0],
+        label: preset.previousTermSnapshot.label,
+        source: "demo",
+        isDemo: true,
+        nowIso,
+      });
+      const existingSnapIndex = await loadTermSnapshotIndex();
+      const nextSnapIndex = termSnapshotIndexSchema.parse({
+        version: 1,
+        snapshots: [
+          demoSnapshot.meta,
+          ...existingSnapIndex.snapshots.filter((s) => s.id !== demoSnapshot.meta.id),
+        ],
+        updatedAt: nowIso,
+      });
+
       const entries: Array<{ key: string; value: unknown }> = [];
       preset.streams.forEach((stream, index) => {
         entries.push(
@@ -1607,7 +1642,11 @@ export function useSchoolWorkspaceActions({
           { key: resolveClassSettingsStorageKey(classIds[index]), value: stream.settings },
         );
       });
-      entries.push({ key: getWorkspaceIndexStorageKey(), value: nextIndex });
+      entries.push(
+        { key: resolveSnapshotKey(demoSnapshot.meta.id), value: demoSnapshot.payload },
+        { key: resolveSnapshotIndexKey(), value: nextSnapIndex },
+        { key: getWorkspaceIndexStorageKey(), value: nextIndex },
+      );
 
       if (
         !isPristineEmptyDefault &&
@@ -1631,6 +1670,7 @@ export function useSchoolWorkspaceActions({
         showToastRef.current("Could not load Multi-Class Demo. Check device storage.", "error");
         return { ok: false };
       }
+      notifySnapshotsUpdated();
 
       const firstStream = preset.streams[0];
       applyActiveClassState(classIds[0], firstStream.students, firstStream.settings, nextIndex);
@@ -1648,11 +1688,11 @@ export function useSchoolWorkspaceActions({
       });
 
       showToastRef.current(
-        `Loaded Multi-Class Demo: JHS 1A, 1B & 1C grouped as ${preset.groupName} (${totalDemoStudents} students)`,
+        `Loaded Multi-Class Demo: JHS 1A, 1B & 1C grouped as ${preset.groupName} + Prev Term snapshot (${totalDemoStudents} students)`,
         "success",
       );
 
-      return { ok: true, groupId, classIds };
+      return { ok: true, groupId, classIds, snapshotId: demoSnapshot.meta.id };
     } catch (err) {
       if (err instanceof Error && err.name === "StorageBatchRollbackError") {
         markIncompleteRollback();

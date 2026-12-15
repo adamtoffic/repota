@@ -39,6 +39,13 @@ import { isIOSDevice } from "../utils/iosInteraction";
 import { setUnsavedChanges } from "../utils/preloadErrorHandler";
 import { stripDerivedStudentFields } from "../utils/studentSanitizer";
 import {
+  isDemoOnlyDataset,
+  resolveSnapshotWorkspaceClassId,
+  saveTermSnapshot,
+  subscribeToSnapshotChanges,
+} from "../utils/termSnapshots";
+import type { SchoolSettings, StudentRecord } from "../types";
+import {
   matchIncomingBackupToWorkspace,
   type IncomingBackupMatchResult,
   type SingleClassImportMode,
@@ -223,16 +230,21 @@ export function DataBackup({
       return;
     }
     let cancelled = false;
-    void idbStorageApi
-      .hasStoredSnapshots()
-      .then((found) => {
-        if (!cancelled) setHasSnapshots(found);
-      })
-      .catch(() => {
-        if (!cancelled) setHasSnapshots(false);
-      });
+    const refreshHasSnapshots = () => {
+      void idbStorageApi
+        .hasStoredSnapshots()
+        .then((found) => {
+          if (!cancelled) setHasSnapshots(found);
+        })
+        .catch(() => {
+          if (!cancelled) setHasSnapshots(false);
+        });
+    };
+    refreshHasSnapshots();
+    const unsubscribe = subscribeToSnapshotChanges(refreshHasSnapshots);
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [recoveryOnly, workspace]);
 
@@ -844,6 +856,40 @@ export function DataBackup({
         await waitForMigration();
       }
 
+      if (workspace && !recoveryOnly && importMatch && decryptedBackupData) {
+        if (selectedImportMode === "save_to_history") {
+          const incomingStudents = decryptedBackupData.students as StudentRecord[];
+          const incomingSettings = decryptedBackupData.settings as unknown as SchoolSettings;
+          const matchedClassId = resolveSnapshotWorkspaceClassId({
+            sourceClassId: decryptedBackupData.sourceClassId,
+            settings: incomingSettings,
+            workspaceClasses: workspace.workspaceIndex.classes,
+          });
+          const snapRes = await saveTermSnapshot({
+            students: incomingStudents,
+            settings: incomingSettings,
+            ...(matchedClassId ? { classId: matchedClassId } : {}),
+            source: "import",
+            isDemo: isDemoOnlyDataset(incomingStudents),
+          });
+          if (!snapRes.ok) {
+            throw new Error(snapRes.error || "Failed to save backup to Term History.");
+          }
+          setStatus("success");
+          showToast("Saved backup to Term History!", "success");
+          captureEvent("Class_Tool_Used", {
+            tool: "term_snapshot_saved",
+            students_count: incomingStudents.length,
+            school_level: incomingSettings.level || "unknown",
+            source: "import",
+          });
+          isImportingRef.current = false;
+          setIsImporting(false);
+          releaseImportRecoveryOwnership();
+          return;
+        }
+      }
+
       if (workspace && !recoveryOnly && importClassBackup && importMatch && decryptedBackupData) {
         const res = await importClassBackup({
           students: decryptedBackupData.students,
@@ -1035,9 +1081,14 @@ export function DataBackup({
         const schoolName =
           ((activeEntry?.settings?.schoolName as string) || "").trim() || "Workspace Backup";
         const snaps = decryptedWorkspaceBackup.snapshots;
+        const snapIndexObj = snaps?.index as { snapshots?: unknown[] } | undefined;
+        const hasIndexEntries = Array.isArray(snapIndexObj?.snapshots)
+          ? snapIndexObj.snapshots.length > 0
+          : Array.isArray(snaps?.index)
+            ? snaps.index.length > 0
+            : Boolean(snaps?.index && typeof snaps.index === "object" && !("version" in snaps.index));
         const hasIncomingSnapshots = Boolean(
-          snaps &&
-            (snaps.index !== undefined || Object.keys(snaps.items ?? {}).length > 0),
+          snaps && (hasIndexEntries || Object.keys(snaps.items ?? {}).length > 0),
         );
         return {
           schoolName,

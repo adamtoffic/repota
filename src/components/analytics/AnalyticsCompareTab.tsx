@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { SchoolSettings, StudentRecord } from "../../types";
+import type { SchoolSettings, StudentRecord, TermSnapshotPayload } from "../../types";
 import { captureEvent } from "../../utils/analytics";
 import { stripDerivedStudentFields } from "../../utils/studentSanitizer";
 import {
@@ -9,6 +9,7 @@ import {
   type ManualStudentPair,
 } from "../../utils/termComparison";
 import { parseIncomingBackupContent } from "../backup/backupOperations";
+import { TermHistoryPanel } from "../settings/TermHistoryPanel";
 import { CompareBaselineLoader } from "./compare/CompareBaselineLoader";
 import { CompareCohortSection } from "./compare/CompareCohortSection";
 import { CompareMetricsSection } from "./compare/CompareMetricsSection";
@@ -95,6 +96,7 @@ export function AnalyticsCompareTab({
     onSetBaseline({
       loadId: crypto.randomUUID(),
       fileName,
+      sourceKind: "file",
       students: parsedStudents,
       settings: parsedSettings,
     });
@@ -103,6 +105,23 @@ export function AnalyticsCompareTab({
     onExcludeDemoChange(false);
     onIncludePendingChange(false);
     setLockedFile(null);
+  };
+
+  const handleSelectSnapshot = (payload: TermSnapshotPayload) => {
+    onSetBaseline({
+      loadId: crypto.randomUUID(),
+      fileName: payload.meta.label,
+      snapshotId: payload.id,
+      sourceKind: "snapshot",
+      students: payload.students,
+      settings: payload.settings,
+    });
+    onManualPairsChange([]);
+    onModeOverrideChange("auto");
+    onExcludeDemoChange(false);
+    onIncludePendingChange(false);
+    setLockedFile(null);
+    showToast("Loaded snapshot for comparison.", "success");
   };
 
   const handleFileSelected = async (file: File) => {
@@ -179,8 +198,21 @@ export function AnalyticsCompareTab({
 
   return (
     <>
+      <TermHistoryPanel
+        variant="analytics"
+        activeBaselineSnapshotId={baseline?.snapshotId}
+        hasActiveBaseline={Boolean(baseline)}
+        onSelectSnapshot={handleSelectSnapshot}
+        onSnapshotDeleted={(deletedId) => {
+          if (baseline?.snapshotId === deletedId) {
+            handleClear();
+          }
+        }}
+      />
+
       <CompareBaselineLoader
         comparison={comparison}
+        baselineSourceKind={baseline?.sourceKind}
         lockedFile={lockedFile}
         excludeDemoStudents={excludeDemoStudents}
         onFileSelected={handleFileSelected}

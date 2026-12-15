@@ -8,6 +8,27 @@ import { getStorageType, IDB_KEYS as STORAGE_KEYS } from "./idbStorage";
 const CLASS_STUDENTS_PREFIX = "ges_v2_class_students:";
 const CLASS_SETTINGS_PREFIX = "ges_v2_class_settings:";
 const WORKSPACE_INDEX_KEY = STORAGE_KEYS.WORKSPACE_INDEX ?? "ges_v2_workspace_index";
+const SNAPSHOT_INDEX_KEY = STORAGE_KEYS.SNAPSHOT_INDEX ?? "ges_v2_snapshot_index";
+const SNAPSHOT_PREFIX = "ges_v2_snapshot:";
+
+/** Soft advisory threshold for total saved snapshots (Locked Decision D8: never a hard cap on IndexedDB). */
+export const SNAPSHOT_SOFT_WARNING_LIMIT = 24;
+
+export type SnapshotStorageWarningKind =
+  | "snapshot_count_high"
+  | "localstorage_fallback"
+  | "quota_warning"
+  | "quota_critical";
+
+export interface SnapshotStorageAdvisory {
+  /** Always `false` (Locked Decision D8: soft advisories only, never a hard cap). */
+  blocked: false;
+  level: "safe" | "warning" | "critical";
+  storageType: "indexeddb" | "localstorage";
+  warningKind: SnapshotStorageWarningKind | null;
+  snapshotCount: number;
+  message: string | null;
+}
 
 export interface StorageStats {
   usedBytes: number;
@@ -73,7 +94,12 @@ export const getStorageStats = (): StorageStats => {
       if (key.startsWith(CLASS_STUDENTS_PREFIX)) {
         const val = localStorage.getItem(key);
         if (val) studentPayloads.push(val);
-      } else if (key.startsWith(CLASS_SETTINGS_PREFIX) || key === WORKSPACE_INDEX_KEY) {
+      } else if (
+        key.startsWith(CLASS_SETTINGS_PREFIX) ||
+        key === WORKSPACE_INDEX_KEY ||
+        key === SNAPSHOT_INDEX_KEY ||
+        key.startsWith(SNAPSHOT_PREFIX)
+      ) {
         const val = localStorage.getItem(key);
         if (val) settingsPayloads.push(val);
       }
@@ -253,6 +279,74 @@ export const getMultiClassCreationAdvisory = async (
     level: "safe",
     storageType,
     warningKind: null,
+    message: null,
+  };
+};
+
+/**
+ * Evaluates Locked Decision D8 soft storage advisories for saved Term History snapshots:
+ * reuses `70%` / `90%` quota checks and issues soft warnings above `24` snapshots or when
+ * running on `localStorage` fallback without imposing a hard cap.
+ */
+export const getSnapshotStorageAdvisory = async (
+  snapshotCount: number,
+): Promise<SnapshotStorageAdvisory> => {
+  const storageType = getStorageType();
+  const quotaLevel = await getAsyncStorageWarningLevel();
+
+  if (quotaLevel === "critical") {
+    return {
+      blocked: false,
+      level: "critical",
+      storageType,
+      warningKind: "quota_critical",
+      snapshotCount,
+      message:
+        "Device storage is above 90% capacity. Download a workspace .repota backup and delete old snapshots you no longer need.",
+    };
+  }
+
+  if (quotaLevel === "warning") {
+    return {
+      blocked: false,
+      level: "warning",
+      storageType,
+      warningKind: "quota_warning",
+      snapshotCount,
+      message:
+        "Device storage is above 70% capacity. Consider deleting older snapshots or trimming large student photos.",
+    };
+  }
+
+  if (snapshotCount > SNAPSHOT_SOFT_WARNING_LIMIT) {
+    return {
+      blocked: false,
+      level: "warning",
+      storageType,
+      warningKind: "snapshot_count_high",
+      snapshotCount,
+      message: `You have ${snapshotCount} saved snapshots (over ${SNAPSHOT_SOFT_WARNING_LIMIT}). Consider exporting a workspace .repota backup and removing old snapshots to keep Term History tidy.`,
+    };
+  }
+
+  if (storageType === "localstorage" && snapshotCount >= 5) {
+    return {
+      blocked: false,
+      level: "warning",
+      storageType,
+      warningKind: "localstorage_fallback",
+      snapshotCount,
+      message:
+        "Limited browser storage (Private Mode / localStorage fallback): saved snapshots share a ~5 MB limit. Keep .repota backups handy.",
+    };
+  }
+
+  return {
+    blocked: false,
+    level: "safe",
+    storageType,
+    warningKind: null,
+    snapshotCount,
     message: null,
   };
 };

@@ -134,7 +134,7 @@ test.describe("Print-Ready A4 Landscape Broadsheet (Batch 1C E2E)", () => {
       timeout: 10000,
     });
 
-    const fileInput = page.locator('input[type="file"][accept*=".repota"]');
+    const fileInput = page.getByLabel(/Load (Class|Backup) File/i);
     await fileInput.setInputFiles(backupPath);
     const confirmImportBtn = page.getByRole("button", { name: /^Replace Current Class$/i });
     await expect(confirmImportBtn).toBeVisible({ timeout: 10000 });

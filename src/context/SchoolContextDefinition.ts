@@ -158,21 +158,23 @@ export interface SchoolActionsType {
   importClassBackup?: (
     options: ImportClassBackupOptions,
   ) => Promise<{ ok: boolean; classId?: string; hasSbaMismatch?: boolean }>;
-  /** Removes all `demo-` students and `isDemo` classes across the workspace while keeping at least one real class. */
+  /** Removes all `demo-` students, `isDemo` classes, and `isDemo` snapshots across the workspace while keeping at least one real class. */
   clearAllDemoData?: () => Promise<{
     ok: boolean;
     removedStudentsCount: number;
     removedClassesCount: number;
+    removedSnapshotsCount?: number;
   }>;
   /** Creates or updates a `LevelGroup` in `ges_v2_workspace_index` after validating level/exam compatibility. */
   saveLevelGroup?: (input: SaveLevelGroupInput) => Promise<LevelGroup | null>;
   /** Deletes a `LevelGroup` from `ges_v2_workspace_index` without modifying its member classes. */
   deleteLevelGroup?: (groupId: string) => Promise<boolean>;
-  /** Seeds a 3-stream JHS 1 demo workspace (`JHS 1A`, `JHS 1B`, `JHS 1C`) grouped under `"JHS 1"`. */
+  /** Seeds a 3-stream JHS 1 demo workspace (`JHS 1A`, `JHS 1B`, `JHS 1C`) grouped under `"JHS 1"` plus a sample previous-term snapshot. */
   loadMultiClassDemo?: () => Promise<{
     ok: boolean;
     groupId?: string;
     classIds?: string[];
+    snapshotId?: string;
   }>;
   /** Registers a synchronous form-draft flusher (e.g., `SettingsFormProvider`) invoked immediately before class switching. */
   registerBeforeClassSwitchFlush?: (flusher: () => void) => () => void;

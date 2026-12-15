@@ -228,12 +228,12 @@ export function BackupModals({
             <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-800/70 dark:bg-red-950/45 dark:text-red-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
               <div data-record="true">
-                <p className="font-bold">Replaces all classes on this device</p>
+                <p className="font-bold">Replaces all classes &amp; Term History on this device</p>
                 <p className="mt-0.5 text-[11px]">
                   All {workspaceRestore.currentClassCount} current{" "}
-                  {workspaceRestore.currentClassCount === 1 ? "class" : "classes"} will be replaced
-                  atomically with this workspace backup. Your PIN lock and theme preferences stay
-                  intact.
+                  {workspaceRestore.currentClassCount === 1 ? "class" : "classes"} and saved Term
+                  History snapshots will be replaced atomically with this workspace backup. Your PIN
+                  lock and theme preferences stay intact.
                 </p>
               </div>
             </div>
@@ -385,19 +385,27 @@ export function BackupModals({
                 </div>
               </label>
 
-              <label className="border-border bg-subtle/40 flex cursor-not-allowed items-start gap-3 rounded-xl border p-3 opacity-60">
+              <label
+                className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${
+                  workspaceImport.selectedMode === "save_to_history"
+                    ? "border-primary bg-primary/5 dark:bg-primary/15"
+                    : "border-border hover:bg-subtle"
+                }`}
+              >
                 <input
                   type="radio"
                   name="workspace-import-mode"
-                  disabled
-                  className="mt-0.5 h-4 w-4 shrink-0"
+                  checked={workspaceImport.selectedMode === "save_to_history"}
+                  onChange={() => workspaceImport.onSelectMode("save_to_history")}
+                  className="accent-primary mt-0.5 h-4 w-4 shrink-0"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="text-secondary text-xs font-bold" data-record="true">
-                    Save to Term History (Coming in v2.4)
+                  <p className="text-main text-xs font-bold" data-record="true">
+                    Save to Term History
                   </p>
                   <p className="text-muted mt-0.5 text-[11px]">
-                    Archive past-term backups directly into longitudinal term snapshots.
+                    Archive this past-term backup as a photo-free snapshot without altering your
+                    active classes.
                   </p>
                 </div>
               </label>
@@ -423,12 +431,16 @@ export function BackupModals({
                 }`}
               >
                 {isImporting
-                  ? "Importing..."
+                  ? workspaceImport.selectedMode === "save_to_history"
+                    ? "Saving..."
+                    : "Importing..."
                   : workspaceImport.selectedMode === "update_existing"
                     ? "Update Class"
                     : workspaceImport.selectedMode === "new_class"
                       ? "Import as New Class"
-                      : "Replace Current Class"}
+                      : workspaceImport.selectedMode === "save_to_history"
+                        ? "Save to Term History"
+                        : "Replace Current Class"}
               </button>
             </div>
           </div>
