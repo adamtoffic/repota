@@ -145,7 +145,7 @@ test.describe("Repota Real-Browser Core Flows", () => {
     await page.getByRole("button", { name: "Yes, Remove All Students" }).click();
     await expect(page.getByRole("button", { name: "Remove All Students" })).toBeDisabled();
 
-    const fileInput = page.locator('input[type="file"][accept*=".repota"]');
+    const fileInput = page.getByLabel(/Load (Class|Backup) File/i);
     await fileInput.setInputFiles(backupPath);
 
     const confirmImportBtn = page.getByRole("button", { name: /^Replace Current Class$/i });
@@ -274,7 +274,7 @@ test.describe("Repota Real-Browser Core Flows", () => {
     await page.getByRole("button", { name: "Done" }).click();
 
     // Restore Entire Workspace from the downloaded .repota v2 file
-    const fileInput = page.locator('input[type="file"][accept*=".repota"]');
+    const fileInput = page.getByLabel(/Load (Class|Backup) File/i);
     await fileInput.setInputFiles(wsBackupPath);
     await expect(page.getByRole("heading", { name: "Restore Entire Workspace?" })).toBeVisible({
       timeout: 10000,
