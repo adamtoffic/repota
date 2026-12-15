@@ -241,7 +241,7 @@ Cross-term comparison supports two distinct analytical modes:
 
 ---
 
-### Release v2.4 — Term History, Rollover Wizard & Multi-Term Trends *(Priority 4)*
+### Release v2.4 — Term History, Rollover Wizard & Multi-Term Trends *(Priority 4 · Shipped in v2.4.0)*
 
 #### Batch 4A: Photo-Free `TermSnapshot` Storage & Snapshot Manager
 **Goal:** Persist lightweight, photo-free historical term snapshots per class so teachers never lose past-term records when moving to a new term.

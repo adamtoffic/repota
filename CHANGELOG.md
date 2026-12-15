@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-15
+
+### Added
+
+- **Photo-Free Term History & Snapshot Manager (Batch 4A, #88)**: Additive `TermSnapshotMeta` / `TermSnapshotPayload` storage (`ges_v2_snapshot_index`, `ges_v2_snapshot:<id>`) in `src/utils/termSnapshots.ts` with strict Zod validation and fail-closed corrupted-index handling; strips `pictureUrl`, school crests, signatures, `classScoreComponents`, and derived ranking fields for compact snapshots with zero `media-blobs` collisions; `TermHistoryPanel` in `/settings/security` and Analytics `Compare` (save current term with demo-only block, direct app-sealed & password-locked `.repota` import into history, All / This Class filter, inline rename, delete, and D8 soft storage advisories at `>24` snapshots or `70%/90%` quota); `"Save to Term History"` single-class import mode in `DataBackup`; full-workspace `.repota` v2 backup export & atomic snapshot replacement on restore; and Multi-Class Demo preset seeding a matching previous-term snapshot for `JHS 1A` with single-click demo cleanup
+- **End-of-Term Rollover Wizard (Batch 4B, #89)**: 3-step `TermRolloverModal` (`Archive` → `Advance` → `Reset` + Undo completion view) wired into Dashboard `Class Tools` and `ClassSwitcher` via pure `src/utils/termRollover.ts` and atomic `rolloverTerms` / `undoTermRollover` workspace actions; supports **Next Term** (Termly & Semester progression for the active class or multi-class same-year checklist per `D14`, excluding mismatched `examType` / demo-only / empty classes) and **Promote Class** (Ghanaian class-name progression hints + optional `"Repeated"` / `"Withdrawn"` filtering); preserves `student.id`, demographics, `admissionNumber`, `guardianPhone`, `pictureUrl`, crests, signatures, and SBA component structures while resetting term scores, attendance, remarks, `promotionStatus`, and `feeStatus`; includes checked-by-default `"Carry forward unpaid fee arrears balances"` for `PRIVATE` schools (`D18`), optional Class/Workspace `.repota` downloads, and compacted `TermHistoryPanel` UX (4-item preview, year/search filters, `"Rollover"` badge) with updated `SecurityBackupSection` layout
+- **Multi-Term Trajectory Analytics — 3+ Terms / Mocks (Batch 4C, #90)**: Pure multi-term trajectory engine (`src/utils/termTrajectory.ts` + `src/utils/termComparisonPrimitives.ts`, re-exported via `src/utils/termComparison.ts`) supporting 2–6 saved `TermSnapshot`s plus the active term (`MAX_TRAJECTORY_CHECKPOINTS = 7`) across chronological Terms, Semesters, Mocks, and Same-Term Year-over-Year series in both **Class / YoY Aggregate** and **Longitudinal Cohort** modes (`manual` → `id` → `admissionNumber` → `name + gender` → reversed token match with DOB tie-breaking); upgraded `AnalyticsCompareTab` with `Head-to-Head (2 Terms)` / `Multi-Term Trends (3+ Terms)` switcher, Recharts Class Average, Pass Rate, reversed-axis Mean Aggregate, and toggleable Subject Trend charts emitting `null` gaps (never `0`s) for absent/ungraded checkpoints, clickable Student Trajectory modal drill-down (`StudentTrajectoryDetailCard`), cross-checkpoint manual pairing, unavailable-snapshot recovery banner, and formula-escaped Multi-Term CSV export
+- **Report Card Template Page Frames & Primary OWOP Default (#87, #86)**: Added `TemplatePageFrame` (`>= 5mm` printer-safe A4 frames and open-sided edge accents adapting to custom `primaryColor` + `accentColor` and monochrome `B&W` mode across `Original`, `Classic`, `Executive`, `Modern`, and `Scholar`, leaving `Heritage` and borderless `Minimal` unchanged, #87); added `"Our World Our People"` to `DEFAULT_SUBJECTS.PRIMARY` with `"OWOP"` broadsheet abbreviation and CSV/stream alias normalization (#86)
+
+### Changed & Hardened
+
+- **Seamless Settings Class Name Auto-Sync (#85)**: Removed the extra `"Update Class Name Everywhere?"` confirmation modal in `SettingsFormContext`, deferring `className` commits out of mid-typing debounces while auto-syncing students on blur, `Enter`, sub-route navigation, and level changes with a guarded **Undo** toast
+
+### Compatibility
+
+- 100% backward-compatible with `v2.3.0`, `v2.2.0`, `v2.1.0`, `v2.0.0`, and `v1.0.0` storage (`ges_v1_students`, `ges_v1_settings`), IndexedDB (`repota-storage` v2 with `idb-blob://`), JSON backups, and `.repota` v1/v2 encrypted archives; `TermSnapshot` storage (`ges_v2_snapshot_index`, `ges_v2_snapshot:<id>`) is additive inside `app-data` with zero IndexedDB schema version bump and strips all media blobs and SBA task breakdowns
+
 ## [2.3.0] - 2026-12-06
 
 ### Added
@@ -104,7 +121,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional PIN protection
 - No tracking or telemetry
 
-[Unreleased]: https://github.com/adamtoffic/repota/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/adamtoffic/repota/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/adamtoffic/repota/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/adamtoffic/repota/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/adamtoffic/repota/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/adamtoffic/repota/compare/v2.0.0...v2.1.0

@@ -21,6 +21,7 @@ Repota is an offline-first, privacy-first PWA for Ghanaian GES report cards buil
 - **State & Persistence (`src/context/SchoolContext.tsx`, `src/hooks/useSchoolData.ts`, `src/utils/backupValidation.ts`):**
   - Prefer granular slice hooks (`useSchoolStudents`, `useSchoolSettings`, `useSchoolActions`, `useSchoolLifecycle`, `useSchoolWorkspace`, `useOptionalSchoolWorkspace`) over `useSchoolData()` in leaf components to avoid unnecessary re-renders.
   - Before replacing storage during single-class or `repota-workspace-v2` full-workspace backup import/recovery, call `waitForMigration()` and `suspendPersistence()`; on `IncompleteRollbackError`, call `markIncompleteRollback()`.
+  - `TermSnapshot` payloads (`ges_v2_snapshot_index`, `ges_v2_snapshot:<id>` in `src/utils/termSnapshots.ts`) must stay photo-free and SBA-component-free (stripped of `pictureUrl`, crests, signatures, `classScoreComponents`, and derived rank fields), and end-of-term rollover (`src/utils/termRollover.ts`, `rolloverTerms`) must preserve `student.id` and load fully hydrated sibling records so `media-blobs` GC never drops photos.
   - `deletePendingStudents()` removes **only** students with zero scores entered (`hasNoScoresEntered`), preserving partially scored pending students.
 - **Domain Data Units (`src/types/index.ts`, `src/utils/scoreConversion.ts`, `src/utils/studentValidation.ts`):**
   - `SavedSubject.examScore` is stored **weighted** (`0..SchoolSettings.examScoreMax`), not raw `0–100`. Convert UI and CSV inputs via `convertExamRawToWeighted` / `formatExamWeightedAsRaw`.
