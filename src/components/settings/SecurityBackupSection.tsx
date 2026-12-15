@@ -47,7 +47,7 @@ export function SecurityBackupSection() {
   }, [checkBiometric]);
 
   return (
-    <>
+    <div data-testid="security-backup-stack" className="flex flex-col gap-6">
       <fieldset disabled={isPersistenceSuspended} className="m-0 min-w-0 border-0 p-0">
         {/* CARD 6: SECURITY & PRIVACY */}
         <div className="border-border bg-surface rounded-xl border p-5 shadow-sm sm:p-6">
@@ -215,14 +215,14 @@ export function SecurityBackupSection() {
         </div>
       </fieldset>
 
+      {/* BACKUP & RESTORE (immediately reachable below Security & Privacy) */}
+      <DataBackup />
+
       {/* STORAGE MONITORING */}
       <StorageMonitor />
 
       {/* TERM HISTORY & SNAPSHOTS */}
       <TermHistoryPanel variant="settings" />
-
-      {/* BACKUP & DANGER ZONE */}
-      <DataBackup />
 
       {/* RESET & CLEANUP */}
       <div className="bg-surface rounded-xl border border-red-200 p-5 shadow-sm sm:p-6 dark:border-red-900/70">
@@ -316,6 +316,6 @@ export function SecurityBackupSection() {
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }

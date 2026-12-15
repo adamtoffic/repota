@@ -4,9 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "../constants/defaultSettings";
 import { DEFAULT_SUBJECTS } from "../constants/defaultSubjects";
 import { DataBackup } from "../components/DataBackup";
+import { DataGate } from "../components/DataGate";
+import { SecurityBackupSection } from "../components/settings/SecurityBackupSection";
 import { TermHistoryPanel } from "../components/settings/TermHistoryPanel";
 import { SchoolProvider } from "../context/SchoolContext";
 import { SchoolContext, type SchoolContextType } from "../context/SchoolContextDefinition";
+import { SettingsFormProvider } from "../context/SettingsFormContext";
 import { useSchoolActions, useSchoolLifecycle } from "../hooks/useSchoolData";
 import { Analytics } from "../pages/Analytics";
 import { DEFAULT_CLASS_ID } from "../schemas/workspaceSchema";
@@ -626,5 +629,104 @@ describe("Batch 4A — TermHistoryPanel, Analytics Compare, DataBackup & Demo In
     const idxAfterClear = await loadTermSnapshotIndex();
     expect(idxAfterClear.snapshots.map((s) => s.id)).toEqual([realSnap.meta.id]);
     expect(memoryDb.has(`ges_v2_snapshot:${loadRes!.snapshotId}`)).toBe(false);
+  });
+
+  it("compacts long Term History lists to 4 items, supports search and year filtering, and renders Rollover badges", async () => {
+    const user = userEvent.setup();
+    const settings = makeJhsSettings();
+    const students = [
+      makeStudent("11111111-1111-4111-8111-000000000001", "Ama Serwaa", 80, "Female"),
+    ];
+
+    const fixtures = [
+      { id: "snap-1", label: "JHS 1A • First Term • 2025/2026", year: "2025/2026", source: "rollover" as const },
+      { id: "snap-2", label: "JHS 1B • First Term • 2025/2026", year: "2025/2026", source: "manual" as const },
+      { id: "snap-3", label: "JHS 2A • Second Term • 2025/2026", year: "2025/2026", source: "manual" as const },
+      { id: "snap-4", label: "JHS 2B • Second Term • 2025/2026", year: "2025/2026", source: "manual" as const },
+      { id: "snap-5", label: "JHS 3A • Third Term • 2024/2025", year: "2024/2025", source: "rollover" as const },
+      { id: "snap-6", label: "Primary 6 • Third Term • 2024/2025", year: "2024/2025", source: "import" as const },
+    ];
+
+    const metas: TermSnapshotMeta[] = fixtures.map((f) => {
+      const built = buildTermSnapshot({
+        id: f.id,
+        students,
+        settings: makeJhsSettings({ academicYear: f.year }),
+        classId: DEFAULT_CLASS_ID,
+        label: f.label,
+        source: f.source,
+        nowIso: NOW,
+      });
+      memoryDb.set(`ges_v2_snapshot:${built.meta.id}`, built.payload);
+      return built.meta;
+    });
+    memoryDb.set("ges_v2_snapshot_index", {
+      version: 1,
+      snapshots: metas,
+      updatedAt: NOW,
+    });
+
+    render(
+      <SchoolContext.Provider value={makeContext(students, settings)}>
+        <TermHistoryPanel variant="settings" />
+      </SchoolContext.Provider>,
+    );
+
+    // Compact view renders first 4 items + expand toggle + Rollover badge
+    expect(await screen.findByText("JHS 1A • First Term • 2025/2026")).toBeInTheDocument();
+    expect(screen.getByText("Rollover")).toBeInTheDocument();
+    expect(screen.queryByText("JHS 3A • Third Term • 2024/2025")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Show all 6 snapshots/i })).toBeInTheDocument();
+
+    // Expand & collapse
+    await user.click(screen.getByRole("button", { name: /Show all 6 snapshots/i }));
+    expect(screen.getByText("Primary 6 • Third Term • 2024/2025")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Show fewer/i }));
+    expect(screen.queryByText("Primary 6 • Third Term • 2024/2025")).not.toBeInTheDocument();
+
+    // Filter by academic year
+    await user.selectOptions(
+      screen.getByLabelText(/Filter snapshots by academic year/i),
+      "2024/2025",
+    );
+    expect(screen.getByText("JHS 3A • Third Term • 2024/2025")).toBeInTheDocument();
+    expect(screen.getByText("Primary 6 • Third Term • 2024/2025")).toBeInTheDocument();
+    expect(screen.queryByText("JHS 1A • First Term • 2025/2026")).not.toBeInTheDocument();
+
+    // Search across all years
+    await user.selectOptions(screen.getByLabelText(/Filter snapshots by academic year/i), "all");
+    await user.type(screen.getByLabelText(/Search term snapshots/i), "Primary 6");
+    expect(screen.getByText("Primary 6 • Third Term • 2024/2025")).toBeInTheDocument();
+    expect(screen.queryByText("JHS 1A • First Term • 2025/2026")).not.toBeInTheDocument();
+  });
+
+  it("renders SecurityBackupSection with flex gap-6 spacing and DataBackup positioned above TermHistoryPanel", async () => {
+    const settings = makeJhsSettings();
+    const students = [
+      makeStudent("11111111-1111-4111-8111-000000000001", "Ama Serwaa", 80, "Female"),
+    ];
+    memoryDb.set("ges_v1_students", students);
+    memoryDb.set("ges_v1_settings", settings);
+
+    render(
+      <SchoolProvider>
+        <DataGate>
+          <SettingsFormProvider>
+            <SecurityBackupSection />
+          </SettingsFormProvider>
+        </DataGate>
+      </SchoolProvider>,
+    );
+
+    const stack = await screen.findByTestId("security-backup-stack");
+    expect(stack.className).toContain("flex");
+    expect(stack.className).toContain("flex-col");
+    expect(stack.className).toContain("gap-6");
+
+    const backupHeading = screen.getByRole("heading", { name: /Share & Transfer Data/i });
+    const historyHeading = screen.getByRole("heading", { name: /Term History & Snapshots/i });
+    expect(
+      backupHeading.compareDocumentPosition(historyHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

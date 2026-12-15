@@ -9,6 +9,7 @@ import {
   GitCompareArrows,
   Lock,
   Pencil,
+  Search,
   Trash2,
   Upload,
   X,
@@ -62,6 +63,8 @@ interface LockedSnapshotImport {
   isUnlocking?: boolean;
 }
 
+const COMPACT_SNAPSHOT_LIMIT = 4;
+
 function formatSnapshotSize(bytes?: number): string {
   if (typeof bytes !== "number" || bytes <= 0) return "~1 KB";
   const kb = Math.max(1, Math.round(bytes / 1024));
@@ -95,6 +98,9 @@ export function TermHistoryPanel({
   const [isLoadingIndex, setIsLoadingIndex] = useState(true);
   const [advisory, setAdvisory] = useState<SnapshotStorageAdvisory | null>(null);
   const [scopeFilter, setScopeFilter] = useState<"all" | "this_class">("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [yearFilter, setYearFilter] = useState("all");
+  const [showAllSnapshots, setShowAllSnapshots] = useState(false);
   const [isExpandedInCompare, setIsExpandedInCompare] = useState(false);
 
   // Save current term inline form state
@@ -124,6 +130,9 @@ export function TermHistoryPanel({
     setDraftLabel("");
     setEditingId(null);
     setEditingLabel("");
+    setSearchQuery("");
+    setYearFilter("all");
+    setShowAllSnapshots(false);
   }
 
   // Auto-collapse panel in Analytics Compare once a comparison becomes active
@@ -177,12 +186,43 @@ export function TermHistoryPanel({
     snapshots.some((s) => s.classId !== activeClassId);
   const activeFilter = showClassFilter ? scopeFilter : "all";
 
+  const availableYears = useMemo(
+    () =>
+      Array.from(new Set(snapshots.map((s) => s.academicYear).filter(Boolean))).sort((a, b) =>
+        b.localeCompare(a),
+      ),
+    [snapshots],
+  );
+  const effectiveYearFilter = availableYears.includes(yearFilter) ? yearFilter : "all";
+  const showFilterToolbar =
+    showClassFilter || snapshots.length > COMPACT_SNAPSHOT_LIMIT || availableYears.length > 1;
+
   const visibleSnapshots = useMemo(() => {
-    if (activeFilter === "this_class" && activeClassId) {
-      return snapshots.filter((s) => s.classId === activeClassId);
-    }
-    return snapshots;
-  }, [activeClassId, activeFilter, snapshots]);
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+    return snapshots.filter((snap) => {
+      if (activeFilter === "this_class" && activeClassId && snap.classId !== activeClassId) {
+        return false;
+      }
+      if (effectiveYearFilter !== "all" && snap.academicYear !== effectiveYearFilter) {
+        return false;
+      }
+      if (normalizedQuery) {
+        const haystack = `${snap.label} ${snap.className} ${snap.term} ${snap.academicYear}`.toLowerCase();
+        if (!haystack.includes(normalizedQuery)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [activeClassId, activeFilter, effectiveYearFilter, searchQuery, snapshots]);
+
+  const isSearchActive = Boolean(searchQuery.trim());
+  const canCompact =
+    !showAllSnapshots && !isSearchActive && visibleSnapshots.length > COMPACT_SNAPSHOT_LIMIT;
+  const displayedSnapshots = useMemo(
+    () => (canCompact ? visibleSnapshots.slice(0, COMPACT_SNAPSHOT_LIMIT) : visibleSnapshots),
+    [canCompact, visibleSnapshots],
+  );
 
   const openSaveForm = () => {
     if (!canSaveCurrent) return;
@@ -651,40 +691,82 @@ export function TermHistoryPanel({
         </div>
       )}
 
-      {/* Scope Filter Pills */}
-      {showClassFilter && (
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setScopeFilter("all")}
-            aria-pressed={activeFilter === "all"}
-            data-record="true"
-            className={`rounded-full px-3 py-1 text-xs font-bold transition ${
-              activeFilter === "all"
-                ? "bg-primary text-white"
-                : "bg-subtle text-secondary hover:text-main"
-            }`}
-          >
-            All ({snapshots.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setScopeFilter("this_class")}
-            aria-pressed={activeFilter === "this_class"}
-            data-record="true"
-            className={`rounded-full px-3 py-1 text-xs font-bold transition ${
-              activeFilter === "this_class"
-                ? "bg-primary text-white"
-                : "bg-subtle text-secondary hover:text-main"
-            }`}
-          >
-            This Class ({classScopedCount})
-          </button>
+      {/* Scope, Year & Search Filter Bar */}
+      {showFilterToolbar && (
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            {showClassFilter && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setScopeFilter("all")}
+                  aria-pressed={activeFilter === "all"}
+                  data-record="true"
+                  className={`rounded-full px-3 py-1 text-xs font-bold transition ${
+                    activeFilter === "all"
+                      ? "bg-primary text-white"
+                      : "bg-subtle text-secondary hover:text-main"
+                  }`}
+                >
+                  All ({snapshots.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScopeFilter("this_class")}
+                  aria-pressed={activeFilter === "this_class"}
+                  data-record="true"
+                  className={`rounded-full px-3 py-1 text-xs font-bold transition ${
+                    activeFilter === "this_class"
+                      ? "bg-primary text-white"
+                      : "bg-subtle text-secondary hover:text-main"
+                  }`}
+                >
+                  This Class ({classScopedCount})
+                </button>
+              </>
+            )}
+
+            {availableYears.length > 1 && (
+              <select
+                aria-label="Filter snapshots by academic year"
+                value={effectiveYearFilter}
+                onChange={(e) => setYearFilter(e.target.value)}
+                className="border-border-strong bg-input text-main rounded-lg border px-2.5 py-1.5 text-xs font-semibold outline-none focus:ring-1"
+              >
+                <option value="all">All Years</option>
+                {availableYears.map((year) => (
+                  <option key={year} value={year}>
+                    {year}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {snapshots.length > COMPACT_SNAPSHOT_LIMIT && (
+            <div className="relative min-w-0 sm:w-64">
+              <Search className="text-muted pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search term snapshots"
+                placeholder="Filter by class, term, or label..."
+                className="border-border-strong bg-input text-main placeholder:text-muted w-full rounded-lg border py-1.5 pr-3 pl-8 text-xs outline-none focus:ring-1"
+              />
+            </div>
+          )}
         </div>
       )}
 
       {/* Snapshot List */}
-      <div className="mt-4 space-y-2.5">
+      <div
+        className={`mt-4 space-y-2.5 ${
+          displayedSnapshots.length > COMPACT_SNAPSHOT_LIMIT
+            ? "max-h-[440px] overflow-y-auto pr-1"
+            : ""
+        }`}
+      >
         {isLoadingIndex ? (
           <p className="text-muted text-xs" data-record="true">
             Loading saved term snapshots...
@@ -694,15 +776,33 @@ export function TermHistoryPanel({
             <p className="text-secondary text-xs font-semibold" data-record="true">
               {snapshots.length === 0
                 ? "No saved term snapshots yet."
-                : "No snapshots linked to this class yet."}
+                : isSearchActive || effectiveYearFilter !== "all"
+                  ? "No snapshots match the current filter."
+                  : "No snapshots linked to this class yet."}
             </p>
             <p className="text-muted mt-1 text-[11px]" data-record="true">
-              Save the current term before clearing scores, or import a past .repota file directly
-              into Term History.
+              {snapshots.length === 0
+                ? "Save the current term before clearing scores, or import a past .repota file directly into Term History."
+                : isSearchActive || effectiveYearFilter !== "all"
+                  ? "Try clearing the search or year filter."
+                  : "Save this class's current term or switch to All to view other classes."}
             </p>
+            {(isSearchActive || effectiveYearFilter !== "all") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery("");
+                  setYearFilter("all");
+                }}
+                data-record="true"
+                className="text-primary-text mt-2 text-xs font-bold hover:underline"
+              >
+                Clear filters
+              </button>
+            )}
           </div>
         ) : (
-          visibleSnapshots.map((meta) => {
+          displayedSnapshots.map((meta) => {
             const isEditingThis = editingId === meta.id;
             const isComparingThis = activeBaselineSnapshotId === meta.id;
 
@@ -765,6 +865,11 @@ export function TermHistoryPanel({
                         {meta.source === "import" && (
                           <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
                             Imported
+                          </span>
+                        )}
+                        {meta.source === "rollover" && (
+                          <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                            Rollover
                           </span>
                         )}
                       </div>
@@ -836,6 +941,29 @@ export function TermHistoryPanel({
           })
         )}
       </div>
+
+      {visibleSnapshots.length > COMPACT_SNAPSHOT_LIMIT && !isSearchActive && (
+        <div data-no-print="true" className="mt-3 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setShowAllSnapshots((prev) => !prev)}
+            data-record="true"
+            className="border-border-strong bg-surface text-primary-text hover:bg-subtle inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-bold transition"
+          >
+            {showAllSnapshots ? (
+              <>
+                <span>Show fewer</span>
+                <ChevronUp className="h-3.5 w-3.5" />
+              </>
+            ) : (
+              <>
+                <span>Show all {visibleSnapshots.length} snapshots</span>
+                <ChevronDown className="h-3.5 w-3.5" />
+              </>
+            )}
+          </button>
+        </div>
+      )}
 
       <ConfirmModal
         isOpen={Boolean(pendingDeleteMeta)}
