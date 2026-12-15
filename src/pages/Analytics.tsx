@@ -17,7 +17,11 @@ import {
   useSchoolSettings,
   useSchoolStudents,
 } from "../hooks/useSchoolData";
-import { AnalyticsCompareTab, type LoadedBaselineDataset } from "../components/analytics/AnalyticsCompareTab";
+import {
+  AnalyticsCompareTab,
+  type CompareViewMode,
+  type LoadedBaselineDataset,
+} from "../components/analytics/AnalyticsCompareTab";
 import { AnalyticsDemographicsTab } from "../components/analytics/AnalyticsDemographicsTab";
 import { AnalyticsInsightsTab } from "../components/analytics/AnalyticsInsightsTab";
 import { AnalyticsOverviewTab } from "../components/analytics/AnalyticsOverviewTab";
@@ -109,6 +113,7 @@ export const Analytics: React.FC = () => {
   }>({ key: null, streams: [], failedClassNames: [] });
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [copiedBrief, setCopiedBrief] = useState(false);
+  const [compareViewMode, setCompareViewMode] = useState<CompareViewMode>("head_to_head");
   const [compareBaseline, setCompareBaseline] = useState<LoadedBaselineDataset | null>(null);
   const [compareManualPairs, setCompareManualPairs] = useState<ManualStudentPair[]>([]);
   const [compareModeOverride, setCompareModeOverride] = useState<ComparisonMode>("auto");
@@ -563,7 +568,7 @@ export const Analytics: React.FC = () => {
 
   const analyticsPdfKey = useMemo(
     () =>
-      `${analyticsScope}|${activeView}|${levelRankBy}|${levelProceedWithWarnings}|${levelCombinedResult?.rankedStudents.length ?? 0}|${effectiveSettings.className || ""}|${JSON.stringify(filters)}|${filteredStudents
+      `${analyticsScope}|${activeView}|${compareViewMode}|${levelRankBy}|${levelProceedWithWarnings}|${levelCombinedResult?.rankedStudents.length ?? 0}|${effectiveSettings.className || ""}|${JSON.stringify(filters)}|${filteredStudents
         .map((s) => `${s.id}:${s.totalScore ?? 0}`)
         .join(",")}|${compareBaseline?.loadId ?? ""}|${compareBaseline?.students.length ?? 0}|${compareModeOverride}|${compareExcludeDemo}|${compareIncludePending}|${compareManualPairs
         .map((p) => `${p.baselineStudentId}:${p.currentStudentId}`)
@@ -571,6 +576,7 @@ export const Analytics: React.FC = () => {
     [
       analyticsScope,
       activeView,
+      compareViewMode,
       levelRankBy,
       levelProceedWithWarnings,
       levelCombinedResult?.rankedStudents.length,
@@ -1264,6 +1270,8 @@ export const Analytics: React.FC = () => {
               <AnalyticsCompareTab
                 students={students}
                 settings={settings}
+                compareViewMode={compareViewMode}
+                onCompareViewModeChange={setCompareViewMode}
                 baseline={compareBaseline}
                 onSetBaseline={setCompareBaseline}
                 onClearBaseline={() => {
