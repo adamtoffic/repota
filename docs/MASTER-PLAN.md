@@ -130,7 +130,7 @@ Cross-term comparison supports two distinct analytical modes:
 | :---: | :--- | :--- | :--- |
 | `[x]` | **#1 — Print-Ready A4 Landscape Broadsheet (Master Mark Sheet PDF)** | Priority 1 (Now) | `Release v2.1 → Batch 1C` |
 | `[x]` | **#2 — Multi-Subject Teacher Sheet Merger ("Collect & Merge")** | Priority 2 (Core Collab) | `Release v2.3 → Batch 3C` |
-| `[ ]` | **#3 — End-of-Term Rollover Wizard** | Priority 3 (Term Continuity) | `Release v2.4 → Batch 4B` |
+| `[x]` | **#3 — End-of-Term Rollover Wizard** | Priority 3 (Term Continuity) | `Release v2.4 → Batch 4B` |
 | `[ ]` | **#4 — One-Tap WhatsApp Parent Sharing & 2-Up Ink-Saver Slips** | Backlog | `Release v2.5+ → Batch 5A` |
 | `[ ]` | **#5 — BECE / WASSCE Mock Readiness Tracker (JHS 3 & SHS 3)** | Backlog | `Release v2.5+ → Batch 5B` |
 | `[ ]` | **#6 — Speech Day Honor Roll & Printable Merit Certificates** | Backlog | `Release v2.5+ → Batch 5C` |
@@ -257,11 +257,11 @@ Cross-term comparison supports two distinct analytical modes:
 **Goal:** Replace risky manual score-clearing with a safe 3-step end-of-term / end-of-year rollover flow that preserves student IDs & photos for longitudinal tracking.
 - **Target Files:** `src/components/TermRolloverModal.tsx` (new), `src/context/SchoolContext.tsx`, `src/pages/Dashboard.tsx`.
 - **Tasks:**
-  - [ ] Build 3-step wizard for the **active class** (warning/blocking on demo-only classes) PLUS an optional **"Advance multiple classes to Next Term (same year)"** checklist for `Term 1 → Term 2` and `Term 2 → Term 3` (deferring cross-class repeater redistribution to a later batch):
+  - [x] Build 3-step wizard for the **active class** (warning/blocking on demo-only classes) PLUS an optional **"Advance multiple classes to Next Term (same year)"** checklist for `Term 1 → Term 2` and `Term 2 → Term 3` (deferring cross-class repeater redistribution to a later batch):
     1. **Archive:** Auto-save a `TermSnapshot` for each selected class + prompt optional `.repota` download.
     2. **Advance / Promote:** Choose *"Next Term (same class)"* (e.g., `First Term` → `Second Term`) or *"Promote Class"* (single class: e.g., `JHS 1A` → `JHS 2A`, `2025/2026` → `2026/2027`, optionally filtering out students marked `"Repeated"` / `"Withdrawn"`).
     3. **Reset Term Scores & Statuses:** Preserve `student.id`, demographics, `admissionNumber`, `guardianPhone`, and `pictureUrl`; clear scores, attendance, conduct, interest, teacher remarks, and `promotionStatus`; reset `feeStatus` for the new term, and (for `PRIVATE` schools) show a checked-by-default option **"Carry forward unpaid `feeArrears` balances"** (unchecking zeroes arrears).
-  - [ ] Execute rollover safely with undo-friendly snapshot fallback and test all promotion/fee/filter edge cases + run `lint`, `tsc -b`, `test`.
+  - [x] Execute rollover safely with undo-friendly snapshot fallback and test all promotion/fee/filter edge cases + run `lint`, `tsc -b`, `test`.
 
 #### Batch 4C: Multi-Term Trajectory Analytics (3+ Terms / Mocks)
 **Goal:** Upgrade Analytics `Compare` tab from 2-term head-to-head to multi-term / multi-mock trend lines and individual student trajectory inspection.

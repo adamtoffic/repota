@@ -12,6 +12,11 @@ import type {
   WorkspaceIndex,
 } from "../types";
 import type { SingleClassImportMode } from "../utils/workspaceImportMatcher";
+import type {
+  TermRolloverOptions,
+  TermRolloverResult,
+  TermRolloverUndoSnapshot,
+} from "../utils/termRollover";
 
 export type LoadKeyStatus = "ok" | "error";
 export type LoadStatus = {
@@ -180,6 +185,14 @@ export interface SchoolActionsType {
   registerBeforeClassSwitchFlush?: (flusher: () => void) => () => void;
   /** Returns the current active class ID synchronously (for unmount guards without stale closures). */
   getActiveClassId?: () => string;
+  /**
+   * Archives photo-free `TermSnapshot`s (`source: "rollover"`), advances term/year/class metadata,
+   * resets per-term scores and statuses while preserving student IDs & `media-blobs` photos,
+   * and commits everything atomically with an undo snapshot fallback.
+   */
+  rolloverTerms?: (options: TermRolloverOptions) => Promise<TermRolloverResult>;
+  /** Restores pre-rollover students, settings, workspace index, and removes rollover-created snapshots. */
+  undoTermRollover?: (undoSnapshot: TermRolloverUndoSnapshot) => Promise<boolean>;
 }
 
 export interface SchoolLifecycleType {

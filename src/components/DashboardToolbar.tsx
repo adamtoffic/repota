@@ -15,6 +15,7 @@ import {
   RefreshCw,
   GraduationCap,
   Table2,
+  CalendarClock,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
@@ -53,6 +54,7 @@ interface ToolbarProps {
   onSyncClassSubjects?: () => void;
   onBulkPromotion?: () => void;
   onAutoRemarks: () => void;
+  onTermRollover?: () => void;
   onClearScores: () => void;
   onExportStudentList: () => void;
 }
@@ -90,6 +92,7 @@ export function DashboardToolbar({
   onSyncClassSubjects,
   onBulkPromotion,
   onAutoRemarks,
+  onTermRollover,
   onClearScores,
   onExportStudentList,
 }: ToolbarProps) {
@@ -511,6 +514,24 @@ export function DashboardToolbar({
                 >
                   Term Cleanup
                 </p>
+                {onTermRollover && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onTermRollover();
+                      setShowMenu(false);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl bg-indigo-50/80 px-3 py-3 text-left text-sm font-bold text-indigo-900 hover:bg-indigo-100/80 sm:py-2.5 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+                    data-record="true"
+                  >
+                    <CalendarClock
+                      size={16}
+                      className="shrink-0 text-indigo-600 dark:text-indigo-400"
+                    />{" "}
+                    End-of-Term Rollover
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
