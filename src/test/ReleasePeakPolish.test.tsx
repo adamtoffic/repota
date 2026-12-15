@@ -208,6 +208,6 @@ describe("Release Peak Polish — ConfirmModal privacy, DashboardToolbar mobile 
 describe("Footer version sync", () => {
   it("renders the package.json version injected via __APP_VERSION__", () => {
     render(<Footer />);
-    expect(screen.getByText("v2.3.0")).toBeInTheDocument();
+    expect(screen.getByText("v2.4.0")).toBeInTheDocument();
   });
 });

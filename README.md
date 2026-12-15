@@ -14,12 +14,13 @@ Repota is an open-source Progressive Web App built for Ghanaian educators. It he
 ## ✨ Core Features
 
 - **GES-aligned grading & SBA markbook** for KG, Primary, JHS, and SHS (multi-task SBA weights, Quick Gradebook, Subject Score Pack `.zip` export & **Collect & Merge** multi-subject CSV merger, and automatic level-change subject reconciliation)
-- **7 A4 print-ready report templates + A4 Landscape Master Broadsheet** with live scaled previews, optional Class / Level / Both ranking scopes, single-class & combined-stream print/PDF export, Color & monochrome `B&W` print modes, custom school brand colors, Islamic Bismillah headers, and iOS PWA PDF Share Sheet support
+- **7 A4 print-ready report templates + A4 Landscape Master Broadsheet** with tailored printer-safe A4 page frames adapting to custom primary/accent colors, live scaled previews, optional Class / Level / Both ranking scopes, single-class & combined-stream print/PDF export, Color & monochrome `B&W` print modes, Islamic Bismillah headers, and iOS PWA PDF Share Sheet support
 - **Combine parallel streams (`/combine`) & native Level Groups**: Group streams (`LevelGroupModal`) once for one-click Combined CSV, Combined Landscape Broadsheet, and Level Scope Analytics (with **Stream Comparison**), or combine external `.repota` backups in-memory with GES subject alignment and CSSPS aggregate tie-breaking
 - **Multi-class workspace (`ClassSwitcher`)**: Manage parallel streams and multiple classes in one browser with Blank/Duplicate stream creation, opt-in school branding sync across classes, pinned `/print?classId=` tabs, and smart single-class `.repota` re-import detection
+- **Term History & End-of-Term Rollover Wizard**: Lightweight, photo-free `TermSnapshot` archives (`TermHistoryPanel`) and a 3-step `Archive → Advance → Reset` rollover flow (`TermRolloverModal`, supporting Next Term single/multi-class & Promote Class with repeater filtering, `PRIVATE` arrears carry-forward, and one-click Undo) while preserving student IDs and photos
 - **Offline-first IndexedDB storage** with dark/light/system themes and mobile-first navigation shell
-- **Class analytics dashboard** across Overview, Subjects, Demographics, AI Insights, and **Cross-Term Compare** (Aggregate/YoY & Longitudinal cohort tracking with CSV export)
-- **Encrypted single-class & full-workspace `.repota` backup & restore**: AES-256-GCM `.repota` v1/v2 files with streaming Low-RAM photo guard (`>= 15 MB` threshold) and atomic multi-class rollback recovery
+- **Class analytics dashboard** across Overview, Subjects, Demographics, AI Insights, and **Cross-Term Compare** (**Head-to-Head (2 Terms)** & **Multi-Term Trends (3+ Terms / Mocks)** trajectory charts with clickable Student Trajectory drill-down and CSV export)
+- **Encrypted single-class & full-workspace `.repota` backup & restore**: AES-256-GCM `.repota` v1/v2 files (including Term History snapshots) with streaming Low-RAM photo guard (`>= 15 MB` threshold) and atomic multi-class rollback recovery
 - **PIN and biometric lock options** with auto-lock and recovery code / security question reset
 
 ---
