@@ -19,6 +19,8 @@ import { DashboardToolbar } from "../components/DashboardToolbar";
 import { Link } from "@tanstack/react-router";
 import { EmptyState } from "../components/EmptyState";
 import { ConfirmModal } from "../components/ConfirmModal";
+import { AutoRemarksModal } from "../components/AutoRemarksModal";
+import type { AutoRemarksBatchOptions } from "../utils/remarksBatch";
 import { useDebounce } from "../hooks/useDebounce";
 import { captureEvent } from "../utils/analytics";
 import { downloadBlob } from "../utils/fileDownload";
@@ -108,7 +110,7 @@ export function Dashboard() {
 
   const [confirmCleanModal, setConfirmCleanModal] = useState(false);
   const [confirmClearScoresModal, setConfirmClearScoresModal] = useState(false);
-  const [confirmAutoRemarksModal, setConfirmAutoRemarksModal] = useState(false);
+  const [showAutoRemarksModal, setShowAutoRemarksModal] = useState(false);
   const [confirmClearDemoModal, setConfirmClearDemoModal] = useState(false);
   const [isClearingDemo, setIsClearingDemo] = useState(false);
   const [isLoadingMultiClassDemo, setIsLoadingMultiClassDemo] = useState(false);
@@ -351,12 +353,7 @@ export function Dashboard() {
     }
   };
 
-  const studentsWithExistingRemarksCount = useMemo(
-    () => students.filter((s) => Boolean(s.teacherRemark?.trim())).length,
-    [students],
-  );
-
-  const handleAutoFillRemarks = () => {
+  const handleAutoFillRemarks = (options?: AutoRemarksBatchOptions) => {
     setRemarksProgress({ isOpen: true, current: 0, total: students.length });
     // Use setTimeout to allow modal to render first
     setTimeout(() => {
@@ -369,16 +366,12 @@ export function Dashboard() {
             setRemarksProgress({ isOpen: false, current: 0, total: 0 });
           }, 800);
         }
-      });
+      }, options);
     }, 100);
   };
 
   const handleAutoRemarksAction = () => {
-    if (studentsWithExistingRemarksCount > 0) {
-      setConfirmAutoRemarksModal(true);
-      return;
-    }
-    handleAutoFillRemarks();
+    setShowAutoRemarksModal(true);
   };
 
   return (
@@ -987,18 +980,14 @@ export function Dashboard() {
         }}
       />
 
-      {/* CONFIRM AUTO-REMARKS OVERWRITE MODAL */}
-      <ConfirmModal
-        isOpen={confirmAutoRemarksModal}
-        title="Overwrite Existing Remarks?"
-        message={`${studentsWithExistingRemarksCount} student${studentsWithExistingRemarksCount === 1 ? " already has a" : "s already have"} teacher remark entered. Generating new remarks will replace existing teacher remarks across the class.`}
-        confirmText="Yes, Overwrite Remarks"
-        isDangerous={true}
-        onClose={() => setConfirmAutoRemarksModal(false)}
-        onConfirm={() => {
-          triggerHaptic("heavy");
-          setConfirmAutoRemarksModal(false);
-          handleAutoFillRemarks();
+      {/* SMART BATCH AUTO-REMARKS MODAL */}
+      <AutoRemarksModal
+        isOpen={showAutoRemarksModal}
+        onClose={() => setShowAutoRemarksModal(false)}
+        students={students}
+        onConfirm={(options) => {
+          triggerHaptic("medium");
+          handleAutoFillRemarks(options);
         }}
       />
 

@@ -10,7 +10,7 @@ import {
   hasActiveLevelRankingDisplay,
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
-import { generateHeadmasterRemark } from "../utils/remarkGenerator";
+import { resolveReportHeadmasterRemark } from "../utils/remarkGenerator";
 import { getReportPalette, mixHex } from "../utils/reportTheme";
 import { TemplatePageFrame } from "./TemplatePageFrame";
 
@@ -40,12 +40,7 @@ export const ScholarTemplate = memo(function ScholarTemplate({
   const formattedPosition = formatReportPosition(student, settings);
   const isLevelRankDisplayed = hasActiveLevelRankingDisplay(student, settings);
   const showAggregate = !isKG && student.aggregate !== null;
-  const headmasterRemark = generateHeadmasterRemark(
-    student.averageScore,
-    settings.term,
-    [],
-    `${student.id}|${settings.term}|${student.averageScore}`,
-  );
+  const headmasterRemark = resolveReportHeadmasterRemark(student, settings);
 
   const isBW = printMode === "bw";
   const imgFilter = isBW ? "grayscale" : "";

@@ -1,5 +1,6 @@
 // src/schemas/settingsSchema.ts
 import { z } from "zod";
+import { GHANA_REGION_IDS } from "../constants/ghanaRegions";
 
 /**
  * 🛡️ SCHOOL SETTINGS SCHEMA
@@ -8,6 +9,7 @@ import { z } from "zod";
 
 export const schoolLevelSchema = z.enum(["KG", "PRIMARY", "JHS", "SHS"]);
 export const schoolTypeSchema = z.enum(["STANDARD", "ISLAMIC", "PRIVATE"]);
+export const ghanaRegionSchema = z.enum(GHANA_REGION_IDS);
 export const examTypeSchema = z.enum(["TERMLY", "MOCK"]);
 export const rankingScopeSchema = z.enum(["class", "level", "both"]);
 export const academicPeriodSchema = z.enum([
@@ -70,6 +72,7 @@ export const schoolSettingsSchema = z
       .max(200)
       .transform((val) => val.trim())
       .optional(),
+    region: ghanaRegionSchema.optional(),
     email: z.email("Invalid email").optional().or(z.literal("")),
     logoUrl: z
       .string()

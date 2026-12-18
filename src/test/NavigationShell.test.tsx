@@ -507,17 +507,19 @@ describe("NavigationShell and route exclusions", () => {
     }
   });
 
-  it("prompts confirmation before Auto-Fill Teacher Remarks overwrites existing remarks, and skips modal when empty", async () => {
+  it("opens Smart Auto-Fill Class Remarks modal with Fill empty default and overwrite warning", async () => {
     const { unmount } = renderAppAt("/");
     await screen.findByPlaceholderText("Search students...");
 
-    // Seeded demoStudent has no remarks -> runs immediately without modal
     fireEvent.click(screen.getByRole("button", { name: /Class Tools/i }));
     fireEvent.click(screen.getByRole("menuitem", { name: /Auto-Fill Teacher Remarks/i }));
-    expect(screen.queryByText("Overwrite Existing Remarks?")).not.toBeInTheDocument();
+    expect(screen.getByText("Auto-Fill Class Remarks")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Fill empty remarks only/i)).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: /Generate Remarks/i }));
+    expect(screen.queryByText("Auto-Fill Class Remarks")).not.toBeInTheDocument();
     unmount();
 
-    // With an existing remark -> asks before overwriting
+    // With an existing remark -> shows overwrite count warning when Regenerate all is chosen
     storage.loadFromStorageResult.mockImplementation(async (key: string) => {
       if (key === "ges_v1_students") {
         return {
@@ -541,10 +543,13 @@ describe("NavigationShell and route exclusions", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Class Tools/i }));
     fireEvent.click(screen.getByRole("menuitem", { name: /Auto-Fill Teacher Remarks/i }));
-    expect(screen.getByText("Overwrite Existing Remarks?")).toBeInTheDocument();
+    expect(screen.getByText(/1 with remarks/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Yes, Overwrite Remarks" }));
-    expect(screen.queryByText("Overwrite Existing Remarks?")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/Regenerate all scored students/i));
+    expect(screen.getByText(/Replaces 1 existing teacher remark/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Generate Remarks/i }));
+    expect(screen.queryByText("Auto-Fill Class Remarks")).not.toBeInTheDocument();
   });
 
   it("streams AddStudentModal with class context, batch Save & Add Another, and missing-class Settings link", async () => {

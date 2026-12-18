@@ -489,6 +489,7 @@ export function resetStudentForNewTerm(
   delete copy.conduct;
   delete copy.interest;
   delete copy.teacherRemark;
+  delete copy.headmasterRemark;
   delete copy.promotionStatus;
   delete copy.feeStatus;
 

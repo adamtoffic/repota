@@ -18,6 +18,7 @@ import {
 import type { SchoolSettings, StudentRecord, WorkspaceIndex } from "../types";
 import { sanitizeSettingsForSnapshot, sanitizeStudentForSnapshot } from "./termSnapshots";
 import { DEFAULT_SETTINGS as BASE_DEFAULT_SETTINGS } from "../constants/defaultSettings";
+import { GHANA_REGION_IDS } from "../constants/ghanaRegions";
 
 const compatibleSubjectSchema = z.object({
   id: z.string().min(1, "Invalid subject ID"),
@@ -70,6 +71,7 @@ export const structuralSettingsSchema = z.object({
   schoolMotto: z.string().optional(),
   phoneNumber: z.string().optional(),
   address: z.string().optional(),
+  region: z.enum(GHANA_REGION_IDS).optional(),
   email: z.string().optional(),
   logoUrl: z.string().optional(),
   schoolType: z.enum(["STANDARD", "ISLAMIC", "PRIVATE"]),
