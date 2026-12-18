@@ -1,4 +1,5 @@
 import { createContext } from "react";
+import type { AutoRemarksBatchOptions, AutoRemarksBatchResult } from "../utils/remarksBatch";
 import type {
   AcademicPeriod,
   ClassWorkspaceMeta,
@@ -125,7 +126,10 @@ export interface SchoolActionsType {
   ) => SchoolSettings;
   checkDuplicateName: (name: string) => boolean;
   restoreDefaults: () => void;
-  autoGenerateRemarks: (onProgress?: (current: number, total: number) => void) => Promise<void> | void;
+  autoGenerateRemarks: (
+    onProgress?: (current: number, total: number) => void,
+    options?: AutoRemarksBatchOptions,
+  ) => Promise<Omit<AutoRemarksBatchResult, "students">> | Promise<void> | void;
   retryLoad: () => void;
   startFresh: () => void;
   /** Pauses debounced storage auto-writes (e.g., before backup import or recovery). */

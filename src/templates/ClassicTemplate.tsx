@@ -10,7 +10,7 @@ import {
   hasActiveLevelRankingDisplay,
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
-import { generateHeadmasterRemark } from "../utils/remarkGenerator";
+import { resolveReportHeadmasterRemark } from "../utils/remarkGenerator";
 import { getReportPalette, mixHex } from "../utils/reportTheme";
 import { TemplatePageFrame } from "./TemplatePageFrame";
 
@@ -37,12 +37,7 @@ export const ClassicTemplate = memo(function ClassicTemplate({
   const formattedClassSize = formatReportClassSize(student, settings);
   const formattedPosition = formatReportPosition(student, settings);
   const isLevelRankDisplayed = hasActiveLevelRankingDisplay(student, settings);
-  const headmasterRemark = generateHeadmasterRemark(
-    student.averageScore,
-    settings.term,
-    [],
-    `${student.id}|${settings.term}|${student.averageScore}`,
-  );
+  const headmasterRemark = resolveReportHeadmasterRemark(student, settings);
 
   // ---------------------------------------------------------------------------
   // 🎨 PRINT MODE & CUSTOM SCHOOL COLOR LOGIC

@@ -10,7 +10,7 @@ import {
   hasActiveLevelRankingDisplay,
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
-import { generateHeadmasterRemark } from "../utils/remarkGenerator";
+import { resolveReportHeadmasterRemark } from "../utils/remarkGenerator";
 import { getReportPalette } from "../utils/reportTheme";
 
 export const HeritageTemplate = memo(function HeritageTemplate({
@@ -41,12 +41,7 @@ export const HeritageTemplate = memo(function HeritageTemplate({
   const isLongRoll = formattedClassSize.length > 16;
   const isLongPos = formattedPosition.length > 18;
   const showAggregate = !isKG && student.aggregate !== null;
-  const headmasterRemark = generateHeadmasterRemark(
-    student.averageScore,
-    settings.term,
-    [],
-    `${student.id}|${settings.term}|${student.averageScore}`,
-  );
+  const headmasterRemark = resolveReportHeadmasterRemark(student, settings);
 
   const isBW = printMode === "bw";
   const imgFilter = isBW ? "grayscale" : "";

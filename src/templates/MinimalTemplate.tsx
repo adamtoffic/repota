@@ -9,7 +9,7 @@ import {
   getActivePrivateFeeItems,
   resolvePositionVisibility,
 } from "../utils/privateSchoolFees";
-import { generateHeadmasterRemark } from "../utils/remarkGenerator";
+import { resolveReportHeadmasterRemark } from "../utils/remarkGenerator";
 import { getReportPalette } from "../utils/reportTheme";
 
 export const MinimalTemplate = memo(function MinimalTemplate({
@@ -33,12 +33,7 @@ export const MinimalTemplate = memo(function MinimalTemplate({
   const { showClassPositionSummary, showSubjectPosition } = resolvePositionVisibility(settings);
   const formattedClassSize = formatReportClassSize(student, settings);
   const formattedPosition = formatReportPosition(student, settings);
-  const headmasterRemark = generateHeadmasterRemark(
-    student.averageScore,
-    settings.term,
-    [],
-    `${student.id}|${settings.term}|${student.averageScore}`,
-  );
+  const headmasterRemark = resolveReportHeadmasterRemark(student, settings);
 
   // ---------------------------------------------------------------------------
   // 🎨 PRINT MODE & CUSTOM SCHOOL COLOR LOGIC

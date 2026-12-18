@@ -2,8 +2,10 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Building2,
   CalendarCheck,
+  ListFilter,
   MessageSquareText,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   User,
   Wand2,
@@ -12,12 +14,14 @@ import type { ProcessedStudent, StudentRecord } from "../../types";
 import { useSchoolSettings, useSchoolStudents } from "../../hooks/useSchoolData";
 import {
   generateAttendanceRating,
+  generateHeadmasterRemark,
   generateTeacherRemark,
   getRandomConductTrait,
   getRandomInterest,
 } from "../../utils/remarkGenerator";
 import { hasNoScoresEntered } from "../../utils/studentValidation";
 import { ImageUploader } from "../ImageUploader";
+import { RemarkBankPicker } from "../RemarkBankPicker";
 import { Input } from "../ui";
 
 interface Props {
@@ -43,6 +47,7 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
     conduct: student.conduct || "",
     interest: student.interest || "",
     teacherRemark: student.teacherRemark || "",
+    headmasterRemark: student.headmasterRemark || "",
     promotionStatus: student.promotionStatus || "",
     pictureUrl: student.pictureUrl || "",
     admissionNumber: student.admissionNumber || "",
@@ -53,6 +58,8 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
 
   const [nameError, setNameError] = useState<string | null>(null);
   const [attendanceHint, setAttendanceHint] = useState<string | null>(null);
+  const [openPicker, setOpenPicker] = useState<"conduct" | "interest" | null>(null);
+  const [includeSubjectInsights, setIncludeSubjectInsights] = useState(true);
   const hintTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -74,6 +81,7 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
     conduct: data.conduct,
     interest: data.interest,
     teacherRemark: data.teacherRemark,
+    headmasterRemark: data.headmasterRemark.trim() || undefined,
     promotionStatus: data.promotionStatus,
     pictureUrl: data.pictureUrl,
     admissionNumber: data.admissionNumber.trim() || undefined,
@@ -148,6 +156,53 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
     return exclude;
   }, [formData.teacherRemark, students, student.id]);
 
+  const conductExcludeList = useMemo(() => {
+    const exclude: string[] = [];
+    if (formData.conduct.trim()) exclude.push(formData.conduct);
+    for (const peer of students) {
+      if (peer.id !== student.id && peer.conduct?.trim()) {
+        exclude.push(peer.conduct);
+      }
+    }
+    return exclude;
+  }, [formData.conduct, students, student.id]);
+
+  const interestExcludeList = useMemo(() => {
+    const exclude: string[] = [];
+    if (formData.interest.trim()) exclude.push(formData.interest);
+    for (const peer of students) {
+      if (peer.id !== student.id && peer.interest?.trim()) {
+        exclude.push(peer.interest);
+      }
+    }
+    return exclude;
+  }, [formData.interest, students, student.id]);
+
+  const liveAttendancePct =
+    formData.attendancePresent !== undefined && totalDays > 0
+      ? (formData.attendancePresent / totalDays) * 100
+      : undefined;
+
+  const conductContext = {
+    level: settings.level,
+    schoolType: settings.schoolType,
+    averageScore: student.averageScore,
+    attendancePct: liveAttendancePct,
+  };
+
+  const interestContext = {
+    level: settings.level,
+    schoolType: settings.schoolType,
+    region: settings.region,
+  };
+
+  const teacherRemarkOptions = {
+    className: formData.className || settings.className,
+    examType: settings.examType,
+    schoolType: settings.schoolType,
+    includeSubjectInsights,
+  };
+
   const canAutoFillEmpty =
     !formData.conduct.trim() ||
     !formData.interest.trim() ||
@@ -156,10 +211,10 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
   const handleAutoFillEmpty = () => {
     const updates: Partial<typeof formData> = {};
     if (!formData.conduct.trim()) {
-      updates.conduct = getRandomConductTrait(formData.conduct);
+      updates.conduct = getRandomConductTrait(conductExcludeList, conductContext);
     }
     if (!formData.interest.trim()) {
-      updates.interest = getRandomInterest(formData.interest);
+      updates.interest = getRandomInterest(interestExcludeList, interestContext);
     }
     if (!formData.teacherRemark.trim() && !isUnscored) {
       updates.teacherRemark = generateTeacherRemark(
@@ -168,6 +223,7 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
         totalDays,
         settings.level,
         remarkExcludeList,
+        teacherRemarkOptions,
       );
     }
     if (Object.keys(updates).length > 0) {
@@ -185,6 +241,7 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
   const attendanceInputId = `${fieldPrefix}-attendance`;
   const promotionSelectId = `${fieldPrefix}-promotion`;
   const remarkTextareaId = `${fieldPrefix}-remark`;
+  const headmasterRemarkTextareaId = `${fieldPrefix}-headmaster-remark`;
   const feeStatusSelectId = `${fieldPrefix}-fee-status`;
 
   const presetPromotionValues = [
@@ -397,50 +454,104 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
 
         <div className="space-y-4">
           {/* CONDUCT */}
-          <Input
-            label="Conduct / Character"
-            labelAction={
-              <button
-                type="button"
-                aria-label="Shuffle conduct trait"
-                onClick={() =>
-                  handleImmediateSave({ conduct: getRandomConductTrait(formData.conduct) })
-                }
-                className="text-primary-text hover:bg-primary/10 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold active:scale-95"
-              >
-                <RefreshCw className="h-3 w-3" /> Shuffle
-              </button>
-            }
-            type="text"
-            placeholder="e.g. Respectful and neat"
-            value={formData.conduct}
-            onChange={(e) => handleImmediateSave({ conduct: e.target.value })}
-          />
+          <div>
+            <Input
+              label="Conduct / Character"
+              labelAction={
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Browse conduct traits"
+                    aria-expanded={openPicker === "conduct"}
+                    onClick={() =>
+                      setOpenPicker((prev) => (prev === "conduct" ? null : "conduct"))
+                    }
+                    className="text-secondary hover:bg-subtle inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold active:scale-95"
+                  >
+                    <ListFilter className="h-3 w-3" /> Browse
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Shuffle conduct trait"
+                    onClick={() =>
+                      handleImmediateSave({
+                        conduct: getRandomConductTrait(conductExcludeList, conductContext),
+                      })
+                    }
+                    className="text-primary-text hover:bg-primary/10 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold active:scale-95"
+                  >
+                    <RefreshCw className="h-3 w-3" /> Shuffle
+                  </button>
+                </div>
+              }
+              type="text"
+              placeholder="e.g. Respectful and neat"
+              value={formData.conduct}
+              onChange={(e) => handleImmediateSave({ conduct: e.target.value })}
+            />
+            <RemarkBankPicker
+              kind="conduct"
+              isOpen={openPicker === "conduct"}
+              onClose={() => setOpenPicker(null)}
+              onSelect={(value) => handleImmediateSave({ conduct: value })}
+              currentValue={formData.conduct}
+              level={settings.level}
+              schoolType={settings.schoolType}
+              attendancePct={liveAttendancePct}
+            />
+          </div>
 
           {/* INTEREST */}
-          <Input
-            label="Interest / Talent"
-            labelAction={
-              <button
-                type="button"
-                aria-label="Shuffle interest or talent"
-                onClick={() =>
-                  handleImmediateSave({ interest: getRandomInterest(formData.interest) })
-                }
-                className="text-primary-text hover:bg-primary/10 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold active:scale-95"
-              >
-                <RefreshCw className="h-3 w-3" /> Shuffle
-              </button>
-            }
-            type="text"
-            placeholder="e.g. Football"
-            value={formData.interest}
-            onChange={(e) => handleImmediateSave({ interest: e.target.value })}
-          />
+          <div>
+            <Input
+              label="Interest / Talent"
+              labelAction={
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Browse interests"
+                    aria-expanded={openPicker === "interest"}
+                    onClick={() =>
+                      setOpenPicker((prev) => (prev === "interest" ? null : "interest"))
+                    }
+                    className="text-secondary hover:bg-subtle inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold active:scale-95"
+                  >
+                    <ListFilter className="h-3 w-3" /> Browse
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Shuffle interest or talent"
+                    onClick={() =>
+                      handleImmediateSave({
+                        interest: getRandomInterest(interestExcludeList, interestContext),
+                      })
+                    }
+                    className="text-primary-text hover:bg-primary/10 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold active:scale-95"
+                  >
+                    <RefreshCw className="h-3 w-3" /> Shuffle
+                  </button>
+                </div>
+              }
+              type="text"
+              placeholder="e.g. Football"
+              value={formData.interest}
+              onChange={(e) => handleImmediateSave({ interest: e.target.value })}
+            />
+            <RemarkBankPicker
+              kind="interest"
+              isOpen={openPicker === "interest"}
+              onClose={() => setOpenPicker(null)}
+              onSelect={(value) => handleImmediateSave({ interest: value })}
+              currentValue={formData.interest}
+              level={settings.level}
+              schoolType={settings.schoolType}
+              region={settings.region}
+            />
+          </div>
 
           {/* TEACHER REMARK */}
           <div>
-            <div className="mb-1.5 flex items-center justify-between gap-2">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor={remarkTextareaId}
                 className="text-secondary text-sm font-medium"
@@ -448,30 +559,46 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
               >
                 Teacher&apos;s Remark
               </label>
-              <button
-                type="button"
-                disabled={isUnscored}
-                onClick={() =>
-                  handleImmediateSave({
-                    teacherRemark: generateTeacherRemark(
-                      student,
-                      formData.attendancePresent,
-                      totalDays,
-                      settings.level,
-                      remarkExcludeList,
-                    ),
-                  })
-                }
-                title={
-                  isUnscored
-                    ? "Enter at least one score first"
-                    : "Generate a remark matched to scores and attendance"
-                }
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-50 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45 dark:text-amber-300 dark:hover:bg-amber-500/15"
-                data-record="true"
-              >
-                <Wand2 className="h-3 w-3" /> Smart Generate
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-pressed={includeSubjectInsights}
+                  onClick={() => setIncludeSubjectInsights((prev) => !prev)}
+                  className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                    includeSubjectInsights
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700/70 dark:bg-emerald-950/60 dark:text-emerald-300"
+                      : "border-border-strong bg-subtle text-muted"
+                  }`}
+                  data-record="true"
+                >
+                  Subject insights
+                </button>
+                <button
+                  type="button"
+                  disabled={isUnscored}
+                  onClick={() =>
+                    handleImmediateSave({
+                      teacherRemark: generateTeacherRemark(
+                        student,
+                        formData.attendancePresent,
+                        totalDays,
+                        settings.level,
+                        remarkExcludeList,
+                        teacherRemarkOptions,
+                      ),
+                    })
+                  }
+                  title={
+                    isUnscored
+                      ? "Enter at least one score first"
+                      : "Generate a remark matched to scores and attendance"
+                  }
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-50 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45 dark:text-amber-300 dark:hover:bg-amber-500/15"
+                  data-record="true"
+                >
+                  <Wand2 className="h-3 w-3" /> Smart Generate
+                </button>
+              </div>
             </div>
             <textarea
               id={remarkTextareaId}
@@ -486,6 +613,70 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
                 Enter at least one score to auto-generate a performance-matched remark.
               </p>
             )}
+          </div>
+
+          {/* HEAD TEACHER'S REMARK OVERRIDE */}
+          <div>
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor={headmasterRemarkTextareaId}
+                className="text-secondary text-sm font-medium"
+                data-record="true"
+              >
+                Head Teacher&apos;s Remark <span className="text-muted text-xs">(Optional)</span>
+              </label>
+              <div className="flex items-center gap-1.5">
+                {formData.headmasterRemark.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => handleImmediateSave({ headmasterRemark: "" })}
+                    className="text-muted hover:bg-subtle hover:text-main inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold"
+                    data-record="true"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Clear
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isUnscored}
+                  aria-label="Suggest headteacher remark"
+                  onClick={() =>
+                    handleImmediateSave({
+                      headmasterRemark: generateHeadmasterRemark(
+                        student.averageScore,
+                        settings.term,
+                        formData.headmasterRemark.trim() ? [formData.headmasterRemark.trim()] : [],
+                        undefined,
+                        {
+                          level: settings.level,
+                          examType: settings.examType,
+                          promotionStatus: formData.promotionStatus,
+                          className: formData.className || settings.className,
+                        },
+                      ),
+                    })
+                  }
+                  title={
+                    isUnscored
+                      ? "Enter at least one score first"
+                      : "Suggest a tailored Headteacher remark"
+                  }
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-50 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45 dark:text-amber-300 dark:hover:bg-amber-500/15"
+                  data-record="true"
+                >
+                  <Wand2 className="h-3 w-3" /> Suggest
+                </button>
+              </div>
+            </div>
+            <textarea
+              id={headmasterRemarkTextareaId}
+              rows={2}
+              maxLength={500}
+              placeholder="Auto-generated on report card if left blank..."
+              value={formData.headmasterRemark}
+              onChange={(e) => handleImmediateSave({ headmasterRemark: e.target.value })}
+              className="border-border-strong bg-input text-main placeholder:text-muted focus:border-primary-text focus:ring-primary-text/30 w-full resize-none rounded-lg border px-4 py-2.5 text-base transition-colors outline-none focus:ring-2 sm:text-sm"
+            />
           </div>
         </div>
       </div>
