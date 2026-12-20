@@ -156,8 +156,14 @@ describe("Elite Remarks Engine UI Integration", () => {
       true,
     );
 
-    // 2. Open Conduct picker and select Needs Attention option intentionally
+    // 2. Open Conduct picker and verify Punctuality tab is present even without attendance, then pick Needs Attention
+    const studentNoAttendance = processStudent(
+      { ...rawStudent, attendancePresent: undefined },
+      "JHS",
+    );
+    expect(studentNoAttendance.attendancePresent).toBeUndefined();
     fireEvent.click(screen.getByRole("button", { name: "Browse conduct traits" }));
+    expect(screen.getByRole("button", { name: "Punctuality" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Needs Attention" }));
     fireEvent.click(screen.getByRole("button", { name: /improve morning punctuality/i }));
     expect(onUpdate).toHaveBeenLastCalledWith(

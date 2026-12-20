@@ -42,6 +42,15 @@ export interface ConductFilterContext {
   averageScore?: number;
   attendancePct?: number;
   allowNeedsAttention?: boolean;
+  /** When `true` (e.g., manual Browse picker), keeps attendance-gated traits visible before Days Present is entered. */
+  ignoreAttendanceFilter?: boolean;
+}
+
+export interface SubjectInsightOptions {
+  /** Abbreviates verbose GES subject names (e.g., `Religious and Moral Education` -> `R.M.E.`). */
+  compact?: boolean;
+  /** Returns only the single strongest or weakest subject sentence when combined length is tight. */
+  singleFocusOnly?: boolean;
 }
 
 export interface InterestFilterContext {
@@ -126,11 +135,36 @@ function getCorePriorityIndex(subjectName: string): number {
   return idx === -1 ? CORE_SUBJECT_PRIORITY.length : idx;
 }
 
+const COMPACT_SUBJECT_NAMES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/religious\s*(?:and|&)\s*moral\s*education/i, "R.M.E."],
+  [/our\s*world\s*(?:and|&)?\s*our\s*people/i, "OWOP"],
+  [/information\s*(?:and|&)\s*communication\s*technology/i, "ICT"],
+  [/creative\s*arts\s*(?:and|&)\s*design/i, "Creative Arts"],
+  [/career\s*technology/i, "Career Tech"],
+  [/integrated\s*science/i, "Science"],
+  [/english\s*language/i, "English"],
+  [/ghanaian\s*language(?:\s*(?:and|&)\s*culture)?/i, "Ghanaian Lang"],
+  [/physical\s*education(?:\s*(?:and|&)\s*health)?/i, "P.E."],
+  [/computing/i, "Computing"],
+];
+
+/** Compacts verbose Ghanaian GES subject names so subject-aware remarks stay within single-A4 fit. */
+export function compactSubjectName(name: string): string {
+  const trimmed = name.trim();
+  for (const [pattern, shortLabel] of COMPACT_SUBJECT_NAMES) {
+    if (pattern.test(trimmed)) return shortLabel;
+  }
+  return trimmed;
+}
+
 /**
  * Extracts a concise, single-A4-safe subject insight highlighting the student's strongest
  * subject (`>= 75%`) and/or lowest-scoring area needing focus (`< 65%`, prioritizing core subjects).
  */
-export function extractSubjectInsights(student: ProcessedStudent): string | null {
+export function extractSubjectInsights(
+  student: ProcessedStudent,
+  options: SubjectInsightOptions = {},
+): string | null {
   const scored = (student.subjects || [])
     .map((sub) => {
       const score =
@@ -163,15 +197,25 @@ export function extractSubjectInsights(student: ProcessedStudent): string | null
     })[0];
   }
 
+  const formatName = (raw: string) => (options.compact ? compactSubjectName(raw) : raw);
   const hasStrong = highest.score >= 75;
+
+  if (options.singleFocusOnly) {
+    if (weakest) return `Focus on ${formatName(weakest.name)}.`;
+    if (hasStrong && (student.averageScore < 85 || spread >= 10)) {
+      return `Strong in ${formatName(highest.name)}.`;
+    }
+    return null;
+  }
+
   if (hasStrong && weakest && weakest.name !== highest.name) {
-    return `Strong in ${highest.name}; focus on ${weakest.name}.`;
+    return `Strong in ${formatName(highest.name)}; focus on ${formatName(weakest.name)}.`;
   }
   if (weakest) {
-    return `Extra practice in ${weakest.name} will boost overall standing.`;
+    return `Extra practice in ${formatName(weakest.name)} will boost overall standing.`;
   }
   if (hasStrong && (student.averageScore < 85 || spread >= 10)) {
-    return `Excels notably in ${highest.name}.`;
+    return `Excels notably in ${formatName(highest.name)}.`;
   }
 
   return null;
@@ -233,9 +277,16 @@ export const generateTeacherRemark = (
 
   const includeInsights = options?.includeSubjectInsights ?? true;
   if (includeInsights) {
-    const insight = extractSubjectInsights(student);
-    if (insight && baseRemark.length + insight.length + 1 <= 170) {
-      return `${baseRemark} ${insight}`;
+    const maxLen = 175;
+    const candidates = [
+      extractSubjectInsights(student),
+      extractSubjectInsights(student, { compact: true }),
+      extractSubjectInsights(student, { compact: true, singleFocusOnly: true }),
+    ];
+    for (const insight of candidates) {
+      if (insight && baseRemark.length + insight.length + 1 <= maxLen) {
+        return `${baseRemark} ${insight}`;
+      }
     }
   }
 
@@ -356,7 +407,7 @@ export function getFilteredConductTraits(context: ConductFilterContext = {}): Co
     if (!context.allowNeedsAttention && entry.tone === "NEEDS_ATTENTION") {
       return false;
     }
-    if (entry.minAttendancePct !== undefined) {
+    if (!context.ignoreAttendanceFilter && entry.minAttendancePct !== undefined) {
       if (context.attendancePct === undefined || context.attendancePct < entry.minAttendancePct) {
         return false;
       }

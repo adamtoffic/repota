@@ -104,6 +104,7 @@ function RemarkBankPickerContent(props: RemarkBankPickerProps) {
         schoolType,
         attendancePct,
         allowNeedsAttention: true,
+        ignoreAttendanceFilter: true,
       }).map((entry) => ({
         text: entry.text,
         category: entry.category,

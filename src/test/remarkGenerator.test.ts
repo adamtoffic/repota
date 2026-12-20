@@ -2,13 +2,16 @@ import { describe, it, expect, vi } from "vitest";
 import { GHANA_REGIONS } from "../constants/ghanaRegions";
 import {
   CONDUCT_ENTRIES,
+  CONDUCT_TRAITS,
   HEADMASTER_BANK,
   INTEREST_ENTRIES,
   INTERESTS,
   MOCK_REMARK_BANK,
+  REMARK_BANK,
 } from "../constants/remarks";
 import { DEFAULT_SETTINGS } from "../constants/defaultSettings";
 import {
+  compactSubjectName,
   extractSubjectInsights,
   generateHeadmasterRemark,
   generateTeacherRemark,
@@ -64,8 +67,59 @@ describe("Ghana 16-Region, Level & School-Type Interest / Conduct Banks", () => 
       const regionSpecific = INTEREST_ENTRIES.filter(
         (entry) => entry.regions !== "ALL" && entry.regions.includes(region.id),
       );
-      expect(regionSpecific.length).toBeGreaterThanOrEqual(4);
+      expect(regionSpecific.length).toBeGreaterThanOrEqual(5);
+      const kgSafeRegional = regionSpecific.filter((entry) => entry.levels.includes("KG"));
+      expect(kgSafeRegional.length).toBeGreaterThanOrEqual(4);
     }
+
+    expect(new Set(CONDUCT_TRAITS).size).toBe(CONDUCT_TRAITS.length);
+  });
+
+  it("provides deep unique pools across all levels, school types, and headteacher tiers for 50+ student classes", () => {
+    const levels = ["KG", "PRIMARY", "JHS", "SHS"] as const;
+    const tiers = ["OUTSTANDING", "VERY_GOOD", "GOOD", "AVERAGE", "NEEDS_SUPPORT"] as const;
+
+    for (const level of levels) {
+      for (const tier of tiers) {
+        const pool = REMARK_BANK[level][tier];
+        expect(pool.length).toBeGreaterThanOrEqual(25);
+        expect(new Set(pool).size).toBe(pool.length);
+      }
+
+      for (const schoolType of ["STANDARD", "ISLAMIC"] as const) {
+        const conductPool = getFilteredConductTraits({ level, schoolType });
+        expect(conductPool.length).toBeGreaterThanOrEqual(45);
+      }
+    }
+
+    for (const tier of ["EXCELLENT", "VERY_GOOD", "GOOD", "AVERAGE", "NEEDS_SUPPORT"] as const) {
+      const pool = HEADMASTER_BANK.GENERAL[tier];
+      expect(pool.length).toBeGreaterThanOrEqual(15);
+      expect(new Set(pool).size).toBe(pool.length);
+    }
+
+    for (const tier of ["EXCELLENT", "GOOD", "SATISFACTORY", "ENCOURAGING"] as const) {
+      const pool = HEADMASTER_BANK.PROMOTIONAL[tier];
+      expect(pool.length).toBeGreaterThanOrEqual(15);
+      expect(new Set(pool).size).toBe(pool.length);
+    }
+  });
+
+  it("keeps Punctuality traits visible in manual Browse picker even when attendance is undefined", () => {
+    const autoPick = getFilteredConductTraits({ level: "JHS", schoolType: "STANDARD" });
+    expect(autoPick.some((e) => e.text === "Always punctual to school and morning assembly.")).toBe(
+      false,
+    );
+
+    const picker = getFilteredConductTraits({
+      level: "JHS",
+      schoolType: "STANDARD",
+      ignoreAttendanceFilter: true,
+    });
+    expect(picker.some((e) => e.category === "PUNCTUALITY")).toBe(true);
+    expect(picker.some((e) => e.text === "Always punctual to school and morning assembly.")).toBe(
+      true,
+    );
   });
 
   it("keeps universal default region-neutral and exposes regional interests only when region is set", () => {
@@ -226,6 +280,64 @@ describe("Elite Hybrid Teacher Remark Engine", () => {
       includeSubjectInsights: false,
     });
     expect(remarkWithoutInsight).not.toContain("Strong in Integrated Science");
+  });
+
+  it("compacts verbose GES subject names so insights are preserved within single-A4 length limits", () => {
+    expect(compactSubjectName("Religious and Moral Education")).toBe("R.M.E.");
+    expect(compactSubjectName("Our World Our People")).toBe("OWOP");
+    expect(compactSubjectName("Information and Communication Technology")).toBe("ICT");
+
+    const verboseStudent: ProcessedStudent = {
+      ...mockStudent,
+      className: "Basic 5",
+      averageScore: 68,
+      subjects: [
+        {
+          id: "1",
+          name: "Religious and Moral Education",
+          classScore: 44,
+          examScore: 44,
+          totalScore: 88,
+          grade: 1,
+          remark: "Highest",
+        },
+        {
+          id: "2",
+          name: "Our World Our People",
+          classScore: 22,
+          examScore: 26,
+          totalScore: 48,
+          grade: 4,
+          remark: "Pass",
+        },
+      ],
+    };
+
+    expect(extractSubjectInsights(verboseStudent, { compact: true })).toBe(
+      "Strong in R.M.E.; focus on OWOP.",
+    );
+    expect(
+      extractSubjectInsights(verboseStudent, { compact: true, singleFocusOnly: true }),
+    ).toBe("Focus on OWOP.");
+
+    const ultraVerboseStudent: ProcessedStudent = {
+      ...verboseStudent,
+      subjects: [
+        {
+          ...verboseStudent.subjects[0],
+          name: "Information and Communication Technology and Practical Applied Digital Systems",
+        },
+        {
+          ...verboseStudent.subjects[1],
+          name: "Religious and Moral Education and Contemporary Ghanaian Ethics Studies",
+        },
+      ],
+    };
+    const remark = generateTeacherRemark(ultraVerboseStudent, 65, 70, "PRIMARY", [], {
+      includeSubjectInsights: true,
+    });
+    expect(remark.length).toBeLessThanOrEqual(175);
+    expect(remark).toMatch(/ICT|R\.M\.E\./);
   });
 
   it("adds attendance nuance for irregular top scorers and regular struggling learners without penalizing undefined attendance", () => {
@@ -389,5 +501,41 @@ describe("Batch Auto-Remarks Engine (applyAutoRemarksWithSummary & applyAutoRema
     });
     expect(overwritten[0].teacherRemark).not.toBe("Custom manual remark.");
     expect(overwritten[3].teacherRemark).toBeUndefined();
+  });
+
+  it("generates zero duplicate teacher remarks and conduct traits across a 50-student class", () => {
+    const scoreBands = [
+      { classScore: 44, examScore: 46 }, // OUTSTANDING
+      { classScore: 37, examScore: 38 }, // VERY_GOOD
+      { classScore: 32, examScore: 33 }, // GOOD
+      { classScore: 27, examScore: 28 }, // AVERAGE
+      { classScore: 18, examScore: 20 }, // NEEDS_SUPPORT
+    ];
+
+    const fiftyStudents: StudentRecord[] = Array.from({ length: 50 }, (_, idx) => {
+      const band = scoreBands[idx % scoreBands.length];
+      return {
+        id: `stu-${idx + 1}`,
+        name: `Student ${idx + 1}`,
+        className: "JHS 2A",
+        gender: idx % 2 === 0 ? "Female" : "Male",
+        attendancePresent: 66,
+        subjects: [
+          { id: `m-${idx}`, name: "Mathematics", classScore: band.classScore, examScore: band.examScore },
+          { id: `e-${idx}`, name: "English Language", classScore: band.classScore, examScore: band.examScore },
+        ],
+      };
+    });
+
+    const result = applyAutoRemarksWithSummary(fiftyStudents, baseSettings, undefined, {
+      mode: "fill_empty",
+      includeSubjectInsights: false,
+    });
+
+    expect(result.updatedCount).toBe(50);
+    const remarks = result.students.map((s) => s.teacherRemark);
+    const conducts = result.students.map((s) => s.conduct);
+    expect(new Set(remarks).size).toBe(50);
+    expect(new Set(conducts).size).toBe(50);
   });
 });
