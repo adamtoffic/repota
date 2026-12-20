@@ -11,7 +11,9 @@ import {
 } from "../constants/remarks";
 import { DEFAULT_SETTINGS } from "../constants/defaultSettings";
 import {
+  assignClassHeadmasterRemarks,
   compactSubjectName,
+  extractSbaExamSignal,
   extractSubjectInsights,
   generateHeadmasterRemark,
   generateTeacherRemark,
@@ -20,6 +22,7 @@ import {
   getRandomConductTrait,
   getRandomInterest,
   isFinalExamClass,
+  resolveRemarkStage,
   resolveReportHeadmasterRemark,
 } from "../utils/remarkGenerator";
 import { applyAutoRemarksToStudents, applyAutoRemarksWithSummary } from "../utils/remarksBatch";
@@ -75,34 +78,37 @@ describe("Ghana 16-Region, Level & School-Type Interest / Conduct Banks", () => 
     expect(new Set(CONDUCT_TRAITS).size).toBe(CONDUCT_TRAITS.length);
   });
 
-  it("provides deep unique pools across all levels, school types, and headteacher tiers for 50+ student classes", () => {
+  it("provides deep unique pools across all levels, school types, and headteacher tiers for multi-stream schools", () => {
     const levels = ["KG", "PRIMARY", "JHS", "SHS"] as const;
     const tiers = ["OUTSTANDING", "VERY_GOOD", "GOOD", "AVERAGE", "NEEDS_SUPPORT"] as const;
 
     for (const level of levels) {
       for (const tier of tiers) {
         const pool = REMARK_BANK[level][tier];
-        expect(pool.length).toBeGreaterThanOrEqual(25);
+        expect(pool.length).toBeGreaterThanOrEqual(50);
         expect(new Set(pool).size).toBe(pool.length);
       }
 
       for (const schoolType of ["STANDARD", "ISLAMIC"] as const) {
         const conductPool = getFilteredConductTraits({ level, schoolType });
-        expect(conductPool.length).toBeGreaterThanOrEqual(45);
+        expect(conductPool.length).toBeGreaterThanOrEqual(70);
       }
     }
 
     for (const tier of ["EXCELLENT", "VERY_GOOD", "GOOD", "AVERAGE", "NEEDS_SUPPORT"] as const) {
       const pool = HEADMASTER_BANK.GENERAL[tier];
-      expect(pool.length).toBeGreaterThanOrEqual(15);
+      expect(pool.length).toBeGreaterThanOrEqual(50);
       expect(new Set(pool).size).toBe(pool.length);
     }
 
     for (const tier of ["EXCELLENT", "GOOD", "SATISFACTORY", "ENCOURAGING"] as const) {
       const pool = HEADMASTER_BANK.PROMOTIONAL[tier];
-      expect(pool.length).toBeGreaterThanOrEqual(15);
+      expect(pool.length).toBeGreaterThanOrEqual(50);
       expect(new Set(pool).size).toBe(pool.length);
     }
+
+    expect(INTEREST_ENTRIES.length).toBeGreaterThanOrEqual(200);
+    expect(new Set(INTERESTS).size).toBe(INTEREST_ENTRIES.length);
   });
 
   it("keeps Punctuality traits visible in manual Browse picker even when attendance is undefined", () => {
@@ -537,5 +543,139 @@ describe("Batch Auto-Remarks Engine (applyAutoRemarksWithSummary & applyAutoRema
     const conducts = result.students.map((s) => s.conduct);
     expect(new Set(remarks).size).toBe(50);
     expect(new Set(conducts).size).toBe(50);
+  });
+
+  it("resolves all 7 Ghanaian developmental stages and detects SBA-vs-Exam score divergence", () => {
+    expect(resolveRemarkStage("KG", "KG 1")).toBe("KG");
+    expect(resolveRemarkStage("PRIMARY", "Basic 1A")).toBe("LOWER_PRIMARY");
+    expect(resolveRemarkStage("PRIMARY", "BS 3")).toBe("LOWER_PRIMARY");
+    expect(resolveRemarkStage("PRIMARY", "Basic 5B")).toBe("UPPER_PRIMARY");
+    expect(resolveRemarkStage("JHS", "JHS 2A")).toBe("JHS_LOWER");
+    expect(resolveRemarkStage("JHS", "Basic 9 Gold")).toBe("JHS_FINAL");
+    expect(resolveRemarkStage("SHS", "SHS 3 Science")).toBe("SHS_FINAL");
+
+    const strongSbaWeakExam: ProcessedStudent = {
+      ...mockStudent,
+      averageScore: 70,
+      subjects: [
+        { id: "1", name: "Math", classScore: 45, examScore: 25, totalScore: 70, grade: 3, remark: "Good" },
+        { id: "2", name: "English", classScore: 45, examScore: 25, totalScore: 70, grade: 3, remark: "Good" },
+      ],
+    };
+    expect(extractSbaExamSignal(strongSbaWeakExam, 50, 50, "TERMLY")).toMatch(/classwork|SBA/i);
+    expect(extractSbaExamSignal(strongSbaWeakExam, 50, 50, "MOCK")).toBeNull();
+
+    const weakSbaStrongExam: ProcessedStudent = {
+      ...mockStudent,
+      averageScore: 70,
+      subjects: [
+        { id: "1", name: "Math", classScore: 22, examScore: 48, totalScore: 70, grade: 3, remark: "Good" },
+        { id: "2", name: "English", classScore: 22, examScore: 48, totalScore: 70, grade: 3, remark: "Good" },
+      ],
+    };
+    expect(extractSbaExamSignal(weakSbaStrongExam, 50, 50, "TERMLY")).toMatch(/exam/i);
+  });
+
+  it("delivers zero collisions across a 300-student multi-stream school, Term 1->Term 2 repeats, and 60-student Headteacher print batch", () => {
+    const streams = [
+      { className: "Basic 2A", level: "PRIMARY" as const },
+      { className: "Basic 5A", level: "PRIMARY" as const },
+      { className: "JHS 1A", level: "JHS" as const },
+      { className: "JHS 1B", level: "JHS" as const },
+      { className: "JHS 1C", level: "JHS" as const },
+      { className: "JHS 3A", level: "JHS" as const },
+    ];
+    const scoreBands = [
+      { classScore: 44, examScore: 46 },
+      { classScore: 37, examScore: 38 },
+      { classScore: 32, examScore: 33 },
+      { classScore: 27, examScore: 28 },
+      { classScore: 18, examScore: 20 },
+    ];
+
+    const usedAcrossSchoolRemarks: string[] = [];
+    const usedAcrossSchoolConducts: string[] = [];
+    const usedAcrossSchoolInterests: string[] = [];
+    const priorTermByStudent: Record<string, string[]> = {};
+
+    for (const stream of streams) {
+      const streamSettings: SchoolSettings = {
+        ...DEFAULT_SETTINGS,
+        level: stream.level,
+        className: stream.className,
+        region: "ASHANTI",
+        totalAttendanceDays: 70,
+        classScoreMax: 50,
+        examScoreMax: 50,
+      };
+      const students: StudentRecord[] = Array.from({ length: 50 }, (_, idx) => {
+        const band = scoreBands[idx % scoreBands.length];
+        return {
+          id: `${stream.className}-stu-${idx + 1}`,
+          name: `${stream.className} Pupil ${idx + 1}`,
+          className: stream.className,
+          gender: idx % 2 === 0 ? "Female" : "Male",
+          attendancePresent: 66,
+          subjects: [
+            { id: `m-${idx}`, name: "Mathematics", classScore: band.classScore, examScore: band.examScore },
+            { id: `e-${idx}`, name: "English Language", classScore: band.classScore, examScore: band.examScore },
+          ],
+        };
+      });
+
+      const term1 = applyAutoRemarksWithSummary(students, streamSettings, undefined, {
+        mode: "fill_empty",
+        includeSubjectInsights: false,
+        externalExclude: {
+          teacherRemarks: usedAcrossSchoolRemarks,
+          conducts: usedAcrossSchoolConducts,
+          interests: usedAcrossSchoolInterests,
+        },
+      });
+      const term1Remarks = term1.students.map((s) => s.teacherRemark!);
+      expect(new Set(term1Remarks).size).toBe(50);
+
+      for (const s of term1.students) {
+        usedAcrossSchoolRemarks.push(s.teacherRemark!);
+        usedAcrossSchoolConducts.push(s.conduct!);
+        usedAcrossSchoolInterests.push(s.interest!);
+        priorTermByStudent[s.id] = [s.teacherRemark!];
+      }
+
+      // Term 2 for JHS 1A must never repeat any student's Term 1 remark
+      if (stream.className === "JHS 1A") {
+        const term2 = applyAutoRemarksWithSummary(
+          students,
+          { ...streamSettings, term: "Second Term" },
+          undefined,
+          {
+            mode: "fill_empty",
+            includeSubjectInsights: false,
+            priorRemarksByStudentId: priorTermByStudent,
+          },
+        );
+        for (let i = 0; i < term2.students.length; i++) {
+          expect(term2.students[i].teacherRemark).not.toBe(term1.students[i].teacherRemark);
+        }
+      }
+    }
+
+    // 60-student class with identical tier scores gets 60 unique Headteacher remarks on /print
+    const printClass: ProcessedStudent[] = Array.from({ length: 60 }, (_, idx) => ({
+      ...mockStudent,
+      id: `print-hm-${idx + 1}`,
+      name: `Print Pupil ${idx + 1}`,
+      className: "JHS 2A",
+      averageScore: 84,
+      headmasterRemark: undefined,
+    }));
+    const assigned = assignClassHeadmasterRemarks(printClass, {
+      ...DEFAULT_SETTINGS,
+      level: "JHS",
+      term: "First Term",
+      academicYear: "2025/2026",
+    });
+    const hmRemarks = assigned.map((s) => s.headmasterRemark!);
+    expect(new Set(hmRemarks).size).toBe(60);
   });
 });

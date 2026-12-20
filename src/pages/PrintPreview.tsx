@@ -29,6 +29,7 @@ import { buildPdfFilename, generateReportsPdfFile } from "../utils/pdfPrint";
 import { captureEvent } from "../utils/analytics";
 import { markPrintStarted } from "../utils/printHandler";
 import { resolvePositionVisibility } from "../utils/privateSchoolFees";
+import { assignClassHeadmasterRemarks } from "../utils/remarkGenerator";
 import {
   isDemoStudent,
   trackReportPrint,
@@ -386,18 +387,23 @@ export function PrintPreview() {
   const effectiveScale = previewZoom === "full" ? 1 : fitScale;
   const isCompactPreview = fitScale < 0.98;
 
-  const readyStudents = useMemo(
-    () => displayStudents.filter((s) => !isStudentPending(s, effectiveSettings)),
+  const displayStudentsWithHeadmaster = useMemo(
+    () => assignClassHeadmasterRemarks(displayStudents, effectiveSettings),
     [displayStudents, effectiveSettings],
+  );
+
+  const readyStudents = useMemo(
+    () => displayStudentsWithHeadmaster.filter((s) => !isStudentPending(s, effectiveSettings)),
+    [displayStudentsWithHeadmaster, effectiveSettings],
   );
   const printableStudents = useMemo(
     () =>
       id
-        ? displayStudents.filter((s) => s.id === id)
+        ? displayStudentsWithHeadmaster.filter((s) => s.id === id)
         : printFilter === "ready"
           ? readyStudents
-          : displayStudents,
-    [displayStudents, id, printFilter, readyStudents],
+          : displayStudentsWithHeadmaster,
+    [displayStudentsWithHeadmaster, id, printFilter, readyStudents],
   );
   const printScope: PrintScope = id ? "single" : printFilter === "ready" ? "ready_filter" : "all";
   const studentsWithMissingPhotos = printableStudents.filter((student) => !student.pictureUrl);

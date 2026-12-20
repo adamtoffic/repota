@@ -14,17 +14,29 @@ import {
   INTEREST_ENTRIES,
   MOCK_REMARK_BANK,
   REMARK_BANK,
+  STAGE_REMARKS,
   type ConductEntry,
   type InterestEntry,
   type RemarkTier,
   type SchoolType,
 } from "../constants/remarks";
 import { parseClassLevelHint } from "./classLevelNormalizer";
+import {
+  composeHeadmasterRemark,
+  composeTeacherRemark,
+  extractSbaExamSignal,
+  resolveRemarkStage,
+  type HeadmasterComposeCategory,
+} from "./remarkComposer";
+
+export { resolveRemarkStage, extractSbaExamSignal };
 
 export interface TeacherRemarkOptions {
   className?: string;
   examType?: ExamType;
   schoolType?: SchoolType;
+  classScoreMax?: number;
+  examScoreMax?: number;
   includeSubjectInsights?: boolean;
   seed?: string;
 }
@@ -34,6 +46,7 @@ export interface HeadmasterRemarkOptions {
   examType?: ExamType;
   promotionStatus?: string;
   className?: string;
+  academicYear?: string;
 }
 
 export interface ConductFilterContext {
@@ -46,17 +59,17 @@ export interface ConductFilterContext {
   ignoreAttendanceFilter?: boolean;
 }
 
+export interface InterestFilterContext {
+  level?: SchoolLevel;
+  schoolType?: SchoolType;
+  region?: GhanaRegion;
+}
+
 export interface SubjectInsightOptions {
   /** Abbreviates verbose GES subject names (e.g., `Religious and Moral Education` -> `R.M.E.`). */
   compact?: boolean;
   /** Returns only the single strongest or weakest subject sentence when combined length is tight. */
   singleFocusOnly?: boolean;
-}
-
-export interface InterestFilterContext {
-  level?: SchoolLevel;
-  schoolType?: SchoolType;
-  region?: GhanaRegion;
 }
 
 const CORE_SUBJECT_PRIORITY = [
@@ -108,6 +121,15 @@ const getSmartRandom = (
 
   return choices[Math.floor(Math.random() * choices.length)];
 };
+
+function getAvailableFromPool(
+  pool: readonly string[],
+  excludeList: readonly string[],
+): readonly string[] {
+  return pool.filter(
+    (candidate) => !excludeList.some((used) => used === candidate || used.startsWith(candidate)),
+  );
+}
 
 function getRemarkTier(average: number): RemarkTier {
   if (average >= 80) return "OUTSTANDING";
@@ -222,7 +244,9 @@ export function extractSubjectInsights(
 }
 
 /**
- * Generates a level-, attendance-, exam-type-, and optionally subject-insight-aware Teacher's Remark.
+ * Generates a 7-stage, attendance-, exam-type-, SBA-vs-Exam-, and subject-insight-aware Teacher's Remark.
+ * Draws from deep curated banks (50+/tier + stage pools) first and seamlessly falls back to
+ * compositional phrasing when large multi-stream pools are exhausted.
  * Unrecorded attendance (`attendancePresent === undefined` or `attendanceTotal <= 0`) never penalizes
  * top performers, and BECE/WASSCE wording is strictly gated to JHS 3 / SHS 3 or `MOCK` classes.
  */
@@ -243,6 +267,7 @@ export const generateTeacherRemark = (
   const safeLevel: SchoolLevel = REMARK_BANK[level] ? level : "PRIMARY";
   const tier = getRemarkTier(average);
   const effectiveClassName = options?.className ?? student.className;
+  const stage = resolveRemarkStage(safeLevel, effectiveClassName);
 
   let pool: readonly string[];
   if (options?.examType === "MOCK") {
@@ -250,17 +275,24 @@ export const generateTeacherRemark = (
     pool = MOCK_REMARK_BANK[mockScope][tier];
   } else {
     const basePool = REMARK_BANK[safeLevel][tier];
-    if (
-      (safeLevel === "JHS" || safeLevel === "SHS") &&
-      isFinalExamClass(effectiveClassName, safeLevel)
-    ) {
-      pool = [...basePool, ...FINAL_EXAM_REMARKS[safeLevel][tier]];
+    if (stage === "LOWER_PRIMARY") {
+      pool = [...STAGE_REMARKS.LOWER_PRIMARY[tier], ...basePool];
+    } else if (stage === "UPPER_PRIMARY") {
+      pool = [...STAGE_REMARKS.UPPER_PRIMARY[tier], ...basePool];
+    } else if (stage === "JHS_FINAL") {
+      pool = [...basePool, ...FINAL_EXAM_REMARKS.JHS[tier]];
+    } else if (stage === "SHS_FINAL") {
+      pool = [...basePool, ...FINAL_EXAM_REMARKS.SHS[tier]];
     } else {
       pool = basePool;
     }
   }
 
-  const baseRemark = getSmartRandom(pool, excludeList, options?.seed);
+  const unusedStatic = getAvailableFromPool(pool, excludeList);
+  const baseRemark =
+    unusedStatic.length > 0
+      ? getSmartRandom(unusedStatic, [], options?.seed)
+      : composeTeacherRemark(tier, stage, options?.examType, excludeList, options?.seed);
 
   let attendanceNudge = "";
   if (hasAttendance) {
@@ -288,6 +320,16 @@ export const generateTeacherRemark = (
         return `${baseRemark} ${insight}`;
       }
     }
+
+    const sbaSignal = extractSbaExamSignal(
+      student,
+      options?.classScoreMax,
+      options?.examScoreMax,
+      options?.examType,
+    );
+    if (sbaSignal && baseRemark.length + sbaSignal.length + 1 <= maxLen) {
+      return `${baseRemark} ${sbaSignal}`;
+    }
   }
 
   return baseRemark;
@@ -296,7 +338,8 @@ export const generateTeacherRemark = (
 /**
  * Selects a Headteacher's remark aware of term/semester progression, Mock mode, school level,
  * and `promotionStatus` (`Repeated`, `Probation`, `Withdrawn`, `Promoted`).
- * Normal terms never leak promotional wording, and passing vs. repeating students stay aligned.
+ * Draws from deep static pools (50+/tier) first and seamlessly composes fresh lines when
+ * `excludeList` exhausts a pool across large classes or multi-stream schools.
  */
 export const generateHeadmasterRemark = (
   averageScore: number,
@@ -318,50 +361,81 @@ export const generateHeadmasterRemark = (
     return getSmartRandom(HEADMASTER_BANK.PROMOTIONAL.PROBATION, excludeList, seed);
   }
 
+  let pool: readonly string[];
+  let composeCategory: HeadmasterComposeCategory;
+
   if (options?.examType === "MOCK") {
-    let mockPool: readonly string[];
-    if (avg >= 80) mockPool = HEADMASTER_BANK.MOCK.EXCELLENT;
-    else if (avg >= 60) mockPool = HEADMASTER_BANK.MOCK.GOOD;
-    else if (avg >= 45) mockPool = HEADMASTER_BANK.MOCK.AVERAGE;
-    else mockPool = HEADMASTER_BANK.MOCK.NEEDS_SUPPORT;
-    return getSmartRandom(mockPool, excludeList, seed);
-  }
-
-  const normalizedTerm = term.toLowerCase();
-  const isPromotionalTerm =
-    normalizedTerm.includes("third") ||
-    normalizedTerm.includes("3rd") ||
-    normalizedTerm.includes("second semester") ||
-    normalizedTerm.includes("2nd semester");
-
-  if (isPromotionalTerm) {
-    let promoPool: readonly string[];
-    if (promo.includes("promoted") || avg >= 50) {
-      if (avg >= 80) promoPool = HEADMASTER_BANK.PROMOTIONAL.EXCELLENT;
-      else if (avg >= 60) promoPool = HEADMASTER_BANK.PROMOTIONAL.GOOD;
-      else promoPool = HEADMASTER_BANK.PROMOTIONAL.SATISFACTORY;
+    if (avg >= 80) {
+      pool = HEADMASTER_BANK.MOCK.EXCELLENT;
+      composeCategory = "MOCK_EXCELLENT";
+    } else if (avg >= 60) {
+      pool = HEADMASTER_BANK.MOCK.GOOD;
+      composeCategory = "MOCK_GOOD";
+    } else if (avg >= 45) {
+      pool = HEADMASTER_BANK.MOCK.AVERAGE;
+      composeCategory = "MOCK_AVERAGE";
     } else {
-      promoPool = HEADMASTER_BANK.PROMOTIONAL.ENCOURAGING;
+      pool = HEADMASTER_BANK.MOCK.NEEDS_SUPPORT;
+      composeCategory = "MOCK_NEEDS_SUPPORT";
     }
-    return getSmartRandom(promoPool, excludeList, seed);
+  } else {
+    const normalizedTerm = term.toLowerCase();
+    const isPromotionalTerm =
+      normalizedTerm.includes("third") ||
+      normalizedTerm.includes("3rd") ||
+      normalizedTerm.includes("second semester") ||
+      normalizedTerm.includes("2nd semester");
+
+    if (isPromotionalTerm) {
+      if (promo.includes("promoted") || avg >= 50) {
+        if (avg >= 80) {
+          pool = HEADMASTER_BANK.PROMOTIONAL.EXCELLENT;
+          composeCategory = "PROMO_EXCELLENT";
+        } else if (avg >= 60) {
+          pool = HEADMASTER_BANK.PROMOTIONAL.GOOD;
+          composeCategory = "PROMO_GOOD";
+        } else {
+          pool = HEADMASTER_BANK.PROMOTIONAL.SATISFACTORY;
+          composeCategory = "PROMO_SATISFACTORY";
+        }
+      } else {
+        pool = HEADMASTER_BANK.PROMOTIONAL.ENCOURAGING;
+        composeCategory = "PROMO_ENCOURAGING";
+      }
+    } else if (options?.level === "KG") {
+      if (avg >= 75) {
+        pool = HEADMASTER_BANK.KG_GENERAL.EXCELLENT;
+        composeCategory = "KG_EXCELLENT";
+      } else if (avg >= 50) {
+        pool = HEADMASTER_BANK.KG_GENERAL.GOOD;
+        composeCategory = "KG_GOOD";
+      } else {
+        pool = HEADMASTER_BANK.KG_GENERAL.NEEDS_SUPPORT;
+        composeCategory = "KG_NEEDS_SUPPORT";
+      }
+    } else if (avg >= 80) {
+      pool = HEADMASTER_BANK.GENERAL.EXCELLENT;
+      composeCategory = "GENERAL_EXCELLENT";
+    } else if (avg >= 70) {
+      pool = HEADMASTER_BANK.GENERAL.VERY_GOOD;
+      composeCategory = "GENERAL_VERY_GOOD";
+    } else if (avg >= 60) {
+      pool = HEADMASTER_BANK.GENERAL.GOOD;
+      composeCategory = "GENERAL_GOOD";
+    } else if (avg >= 50) {
+      pool = HEADMASTER_BANK.GENERAL.AVERAGE;
+      composeCategory = "GENERAL_AVERAGE";
+    } else {
+      pool = HEADMASTER_BANK.GENERAL.NEEDS_SUPPORT;
+      composeCategory = "GENERAL_NEEDS_SUPPORT";
+    }
   }
 
-  if (options?.level === "KG") {
-    let kgPool: readonly string[];
-    if (avg >= 75) kgPool = HEADMASTER_BANK.KG_GENERAL.EXCELLENT;
-    else if (avg >= 50) kgPool = HEADMASTER_BANK.KG_GENERAL.GOOD;
-    else kgPool = HEADMASTER_BANK.KG_GENERAL.NEEDS_SUPPORT;
-    return getSmartRandom(kgPool, excludeList, seed);
+  const unusedStatic = getAvailableFromPool(pool, excludeList);
+  if (unusedStatic.length > 0) {
+    return getSmartRandom(unusedStatic, [], seed);
   }
-
-  let generalPool: readonly string[];
-  if (avg >= 80) generalPool = HEADMASTER_BANK.GENERAL.EXCELLENT;
-  else if (avg >= 70) generalPool = HEADMASTER_BANK.GENERAL.VERY_GOOD;
-  else if (avg >= 60) generalPool = HEADMASTER_BANK.GENERAL.GOOD;
-  else if (avg >= 50) generalPool = HEADMASTER_BANK.GENERAL.AVERAGE;
-  else generalPool = HEADMASTER_BANK.GENERAL.NEEDS_SUPPORT;
-
-  return getSmartRandom(generalPool, excludeList, seed);
+  return composeHeadmasterRemark(composeCategory, excludeList, seed);
 };
 
 /**
@@ -375,12 +449,54 @@ export function resolveReportHeadmasterRemark(
   const custom = student.headmasterRemark?.trim();
   if (custom) return custom;
 
-  const seed = `${student.id}|${settings.term}|${settings.examType ?? "TERMLY"}|${student.promotionStatus ?? ""}|${student.averageScore}`;
+  const seed = `${student.id}|${student.className || settings.className || ""}|${settings.academicYear}|${settings.term}|${settings.examType ?? "TERMLY"}|${student.promotionStatus ?? ""}|${student.averageScore}`;
   return generateHeadmasterRemark(student.averageScore, settings.term, [], seed, {
     level: settings.level,
     examType: settings.examType,
     promotionStatus: student.promotionStatus,
     className: student.className,
+    academicYear: settings.academicYear,
+  });
+}
+
+/**
+ * Pre-assigns deterministic, collision-free Headteacher remarks across all students in a class
+ * for `/print`, preserving explicit `student.headmasterRemark` overrides without mutating inputs.
+ */
+export function assignClassHeadmasterRemarks(
+  students: ProcessedStudent[],
+  settings: SchoolSettings,
+): ProcessedStudent[] {
+  const usedRemarks: string[] = [];
+
+  for (const stu of students) {
+    const custom = stu.headmasterRemark?.trim();
+    if (custom) usedRemarks.push(custom);
+  }
+
+  return students.map((student) => {
+    const custom = student.headmasterRemark?.trim();
+    if (custom) return student;
+
+    const seed = `${student.id}|${student.className || settings.className || ""}|${settings.academicYear}|${settings.term}|${settings.examType ?? "TERMLY"}|${student.promotionStatus ?? ""}|${student.averageScore}`;
+    const generated = generateHeadmasterRemark(
+      student.averageScore,
+      settings.term,
+      usedRemarks,
+      seed,
+      {
+        level: settings.level,
+        examType: settings.examType,
+        promotionStatus: student.promotionStatus,
+        className: student.className,
+        academicYear: settings.academicYear,
+      },
+    );
+    usedRemarks.push(generated);
+    return {
+      ...student,
+      headmasterRemark: generated,
+    };
   });
 }
 
