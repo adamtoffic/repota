@@ -482,6 +482,7 @@ export function SchoolProvider({
       // Gather photo-free sibling-class and prior-term exclusions so streams & terms never repeat.
       let externalExclude = options?.externalExclude;
       let priorRemarksByStudentId = options?.priorRemarksByStudentId;
+      let priorConductsByStudentId = options?.priorConductsByStudentId;
 
       if (!externalExclude) {
         try {
@@ -514,7 +515,7 @@ export function SchoolProvider({
         }
       }
 
-      if (!priorRemarksByStudentId) {
+      if (!priorRemarksByStudentId || !priorConductsByStudentId) {
         try {
           const snapMod = await import("../utils/termSnapshots");
           if (
@@ -534,19 +535,29 @@ export function SchoolProvider({
               .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
               .slice(0, 3);
             if (matching.length > 0) {
-              const map: Record<string, string[]> = {};
+              const remarkMap: Record<string, string[]> = {};
+              const conductMap: Record<string, string[]> = {};
               for (const meta of matching) {
                 const payload = await snapMod.loadTermSnapshotPayload(meta.id);
                 if (!payload?.students) continue;
                 for (const stu of payload.students) {
                   const remark = stu.teacherRemark?.trim();
-                  if (!remark) continue;
-                  if (!map[stu.id]) map[stu.id] = [];
-                  map[stu.id].push(remark);
+                  if (remark) {
+                    if (!remarkMap[stu.id]) remarkMap[stu.id] = [];
+                    remarkMap[stu.id].push(remark);
+                  }
+                  const conduct = stu.conduct?.trim();
+                  if (conduct) {
+                    if (!conductMap[stu.id]) conductMap[stu.id] = [];
+                    conductMap[stu.id].push(conduct);
+                  }
                 }
               }
-              if (Object.keys(map).length > 0) {
-                priorRemarksByStudentId = map;
+              if (!priorRemarksByStudentId && Object.keys(remarkMap).length > 0) {
+                priorRemarksByStudentId = remarkMap;
+              }
+              if (!priorConductsByStudentId && Object.keys(conductMap).length > 0) {
+                priorConductsByStudentId = conductMap;
               }
             }
           }
@@ -563,6 +574,7 @@ export function SchoolProvider({
           ...options,
           ...(externalExclude ? { externalExclude } : {}),
           ...(priorRemarksByStudentId ? { priorRemarksByStudentId } : {}),
+          ...(priorConductsByStudentId ? { priorConductsByStudentId } : {}),
         },
       );
 

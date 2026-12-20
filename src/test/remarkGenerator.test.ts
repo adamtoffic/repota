@@ -678,4 +678,222 @@ describe("Batch Auto-Remarks Engine (applyAutoRemarksWithSummary & applyAutoRema
     const hmRemarks = assigned.map((s) => s.headmasterRemark!);
     expect(new Set(hmRemarks).size).toBe(60);
   });
+
+  it("preserves class-local Conduct & Interest uniqueness across 3 JHS streams and 3 KG streams even when externalExclude exceeds pool size", () => {
+    const jhsStreams = ["JHS 1A", "JHS 1B", "JHS 1C"];
+    const jhsUsedConducts: string[] = [];
+    const jhsUsedInterests: string[] = [];
+
+    for (const className of jhsStreams) {
+      const settings: SchoolSettings = {
+        ...DEFAULT_SETTINGS,
+        level: "JHS",
+        className,
+        region: "ASHANTI",
+        totalAttendanceDays: 70,
+      };
+      const students: StudentRecord[] = Array.from({ length: 50 }, (_, idx) => ({
+        id: `${className}-${idx + 1}`,
+        name: `${className} Student ${idx + 1}`,
+        className,
+        gender: idx % 2 === 0 ? "Female" : "Male",
+        attendancePresent: 66,
+        subjects: [
+          { id: `m-${idx}`, name: "Mathematics", classScore: 30, examScore: 35 },
+          { id: `e-${idx}`, name: "English Language", classScore: 30, examScore: 35 },
+        ],
+      }));
+      const res = applyAutoRemarksWithSummary(students, settings, undefined, {
+        mode: "fill_empty",
+        externalExclude: {
+          conducts: jhsUsedConducts,
+          interests: jhsUsedInterests,
+        },
+      });
+      const conducts = res.students.map((s) => s.conduct!);
+      const interests = res.students.map((s) => s.interest!);
+      expect(new Set(conducts).size).toBe(50);
+      expect(new Set(interests).size).toBe(50);
+      jhsUsedConducts.push(...conducts);
+      jhsUsedInterests.push(...interests);
+    }
+
+    const kgStreams = ["KG 1A", "KG 1B", "KG 1C"];
+    const kgUsedConducts: string[] = [];
+    const kgUsedInterests: string[] = [];
+
+    for (const className of kgStreams) {
+      const settings: SchoolSettings = {
+        ...DEFAULT_SETTINGS,
+        level: "KG",
+        className,
+        region: "ASHANTI",
+        totalAttendanceDays: 60,
+      };
+      const students: StudentRecord[] = Array.from({ length: 40 }, (_, idx) => ({
+        id: `${className}-${idx + 1}`,
+        name: `${className} Pupil ${idx + 1}`,
+        className,
+        gender: idx % 2 === 0 ? "Female" : "Male",
+        attendancePresent: 56,
+        subjects: [
+          { id: `l-${idx}`, name: "Literacy", classScore: 35, examScore: 35 },
+          { id: `n-${idx}`, name: "Numeracy", classScore: 35, examScore: 35 },
+        ],
+      }));
+      const res = applyAutoRemarksWithSummary(students, settings, undefined, {
+        mode: "fill_empty",
+        externalExclude: {
+          conducts: kgUsedConducts,
+          interests: kgUsedInterests,
+        },
+      });
+      expect(new Set(res.students.map((s) => s.conduct!)).size).toBe(40);
+      expect(new Set(res.students.map((s) => s.interest!)).size).toBe(40);
+      kgUsedConducts.push(...res.students.map((s) => s.conduct!));
+      kgUsedInterests.push(...res.students.map((s) => s.interest!));
+    }
+  });
+
+  it("keeps regional interests available in sibling streams without intra-class duplicates", () => {
+    const ashantiRegional = getFilteredInterests({
+      level: "JHS",
+      schoolType: "STANDARD",
+      region: "ASHANTI",
+    })
+      .filter((entry) => entry.regions !== "ALL")
+      .map((entry) => entry.text);
+
+    expect(ashantiRegional.length).toBeGreaterThan(0);
+
+    const students: StudentRecord[] = Array.from({ length: 30 }, (_, idx) => ({
+      id: `jhs1b-${idx + 1}`,
+      name: `JHS 1B Student ${idx + 1}`,
+      className: "JHS 1B",
+      gender: idx % 2 === 0 ? "Female" : "Male",
+      subjects: [
+        { id: `m-${idx}`, name: "Mathematics", classScore: 32, examScore: 34 },
+        { id: `e-${idx}`, name: "English Language", classScore: 32, examScore: 34 },
+      ],
+    }));
+
+    const res = applyAutoRemarksWithSummary(
+      students,
+      { ...DEFAULT_SETTINGS, level: "JHS", className: "JHS 1B", region: "ASHANTI" },
+      undefined,
+      {
+        mode: "fill_empty",
+        externalExclude: { interests: ashantiRegional },
+      },
+    );
+    const assigned = res.students.map((s) => s.interest!);
+    expect(new Set(assigned).size).toBe(30);
+    expect(assigned.some((val) => ashantiRegional.includes(val))).toBe(true);
+  });
+
+  it("prioritizes >=20% SBA-vs-Exam divergence ahead of Subject Insights, keeps 15-19% as fallback, and suppresses MOCK", () => {
+    // Strong gap: class 46/50 (92%), exam 22/50 (44%) -> 48% gap, and total 68 -> Math/Science also < 65%
+    const strongGapStudent: ProcessedStudent = {
+      ...mockStudent,
+      id: "gap-strong",
+      averageScore: 63,
+      subjects: [
+        { id: "1", name: "Mathematics", classScore: 46, examScore: 22, totalScore: 68, grade: 4, remark: "Credit" },
+        { id: "2", name: "Science", classScore: 46, examScore: 12, totalScore: 58, grade: 5, remark: "Pass" },
+      ],
+    };
+    const strongRemark = generateTeacherRemark(strongGapStudent, undefined, 70, "JHS", [], {
+      classScoreMax: 50,
+      examScoreMax: 50,
+      examType: "TERMLY",
+      includeSubjectInsights: true,
+    });
+    expect(strongRemark).toMatch(/classwork|SBA/i);
+
+    const mockRemark = generateTeacherRemark(strongGapStudent, undefined, 70, "JHS", [], {
+      classScoreMax: 50,
+      examScoreMax: 50,
+      examType: "MOCK",
+      includeSubjectInsights: true,
+    });
+    expect(mockRemark).not.toMatch(/classwork|SBA tasks/i);
+
+    // Moderate gap: class 38/50 (76%), exam 30/50 (60%) -> 16% gap.
+    // With a subject < 65%, Subject Insights wins.
+    const moderateWithInsight: ProcessedStudent = {
+      ...mockStudent,
+      id: "gap-mod-insight",
+      averageScore: 68,
+      subjects: [
+        { id: "1", name: "Mathematics", classScore: 40, examScore: 36, totalScore: 76, grade: 2, remark: "Very Good" },
+        { id: "2", name: "English Language", classScore: 36, examScore: 24, totalScore: 60, grade: 5, remark: "Pass" },
+      ],
+    };
+    const modInsightRemark = generateTeacherRemark(moderateWithInsight, undefined, 70, "JHS", [], {
+      classScoreMax: 50,
+      examScoreMax: 50,
+      examType: "TERMLY",
+      includeSubjectInsights: true,
+    });
+    expect(modInsightRemark).toContain("Strong in Mathematics; focus on English Language.");
+
+    // Moderate gap with uniformly clustered subjects (65-74%, no insight): SBA-vs-Exam fires as fallback.
+    const moderateNoInsight: ProcessedStudent = {
+      ...mockStudent,
+      id: "gap-mod-fallback",
+      averageScore: 68,
+      subjects: [
+        { id: "1", name: "Mathematics", classScore: 38, examScore: 30, totalScore: 68, grade: 4, remark: "Credit" },
+        { id: "2", name: "English Language", classScore: 38, examScore: 30, totalScore: 68, grade: 4, remark: "Credit" },
+      ],
+    };
+    const modFallbackRemark = generateTeacherRemark(moderateNoInsight, undefined, 70, "JHS", [], {
+      classScoreMax: 50,
+      examScoreMax: 50,
+      examType: "TERMLY",
+      includeSubjectInsights: true,
+    });
+    expect(modFallbackRemark).toMatch(/classwork|SBA/i);
+  });
+
+  it("excludes prior-term conduct via priorConductsByStudentId while allowing interests to recur across terms", () => {
+    const settings: SchoolSettings = {
+      ...DEFAULT_SETTINGS,
+      level: "JHS",
+      className: "JHS 1A",
+      totalAttendanceDays: 70,
+    };
+    const students: StudentRecord[] = [
+      {
+        id: "stu-repeat-check",
+        name: "Kofi Mensah",
+        className: "JHS 1A",
+        gender: "Male",
+        attendancePresent: 66,
+        subjects: [
+          { id: "m1", name: "Mathematics", classScore: 35, examScore: 35 },
+          { id: "e1", name: "English Language", classScore: 35, examScore: 35 },
+        ],
+      },
+    ];
+
+    const term1 = applyAutoRemarksWithSummary(students, settings, undefined, { mode: "fill_empty" });
+    const t1Conduct = term1.students[0].conduct!;
+    const t1Remark = term1.students[0].teacherRemark!;
+
+    const term2 = applyAutoRemarksWithSummary(
+      students,
+      { ...settings, term: "Second Term" },
+      undefined,
+      {
+        mode: "fill_empty",
+        priorRemarksByStudentId: { "stu-repeat-check": [t1Remark] },
+        priorConductsByStudentId: { "stu-repeat-check": [t1Conduct] },
+      },
+    );
+    expect(term2.students[0].conduct).not.toBe(t1Conduct);
+    expect(term2.students[0].teacherRemark).not.toBe(t1Remark);
+    // Interest has no prior-term exclusion and remains cleanly populated
+    expect(term2.students[0].interest).toBeTruthy();
+  });
 });

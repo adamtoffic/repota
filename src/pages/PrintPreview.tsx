@@ -481,6 +481,7 @@ export function PrintPreview() {
           conduct: s.conduct ?? "",
           interest: s.interest ?? "",
           teacherRemark: s.teacherRemark ?? "",
+          headmasterRemark: s.headmasterRemark ?? "",
           promotionStatus: s.promotionStatus ?? "",
           pictureUrl: s.pictureUrl ?? "",
           feeArrears: s.feeArrears ?? 0,
