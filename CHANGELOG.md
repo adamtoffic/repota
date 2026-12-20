@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-20
+
+### Added
+
+- **Elite Remarks Engine & 16-Region Ghana Banks (#92)**: Added all 16 official Ghanaian regions (`src/constants/ghanaRegions.ts`) with additive `SchoolSettings.region` and optional per-student `StudentRecord.headmasterRemark` override rendered across all 7 A4 templates via `resolveReportHeadmasterRemark`; upgraded teacher remarks to 5 performance tiers with hybrid attendance nuance and 3-tier `compactSubjectName` insights, plus dedicated `MOCK_REMARK_BANK` and `FINAL_EXAM_REMARKS`; introduced `RemarkBankPicker` (with `ignoreAttendanceFilter` so `Punctuality` stays visible when attendance is unset), `AutoRemarksModal` with smart batch modes & guarded **Undo** toast in `SchoolContext.tsx`, `headmasterRemark` reset in `termRollover.ts`, and `e2e/remarks-engine.spec.ts`
+- **Deep 50+ Curated Banks & 7-Stage Compositional Remarks Engine (#93)**: Expanded static curated banks via `src/constants/remarksExpansion.ts` (merged cleanly into `src/constants/remarks.ts`) to `>= 50` unique teacher remarks per level × tier, `>= 50` unique Headteacher remarks per tier (`GENERAL` & `PROMOTIONAL`), `>= 70` positive/constructive conduct traits per level (`STANDARD` & `ISLAMIC`), and `>= 200` unique interests (4+ KG-safe regional entries per all 16 Ghana regions) alongside `STAGE_REMARKS` (`LOWER_PRIMARY`, `UPPER_PRIMARY`); added pure zero-dependency synthesizer `src/utils/remarkComposer.ts` resolving 7 developmental stages (`KG`, `LOWER_PRIMARY`, `UPPER_PRIMARY`, `JHS_LOWER`, `JHS_FINAL`, `SHS_LOWER`, `SHS_FINAL`) via `parseClassLevelHint`, synthesizing single-A4-safe teacher/Headteacher remarks, and detecting normalized SBA-vs-Exam divergence (`analyzeSbaExamDivergence` / `extractSbaExamSignal`, disabled in `MOCK` mode)
+- **Two-Tier Cross-Class/Term Anti-Repeat & Collision-Free Headteacher Print (#93, #94)**: Extended `src/utils/remarksBatch.ts` and `SchoolContext.tsx` (`autoGenerateRemarks`) with photo-free sibling-class (`loadClassesDataReadOnly`) and prior-term (`TermSnapshot`) exclusions for both `teacherRemark` and `conduct` (allowing `interest` to recur naturally across terms), using two-tier `secondaryExclude` priority (`pickWithTwoTierExclude`) so 3+ sibling streams never break class-local uniqueness and every sibling stream keeps regional interest flavor; added deterministic `assignClassHeadmasterRemarks` in `src/utils/remarkGenerator.ts` applied in-memory in `PrintPreview.tsx` so all 7 templates print collision-free Headteacher remarks without mutating storage
+
+### Fixed
+
+- **Headteacher Remark Tier Leaks (#92)**: Fixed `HEADMASTER_BANK.GENERAL.POOR` SHS-Excellent phrasing leaks and promotion-status mismatch leaks
+- **SBA-vs-Exam Signal Priority & UI/Print Wiring (#94)**: Prioritized strong SBA-vs-Exam divergence (`>= 20%` normalized gap) ahead of Subject Insights within the `175`-character single-A4 cap while keeping moderate gaps (`15–19%`) as fallback; wired `classScoreMax`/`examScoreMax` into single-student `DetailsTab` `Smart Generate` / `Auto-fill Empty`, excluded classmates' custom `headmasterRemark`s (and passed `academicYear`) on Headteacher **Suggest**, and added `headmasterRemark` to `PrintPreview.tsx`'s PDF `contentKey`
+
+### Compatibility
+
+- 100% backward-compatible with `v2.4.0`, `v2.3.0`, `v2.2.0`, `v2.1.0`, `v2.0.0`, and `v1.0.0` storage (`ges_v1_students`, `ges_v1_settings`, `ges_v2_snapshot_index`, `ges_v2_snapshot:<id>`), IndexedDB (`repota-storage` v2 with `idb-blob://`), JSON backups, and `.repota` v1/v2 encrypted archives; `SchoolSettings.region` and `StudentRecord.headmasterRemark` are additive optional fields with zero IndexedDB schema version bump
+
 ## [2.4.0] - 2026-12-15
 
 ### Added
@@ -121,7 +138,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional PIN protection
 - No tracking or telemetry
 
-[Unreleased]: https://github.com/adamtoffic/repota/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/adamtoffic/repota/compare/v2.4.1...HEAD
+[2.4.1]: https://github.com/adamtoffic/repota/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/adamtoffic/repota/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/adamtoffic/repota/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/adamtoffic/repota/compare/v2.1.0...v2.2.0
