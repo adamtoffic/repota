@@ -1,3 +1,6 @@
+import type { GhanaRegion } from "../constants/ghanaRegions";
+
+export type { GhanaRegion };
 export type SchoolLevel = "KG" | "PRIMARY" | "JHS" | "SHS";
 export type ExamType = "TERMLY" | "MOCK";
 
@@ -78,6 +81,8 @@ export interface StudentRecord {
   gender: "Male" | "Female";
   attendancePresent?: number;
   teacherRemark?: string;
+  /** Optional per-student override for the Headteacher's report card remark; auto-generated when omitted. */
+  headmasterRemark?: string;
   conduct?: string;
   interest?: string;
   /** Inline data URL in memory and backups; persisted to IndexedDB as an `idb-blob://` reference by `idbStorage.ts`. */
@@ -99,6 +104,8 @@ export interface SchoolSettings {
   schoolMotto?: string;
   phoneNumber?: string;
   address?: string;
+  /** Optional Ghana administrative region used to include local cultural interests on report cards. */
+  region?: GhanaRegion;
   email?: string;
   /** Inline data URL in memory and backups; offloaded to IndexedDB media-blob storage (`idb-blob://`) on save. */
   logoUrl?: string;
@@ -196,6 +203,7 @@ export interface ProcessedStudent extends Omit<StudentRecord, "subjects"> {
   /** Runtime-derived display name of the student's `LevelGroup`; stripped by `stripDerivedStudentFields` before storage. */
   levelGroupName?: string;
   teacherRemark?: string;
+  headmasterRemark?: string;
   /** GES aggregate score (lower is better); `null` for `KG` or students with no subjects. */
   aggregate: number | null;
 }

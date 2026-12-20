@@ -3,6 +3,7 @@ import { ConfirmModal } from "../components/ConfirmModal";
 import { DEFAULT_FACTORY_SETTINGS } from "../constants/defaultSettings";
 import { useToast } from "../hooks/useToast";
 import type { ExamType, SchoolSettings, StudentRecord } from "../types";
+import type { AutoRemarksBatchOptions } from "../utils/remarksBatch";
 import { captureEvent } from "../utils/analytics";
 import { assignPositions, assignSubjectPositions, processStudent } from "../utils/gradeCalculator";
 import { isDemoStudent } from "../utils/reportAnalytics";
@@ -53,8 +54,12 @@ export function SchoolProvider({
   children: ReactNode;
   isLocked?: boolean;
 }) {
-  const { showToast } = useToast();
+  const { showToast, dismissToast } = useToast();
   const sbaSyncActionRef = useRef<(() => void) | null>(null);
+  const remarksUndoToastIdRef = useRef<string | number | null>(null);
+  const remarksUndoSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const isPersistenceSuspendedRef = useRef(false);
 
   const {
     students,
@@ -430,21 +435,109 @@ export function SchoolProvider({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Rank eligibility depends only on level, defaultSubjects, and examType
   }, [students, settings.level, settings.defaultSubjects, settings.examType]);
 
+  const activeClassIdRef = useRef(activeClassId);
+  useEffect(() => {
+    activeClassIdRef.current = activeClassId;
+    remarksUndoSeqRef.current += 1;
+    if (remarksUndoToastIdRef.current !== null) {
+      dismissToast?.(remarksUndoToastIdRef.current);
+      remarksUndoToastIdRef.current = null;
+    }
+  }, [activeClassId, dismissToast]);
+
+  useEffect(() => {
+    isPersistenceSuspendedRef.current = isPersistenceSuspended;
+  }, [isPersistenceSuspended]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (remarksUndoToastIdRef.current !== null) {
+        dismissToast?.(remarksUndoToastIdRef.current);
+        remarksUndoToastIdRef.current = null;
+      }
+    };
+  }, [dismissToast]);
+
   const autoGenerateRemarks = useCallback(
-    async (onProgress?: (current: number, total: number) => void) => {
+    async (
+      onProgress?: (current: number, total: number) => void,
+      options?: AutoRemarksBatchOptions,
+    ) => {
       const currentStudents = studentsRef.current;
       const currentSettings = settingsRef.current;
       const total = currentStudents.length;
 
-      const { applyAutoRemarksToStudents } = await import("../utils/remarksBatch");
-      const updatedStudents = applyAutoRemarksToStudents(
+      remarksUndoSeqRef.current += 1;
+      const capturedSeq = remarksUndoSeqRef.current;
+      const capturedClassId = activeClassIdRef.current;
+      if (remarksUndoToastIdRef.current !== null) {
+        dismissToast?.(remarksUndoToastIdRef.current);
+        remarksUndoToastIdRef.current = null;
+      }
+
+      const { applyAutoRemarksWithSummary } = await import("../utils/remarksBatch");
+      const result = applyAutoRemarksWithSummary(
         currentStudents,
         currentSettings,
         onProgress,
+        options,
       );
 
-      handleSetStudents(updatedStudents);
-      showToast("Remarks auto-generated and distributed uniquely!", "success");
+      if (result.updatedCount > 0) {
+        handleSetStudents(result.students);
+        const snapshotMap = new Map(result.previousSnapshot.map((item) => [item.id, item]));
+        const skippedText =
+          result.skippedUnscoredCount > 0
+            ? ` (${result.skippedUnscoredCount} unscored skipped)`
+            : "";
+        const message = `Updated remarks for ${result.updatedCount} student${result.updatedCount === 1 ? "" : "s"}${skippedText}!`;
+
+        remarksUndoToastIdRef.current = showToast(
+          message,
+          "success",
+          {
+            label: "Undo",
+            onClick: () => {
+              if (
+                !isMountedRef.current ||
+                isPersistenceSuspendedRef.current ||
+                activeClassIdRef.current !== capturedClassId ||
+                remarksUndoSeqRef.current !== capturedSeq
+              ) {
+                return;
+              }
+              const restored = studentsRef.current.map((stu) => {
+                const prev = snapshotMap.get(stu.id);
+                if (!prev) return stu;
+                return {
+                  ...stu,
+                  teacherRemark: prev.teacherRemark,
+                  conduct: prev.conduct,
+                  interest: prev.interest,
+                };
+              });
+              handleSetStudents(restored);
+              remarksUndoSeqRef.current += 1;
+              if (remarksUndoToastIdRef.current !== null) {
+                dismissToast?.(remarksUndoToastIdRef.current);
+                remarksUndoToastIdRef.current = null;
+              }
+              showToast("Auto-generated remarks undone.", "info");
+            },
+          },
+          { duration: 8000 },
+        );
+      } else {
+        showToast(
+          result.skippedUnscoredCount > 0
+            ? "No scored students to update (unscored students skipped)."
+            : "All scored students already have remarks.",
+          "info",
+        );
+      }
+
       if (total > 0) {
         const demoCount = currentStudents.filter((s) => isDemoStudent(s)).length;
         const realCount = total - demoCount;
@@ -457,8 +550,15 @@ export function SchoolProvider({
           term: currentSettings.term || "unknown",
         });
       }
+
+      return {
+        updatedCount: result.updatedCount,
+        skippedUnscoredCount: result.skippedUnscoredCount,
+        preservedCount: result.preservedCount,
+        previousSnapshot: result.previousSnapshot,
+      };
     },
-    [handleSetStudents, settingsRef, showToast, studentsRef],
+    [dismissToast, handleSetStudents, settingsRef, showToast, studentsRef],
   );
 
   const actionsValue = useMemo<SchoolActionsType>(

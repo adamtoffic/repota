@@ -6,7 +6,8 @@ import { Input } from "../ui";
 import { ApplyToOtherClassesCard } from "../workspace/ApplyToOtherClassesModal";
 import { useSettingsForm } from "../../hooks/useSettingsForm";
 import { useToast } from "../../hooks/useToast";
-import type { PrivateFeeItem, SchoolSettings } from "../../types";
+import type { GhanaRegion, PrivateFeeItem, SchoolSettings } from "../../types";
+import { GHANA_REGIONS } from "../../constants/ghanaRegions";
 import { captureEvent } from "../../utils/analytics";
 import {
   DEFAULT_PAYMENT_NOTE,
@@ -113,13 +114,47 @@ export function SchoolIdentitySection() {
               placeholder="e.g. Knowledge is Power"
             />
 
-            <Input
-              label="Address / Location"
-              type="text"
-              value={formData.address || ""}
-              onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-              placeholder="e.g. Kumasi, Ashanti Region"
-            />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Input
+                label="Address / Location"
+                type="text"
+                value={formData.address || ""}
+                onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                placeholder="e.g. Kumasi, Ashanti Region"
+              />
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor={`${curriculumLabelId}-region`}
+                  className="text-secondary block text-sm font-medium"
+                  data-record="true"
+                >
+                  Region (Ghana — Optional)
+                </label>
+                <select
+                  id={`${curriculumLabelId}-region`}
+                  aria-label="School Region"
+                  value={formData.region || ""}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      region: (e.target.value || undefined) as GhanaRegion | undefined,
+                    })
+                  }
+                  className="border-border-strong bg-input text-main focus:border-primary-text focus:ring-primary-text/30 h-11 w-full rounded-lg border px-3.5 text-sm outline-none focus:ring-2 sm:h-[42px]"
+                >
+                  <option value="">All Ghana (Nationwide Default)</option>
+                  {GHANA_REGIONS.map((regionOption) => (
+                    <option key={regionOption.id} value={regionOption.id}>
+                      {regionOption.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-muted text-[11px]" data-record="true">
+                  Unlocks local cultural interests &amp; activities for report cards.
+                </p>
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Input
