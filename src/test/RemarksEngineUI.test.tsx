@@ -277,4 +277,59 @@ describe("Elite Remarks Engine UI Integration", () => {
     expect(rolledOver.headmasterRemark).toBeUndefined();
     expect(rolledOver.teacherRemark).toBeUndefined();
   });
+
+  it("wires classScoreMax/examScoreMax into single-student Smart Generate and excludes classmates' headmasterRemarks on Suggest", () => {
+    const settings: SchoolSettings = {
+      ...DEFAULT_SETTINGS,
+      level: "JHS",
+      classScoreMax: 50,
+      examScoreMax: 50,
+      term: "First Term",
+      academicYear: "2025/2026",
+    };
+
+    const sbaDivergentStudent = processStudent(
+      {
+        id: "stu-sba",
+        name: "Ama Owusu",
+        className: "JHS 2A",
+        gender: "Female",
+        subjects: [
+          { id: "m1", name: "Mathematics", classScore: 46, examScore: 22 },
+          { id: "e1", name: "English Language", classScore: 46, examScore: 12 },
+        ],
+      },
+      "JHS",
+    );
+
+    const peerWithCustomHm = processStudent(
+      {
+        id: "stu-peer",
+        name: "Yaw Boateng",
+        className: "JHS 2A",
+        gender: "Male",
+        headmasterRemark: "An outstanding academic performance. Keep up this high standard.",
+        subjects: [{ id: "m2", name: "Mathematics", classScore: 42, examScore: 43 }],
+      },
+      "JHS",
+    );
+
+    const onUpdate = vi.fn();
+    render(
+      <SchoolContext.Provider
+        value={makeSchoolCtx(settings, [sbaDivergentStudent, peerWithCustomHm])}
+      >
+        <DetailsTab student={sbaDivergentStudent} onUpdate={onUpdate} />
+      </SchoolContext.Provider>,
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Smart Generate/i })[0]);
+    const generatedTeacherRemark = onUpdate.mock.calls.at(-1)?.[0]?.teacherRemark as string;
+    expect(generatedTeacherRemark).toMatch(/classwork|SBA/i);
+
+    fireEvent.click(screen.getByRole("button", { name: "Suggest headteacher remark" }));
+    const suggestedHmRemark = onUpdate.mock.calls.at(-1)?.[0]?.headmasterRemark as string;
+    expect(suggestedHmRemark).toBeTruthy();
+    expect(suggestedHmRemark).not.toBe(peerWithCustomHm.headmasterRemark);
+  });
 });

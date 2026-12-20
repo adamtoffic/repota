@@ -22,14 +22,16 @@ import {
 } from "../constants/remarks";
 import { parseClassLevelHint } from "./classLevelNormalizer";
 import {
+  analyzeSbaExamDivergence,
   composeHeadmasterRemark,
   composeTeacherRemark,
   extractSbaExamSignal,
   resolveRemarkStage,
+  tryComposeTeacherRemark,
   type HeadmasterComposeCategory,
 } from "./remarkComposer";
 
-export { resolveRemarkStage, extractSbaExamSignal };
+export { resolveRemarkStage, extractSbaExamSignal, analyzeSbaExamDivergence };
 
 export interface TeacherRemarkOptions {
   className?: string;
@@ -39,6 +41,8 @@ export interface TeacherRemarkOptions {
   examScoreMax?: number;
   includeSubjectInsights?: boolean;
   seed?: string;
+  /** Soft exclusions (e.g. sibling streams) relaxed before class-local `excludeList` if a pool fills up. */
+  secondaryExclude?: readonly string[];
 }
 
 export interface HeadmasterRemarkOptions {
@@ -57,12 +61,16 @@ export interface ConductFilterContext {
   allowNeedsAttention?: boolean;
   /** When `true` (e.g., manual Browse picker), keeps attendance-gated traits visible before Days Present is entered. */
   ignoreAttendanceFilter?: boolean;
+  /** Soft exclusions (e.g. sibling streams) relaxed before class-local/prior-term exclusions if a pool fills up. */
+  secondaryExclude?: readonly string[];
 }
 
 export interface InterestFilterContext {
   level?: SchoolLevel;
   schoolType?: SchoolType;
   region?: GhanaRegion;
+  /** Soft exclusions (e.g. sibling streams) relaxed before class-local exclusions so classmates never collide. */
+  secondaryExclude?: readonly string[];
 }
 
 export interface SubjectInsightOptions {
@@ -129,6 +137,32 @@ function getAvailableFromPool(
   return pool.filter(
     (candidate) => !excludeList.some((used) => used === candidate || used.startsWith(candidate)),
   );
+}
+
+/**
+ * Picks from `pool` avoiding `primaryExclude + secondaryExclude` first, then relaxing ONLY
+ * `secondaryExclude` so class-local and prior-term uniqueness are never broken across 3+ streams.
+ */
+function pickWithTwoTierExclude(
+  pool: readonly string[],
+  primaryExclude: readonly string[],
+  secondaryExclude: readonly string[] = [],
+  seed?: string,
+): string {
+  if (!pool || pool.length === 0) return "Good effort.";
+  const combined =
+    secondaryExclude.length > 0 ? [...primaryExclude, ...secondaryExclude] : primaryExclude;
+  const bothAvailable = getAvailableFromPool(pool, combined);
+  if (bothAvailable.length > 0) {
+    return getSmartRandom(bothAvailable, [], seed);
+  }
+  if (secondaryExclude.length > 0) {
+    const primaryAvailable = getAvailableFromPool(pool, primaryExclude);
+    if (primaryAvailable.length > 0) {
+      return getSmartRandom(primaryAvailable, [], seed);
+    }
+  }
+  return getSmartRandom(pool, [], seed);
 }
 
 function getRemarkTier(average: number): RemarkTier {
@@ -288,11 +322,47 @@ export const generateTeacherRemark = (
     }
   }
 
-  const unusedStatic = getAvailableFromPool(pool, excludeList);
-  const baseRemark =
-    unusedStatic.length > 0
-      ? getSmartRandom(unusedStatic, [], options?.seed)
-      : composeTeacherRemark(tier, stage, options?.examType, excludeList, options?.seed);
+  const primaryExclude = excludeList;
+  const secondaryExclude = options?.secondaryExclude ?? [];
+  const combinedExclude =
+    secondaryExclude.length > 0 ? [...primaryExclude, ...secondaryExclude] : primaryExclude;
+
+  let baseRemark: string;
+  const unusedStaticCombined = getAvailableFromPool(pool, combinedExclude);
+  if (unusedStaticCombined.length > 0) {
+    baseRemark = getSmartRandom(unusedStaticCombined, [], options?.seed);
+  } else {
+    const composedCombined = tryComposeTeacherRemark(
+      tier,
+      stage,
+      options?.examType,
+      combinedExclude,
+      options?.seed,
+    );
+    if (composedCombined) {
+      baseRemark = composedCombined;
+    } else if (secondaryExclude.length > 0) {
+      const unusedStaticPrimary = getAvailableFromPool(pool, primaryExclude);
+      baseRemark =
+        unusedStaticPrimary.length > 0
+          ? getSmartRandom(unusedStaticPrimary, [], options?.seed)
+          : (tryComposeTeacherRemark(
+              tier,
+              stage,
+              options?.examType,
+              primaryExclude,
+              options?.seed,
+            ) ?? composeTeacherRemark(tier, stage, options?.examType, primaryExclude, options?.seed));
+    } else {
+      baseRemark = composeTeacherRemark(
+        tier,
+        stage,
+        options?.examType,
+        primaryExclude,
+        options?.seed,
+      );
+    }
+  }
 
   let attendanceNudge = "";
   if (hasAttendance) {
@@ -310,6 +380,20 @@ export const generateTeacherRemark = (
   const includeInsights = options?.includeSubjectInsights ?? true;
   if (includeInsights) {
     const maxLen = 175;
+    const sbaAnalysis = analyzeSbaExamDivergence(
+      student,
+      options?.classScoreMax,
+      options?.examScoreMax,
+      options?.examType,
+    );
+    if (
+      sbaAnalysis &&
+      sbaAnalysis.gapPct >= 20 &&
+      baseRemark.length + sbaAnalysis.signal.length + 1 <= maxLen
+    ) {
+      return `${baseRemark} ${sbaAnalysis.signal}`;
+    }
+
     const candidates = [
       extractSubjectInsights(student),
       extractSubjectInsights(student, { compact: true }),
@@ -321,14 +405,8 @@ export const generateTeacherRemark = (
       }
     }
 
-    const sbaSignal = extractSbaExamSignal(
-      student,
-      options?.classScoreMax,
-      options?.examScoreMax,
-      options?.examType,
-    );
-    if (sbaSignal && baseRemark.length + sbaSignal.length + 1 <= maxLen) {
-      return `${baseRemark} ${sbaSignal}`;
+    if (sbaAnalysis && baseRemark.length + sbaAnalysis.signal.length + 1 <= maxLen) {
+      return `${baseRemark} ${sbaAnalysis.signal}`;
     }
   }
 
@@ -555,7 +633,7 @@ export const getRandomConductTrait = (
           (entry) => entry.text,
         );
 
-  return getSmartRandom(pool, excludeList);
+  return pickWithTwoTierExclude(pool, excludeList, context.secondaryExclude);
 };
 
 /**
@@ -584,15 +662,24 @@ export const getRandomInterest = (
   context: InterestFilterContext = {},
 ): string => {
   const excludeList = normalizeExclude(exclude);
+  const secondaryExclude = context.secondaryExclude ?? [];
   const filtered = getFilteredInterests(context);
 
   if (context.region) {
     const regionalPool = filtered
       .filter((entry) => entry.regions !== "ALL")
       .map((entry) => entry.text);
-    const unusedRegional = regionalPool.filter((text) => !excludeList.includes(text));
-    if (unusedRegional.length > 0 && Math.random() < 0.35) {
-      return getSmartRandom(unusedRegional, excludeList);
+    const combined =
+      secondaryExclude.length > 0 ? [...excludeList, ...secondaryExclude] : excludeList;
+    const unusedRegionalBoth = regionalPool.filter((text) => !combined.includes(text));
+    const unusedRegionalChoices =
+      unusedRegionalBoth.length > 0
+        ? unusedRegionalBoth
+        : secondaryExclude.length > 0
+          ? regionalPool.filter((text) => !excludeList.includes(text))
+          : [];
+    if (unusedRegionalChoices.length > 0 && Math.random() < 0.35) {
+      return getSmartRandom(unusedRegionalChoices, []);
     }
   }
 
@@ -601,5 +688,5 @@ export const getRandomInterest = (
       ? filtered.map((entry) => entry.text)
       : INTEREST_ENTRIES.filter((entry) => entry.regions === "ALL").map((entry) => entry.text);
 
-  return getSmartRandom(pool, excludeList);
+  return pickWithTwoTierExclude(pool, excludeList, secondaryExclude);
 };

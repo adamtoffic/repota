@@ -26,6 +26,8 @@ export interface AutoRemarksBatchOptions {
   externalExclude?: ExternalRemarksExclude;
   /** Optional map of `studentId -> prior-term remarks` so a student never repeats their Term 1 remark in Term 2. */
   priorRemarksByStudentId?: Record<string, readonly string[]>;
+  /** Optional map of `studentId -> prior-term conducts` so a student never repeats their Term 1 conduct in Term 2. */
+  priorConductsByStudentId?: Record<string, readonly string[]>;
 }
 
 export interface AutoRemarksPreviousSnapshotItem {
@@ -102,6 +104,7 @@ export function applyAutoRemarksWithSummary(
   const externalConducts = options.externalExclude?.conducts ?? [];
   const externalInterests = options.externalExclude?.interests ?? [];
   const priorByStudent = options.priorRemarksByStudentId ?? {};
+  const priorConductsByStudent = options.priorConductsByStudentId ?? {};
 
   let updatedCount = 0;
   let skippedUnscoredCount = 0;
@@ -127,17 +130,14 @@ export function applyAutoRemarksWithSummary(
     let teacherRemark = student.teacherRemark;
     if (mode === "overwrite_all" || !student.teacherRemark?.trim()) {
       const priorRemarks = priorByStudent[student.id] ?? [];
-      const teacherExclude = mergeUniqueStrings(classUsedTeacherRemarks, [
-        ...priorRemarks,
-        ...externalRemarks,
-      ]);
+      const primaryTeacherExclude = mergeUniqueStrings(classUsedTeacherRemarks, priorRemarks);
 
       teacherRemark = generateTeacherRemark(
         processed,
         student.attendancePresent,
         totalAttendanceDays,
         settings.level,
-        teacherExclude,
+        primaryTeacherExclude,
         {
           className: student.className || settings.className,
           examType: settings.examType,
@@ -145,6 +145,7 @@ export function applyAutoRemarksWithSummary(
           classScoreMax: settings.classScoreMax,
           examScoreMax: settings.examScoreMax,
           includeSubjectInsights,
+          secondaryExclude: externalRemarks,
         },
       );
       classUsedTeacherRemarks.push(teacherRemark);
@@ -156,21 +157,23 @@ export function applyAutoRemarksWithSummary(
     let interest = student.interest;
     if (includeConductAndInterest) {
       if (mode === "overwrite_all" || !student.conduct?.trim()) {
-        const conductExclude = mergeUniqueStrings(classUsedConducts, externalConducts);
-        conduct = getRandomConductTrait(conductExclude, {
+        const priorConducts = priorConductsByStudent[student.id] ?? [];
+        const primaryConductExclude = mergeUniqueStrings(classUsedConducts, priorConducts);
+        conduct = getRandomConductTrait(primaryConductExclude, {
           level: settings.level,
           schoolType: settings.schoolType,
           averageScore: processed.averageScore,
           attendancePct,
+          secondaryExclude: externalConducts,
         });
         classUsedConducts.push(conduct);
       }
       if (mode === "overwrite_all" || !student.interest?.trim()) {
-        const interestExclude = mergeUniqueStrings(classUsedInterests, externalInterests);
-        interest = getRandomInterest(interestExclude, {
+        interest = getRandomInterest(classUsedInterests, {
           level: settings.level,
           schoolType: settings.schoolType,
           region: settings.region,
+          secondaryExclude: externalInterests,
         });
         classUsedInterests.push(interest);
       }

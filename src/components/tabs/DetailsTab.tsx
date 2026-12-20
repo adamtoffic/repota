@@ -178,6 +178,17 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
     return exclude;
   }, [formData.interest, students, student.id]);
 
+  const headmasterExcludeList = useMemo(() => {
+    const exclude: string[] = [];
+    if (formData.headmasterRemark.trim()) exclude.push(formData.headmasterRemark.trim());
+    for (const peer of students) {
+      if (peer.id !== student.id && peer.headmasterRemark?.trim()) {
+        exclude.push(peer.headmasterRemark.trim());
+      }
+    }
+    return exclude;
+  }, [formData.headmasterRemark, students, student.id]);
+
   const liveAttendancePct =
     formData.attendancePresent !== undefined && totalDays > 0
       ? (formData.attendancePresent / totalDays) * 100
@@ -200,6 +211,8 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
     className: formData.className || settings.className,
     examType: settings.examType,
     schoolType: settings.schoolType,
+    classScoreMax: settings.classScoreMax,
+    examScoreMax: settings.examScoreMax,
     includeSubjectInsights,
   };
 
@@ -645,13 +658,14 @@ export function DetailsTab({ student, onUpdate, onNestedModalChange }: Props) {
                       headmasterRemark: generateHeadmasterRemark(
                         student.averageScore,
                         settings.term,
-                        formData.headmasterRemark.trim() ? [formData.headmasterRemark.trim()] : [],
+                        headmasterExcludeList,
                         undefined,
                         {
                           level: settings.level,
                           examType: settings.examType,
                           promotionStatus: formData.promotionStatus,
                           className: formData.className || settings.className,
+                          academicYear: settings.academicYear,
                         },
                       ),
                     })

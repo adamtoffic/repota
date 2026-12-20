@@ -79,16 +79,21 @@ const EXAM_STRONG_SIGNALS = [
   "Solid exam results; regular SBA work will lift overall average.",
 ] as const;
 
+export interface SbaExamDivergenceAnalysis {
+  signal: string;
+  gapPct: number;
+}
+
 /**
- * Detects meaningful divergence (`>= 15%`) between normalized SBA classwork and weighted exam scores
- * across at least 2 scored subjects, returning a concise single-A4-safe coaching clause.
+ * Analyzes normalized divergence (`>= 15%`) between SBA classwork and weighted exam scores
+ * across at least 2 scored subjects, returning both the coaching clause and absolute gap percentage.
  */
-export function extractSbaExamSignal(
+export function analyzeSbaExamDivergence(
   student: ProcessedStudent,
   classScoreMax?: number,
   examScoreMax?: number,
   examType?: ExamType,
-): string | null {
+): SbaExamDivergenceAnalysis | null {
   if (examType === "MOCK") return null;
   if (!classScoreMax || !examScoreMax || classScoreMax <= 0 || examScoreMax <= 0) return null;
 
@@ -109,12 +114,31 @@ export function extractSbaExamSignal(
 
   const seedIdx = hashSeed(`${student.id}|sba|${valid.length}`);
   if (diff >= 15) {
-    return SBA_STRONG_SIGNALS[seedIdx % SBA_STRONG_SIGNALS.length];
+    return {
+      signal: SBA_STRONG_SIGNALS[seedIdx % SBA_STRONG_SIGNALS.length],
+      gapPct: Math.abs(diff),
+    };
   }
   if (diff <= -15) {
-    return EXAM_STRONG_SIGNALS[seedIdx % EXAM_STRONG_SIGNALS.length];
+    return {
+      signal: EXAM_STRONG_SIGNALS[seedIdx % EXAM_STRONG_SIGNALS.length],
+      gapPct: Math.abs(diff),
+    };
   }
   return null;
+}
+
+/**
+ * Detects meaningful divergence (`>= 15%`) between normalized SBA classwork and weighted exam scores
+ * across at least 2 scored subjects, returning a concise single-A4-safe coaching clause.
+ */
+export function extractSbaExamSignal(
+  student: ProcessedStudent,
+  classScoreMax?: number,
+  examScoreMax?: number,
+  examType?: ExamType,
+): string | null {
+  return analyzeSbaExamDivergence(student, classScoreMax, examScoreMax, examType)?.signal ?? null;
 }
 
 const TEACHER_OPENINGS: Record<RemarkTier, readonly string[]> = {
@@ -751,17 +775,16 @@ const MOCK_CLOSINGS: Record<RemarkTier, readonly string[]> = {
 };
 
 /**
- * Generates natural Ghanaian Teacher remarks by combining stage-, tier-, and exam-aware
- * openings and coaching closings (`144+` unique combinations per stage × tier), used
- * cleanly whenever static pools are exhausted across multi-stream schools.
+ * Attempts to compose an unused Ghanaian Teacher remark against `excludeList`,
+ * returning `null` if all `144+` stage × tier combinations are already taken.
  */
-export function composeTeacherRemark(
+export function tryComposeTeacherRemark(
   tier: RemarkTier,
   stage: RemarkStage,
   examType: ExamType | undefined,
   excludeList: readonly string[],
   seed?: string,
-): string {
+): string | null {
   const openings = TEACHER_OPENINGS[tier];
   const closings = examType === "MOCK" ? MOCK_CLOSINGS[tier] : STAGE_TEACHER_CLOSINGS[stage][tier];
   const totalCombos = openings.length * closings.length;
@@ -777,6 +800,28 @@ export function composeTeacherRemark(
     }
   }
 
+  return null;
+}
+
+/**
+ * Generates natural Ghanaian Teacher remarks by combining stage-, tier-, and exam-aware
+ * openings and coaching closings (`144+` unique combinations per stage × tier), used
+ * cleanly whenever static pools are exhausted across multi-stream schools.
+ */
+export function composeTeacherRemark(
+  tier: RemarkTier,
+  stage: RemarkStage,
+  examType: ExamType | undefined,
+  excludeList: readonly string[],
+  seed?: string,
+): string {
+  const candidate = tryComposeTeacherRemark(tier, stage, examType, excludeList, seed);
+  if (candidate) return candidate;
+
+  const openings = TEACHER_OPENINGS[tier];
+  const closings = examType === "MOCK" ? MOCK_CLOSINGS[tier] : STAGE_TEACHER_CLOSINGS[stage][tier];
+  const totalCombos = openings.length * closings.length;
+  const start = seed ? hashSeed(seed) % totalCombos : Math.floor(Math.random() * totalCombos);
   return `${openings[start % openings.length]} ${closings[start % closings.length]}`;
 }
 
