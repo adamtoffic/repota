@@ -1,5 +1,20 @@
 import type { GhanaRegion } from "./ghanaRegions";
 import type { SchoolLevel, SchoolSettings } from "../types";
+import {
+  EXTRA_CONDUCT_ENTRIES,
+  EXTRA_FINAL_EXAM_REMARKS,
+  EXTRA_HEADMASTER_GENERAL,
+  EXTRA_HEADMASTER_KG_GENERAL,
+  EXTRA_HEADMASTER_MOCK,
+  EXTRA_HEADMASTER_PROMO_STATUS,
+  EXTRA_HEADMASTER_PROMOTIONAL,
+  EXTRA_INTEREST_ENTRIES,
+  EXTRA_MOCK_REMARKS,
+  EXTRA_REMARK_BANK,
+  STAGE_REMARKS,
+} from "./remarksExpansion";
+
+export { STAGE_REMARKS };
 
 export type SchoolType = SchoolSettings["schoolType"];
 export type RemarkTier = "OUTSTANDING" | "VERY_GOOD" | "GOOD" | "AVERAGE" | "NEEDS_SUPPORT";
@@ -47,7 +62,7 @@ const PRIMARY_PLUS: readonly SchoolLevel[] = ["PRIMARY", "JHS", "SHS"];
 const JHS_SHS: readonly SchoolLevel[] = ["JHS", "SHS"];
 const KG_PRIMARY: readonly SchoolLevel[] = ["KG", "PRIMARY"];
 
-export const REMARK_BANK: Record<SchoolLevel, Record<RemarkTier, readonly string[]>> = {
+const BASE_REMARK_BANK: Record<SchoolLevel, Record<RemarkTier, readonly string[]>> = {
   KG: {
     OUTSTANDING: [
       "Lively, enthusiastic, and shows strong early literacy and numeracy skills.",
@@ -621,7 +636,7 @@ export const REMARK_BANK: Record<SchoolLevel, Record<RemarkTier, readonly string
   },
 };
 
-export const FINAL_EXAM_REMARKS: Record<"JHS" | "SHS", Record<RemarkTier, readonly string[]>> = {
+const BASE_FINAL_EXAM_REMARKS: Record<"JHS" | "SHS", Record<RemarkTier, readonly string[]>> = {
   JHS: {
     OUTSTANDING: [
       "Exceptionally well-prepared and on track for BECE distinction.",
@@ -708,7 +723,7 @@ export const FINAL_EXAM_REMARKS: Record<"JHS" | "SHS", Record<RemarkTier, readon
   },
 };
 
-export const MOCK_REMARK_BANK: Record<"JHS" | "SHS" | "GENERAL", Record<RemarkTier, readonly string[]>> = {
+const BASE_MOCK_REMARK_BANK: Record<"JHS" | "SHS" | "GENERAL", Record<RemarkTier, readonly string[]>> = {
   JHS: {
     OUTSTANDING: [
       "Outstanding BECE mock result; sustain composure into finals.",
@@ -939,7 +954,7 @@ const HEADMASTER_PROMO_ENCOURAGING_POOL: readonly string[] = [
   "Renewed focus and structured revision are expected next year.",
 ];
 
-export const HEADMASTER_BANK = {
+const BASE_HEADMASTER_BANK = {
   GENERAL: {
     EXCELLENT: [
       "An outstanding academic performance. Keep up this high standard.",
@@ -1160,7 +1175,7 @@ export const HEADMASTER_BANK = {
   },
 } as const;
 
-export const CONDUCT_ENTRIES: readonly ConductEntry[] = [
+const BASE_CONDUCT_ENTRIES: readonly ConductEntry[] = [
   // --- RESPECT & POLITENESS ---
   { text: "Very disciplined and respectful to teachers and peers.", category: "RESPECT", tone: "POSITIVE", levels: ALL_LEVELS },
   { text: "Polite, humble, and takes correction in good faith.", category: "RESPECT", tone: "POSITIVE", levels: ALL_LEVELS },
@@ -1252,9 +1267,14 @@ export const CONDUCT_ENTRIES: readonly ConductEntry[] = [
   { text: "Needs reminders to respect classmates' personal space and items.", category: "NEEDS_ATTENTION", tone: "NEEDS_ATTENTION", levels: ALL_LEVELS },
 ];
 
+export const CONDUCT_ENTRIES: readonly ConductEntry[] = [
+  ...BASE_CONDUCT_ENTRIES,
+  ...EXTRA_CONDUCT_ENTRIES,
+];
+
 export const CONDUCT_TRAITS: readonly string[] = CONDUCT_ENTRIES.map((entry) => entry.text);
 
-export const INTEREST_ENTRIES: readonly InterestEntry[] = [
+const BASE_INTEREST_ENTRIES: readonly InterestEntry[] = [
   // --- UNIVERSAL SPORTS & TRADITIONAL GAMES (ALL 16 REGIONS) ---
   { text: "Football", category: "SPORTS", levels: ALL_LEVELS, regions: "ALL" },
   { text: "Athletics (Track and Field)", category: "SPORTS", levels: ALL_LEVELS, regions: "ALL" },
@@ -1462,4 +1482,124 @@ export const INTEREST_ENTRIES: readonly InterestEntry[] = [
   { text: "Dagaaba Smock (Fugu) and Basketry Crafts", category: "VOCATIONAL", levels: PRIMARY_PLUS, regions: ["UPPER_WEST"] },
 ];
 
+export const INTEREST_ENTRIES: readonly InterestEntry[] = [
+  ...BASE_INTEREST_ENTRIES,
+  ...EXTRA_INTEREST_ENTRIES,
+];
+
 export const INTERESTS: readonly string[] = INTEREST_ENTRIES.map((entry) => entry.text);
+
+function mergeTierPools(
+  base: Record<RemarkTier, readonly string[]>,
+  extra: Record<RemarkTier, readonly string[]>,
+): Record<RemarkTier, readonly string[]> {
+  return {
+    OUTSTANDING: [...base.OUTSTANDING, ...extra.OUTSTANDING],
+    VERY_GOOD: [...base.VERY_GOOD, ...extra.VERY_GOOD],
+    GOOD: [...base.GOOD, ...extra.GOOD],
+    AVERAGE: [...base.AVERAGE, ...extra.AVERAGE],
+    NEEDS_SUPPORT: [...base.NEEDS_SUPPORT, ...extra.NEEDS_SUPPORT],
+  };
+}
+
+export const REMARK_BANK: Record<SchoolLevel, Record<RemarkTier, readonly string[]>> = {
+  KG: mergeTierPools(BASE_REMARK_BANK.KG, EXTRA_REMARK_BANK.KG),
+  PRIMARY: mergeTierPools(BASE_REMARK_BANK.PRIMARY, EXTRA_REMARK_BANK.PRIMARY),
+  JHS: mergeTierPools(BASE_REMARK_BANK.JHS, EXTRA_REMARK_BANK.JHS),
+  SHS: mergeTierPools(BASE_REMARK_BANK.SHS, EXTRA_REMARK_BANK.SHS),
+};
+
+export const FINAL_EXAM_REMARKS: Record<"JHS" | "SHS", Record<RemarkTier, readonly string[]>> = {
+  JHS: mergeTierPools(BASE_FINAL_EXAM_REMARKS.JHS, EXTRA_FINAL_EXAM_REMARKS.JHS),
+  SHS: mergeTierPools(BASE_FINAL_EXAM_REMARKS.SHS, EXTRA_FINAL_EXAM_REMARKS.SHS),
+};
+
+export const MOCK_REMARK_BANK: Record<
+  "JHS" | "SHS" | "GENERAL",
+  Record<RemarkTier, readonly string[]>
+> = {
+  JHS: mergeTierPools(BASE_MOCK_REMARK_BANK.JHS, EXTRA_MOCK_REMARKS.JHS),
+  SHS: mergeTierPools(BASE_MOCK_REMARK_BANK.SHS, EXTRA_MOCK_REMARKS.SHS),
+  GENERAL: mergeTierPools(BASE_MOCK_REMARK_BANK.GENERAL, EXTRA_MOCK_REMARKS.GENERAL),
+};
+
+const MERGED_HEADMASTER_NEEDS_SUPPORT = [
+  ...BASE_HEADMASTER_BANK.GENERAL.NEEDS_SUPPORT,
+  ...EXTRA_HEADMASTER_GENERAL.NEEDS_SUPPORT,
+] as const;
+
+const MERGED_PROMO_EXCELLENT = [
+  ...BASE_HEADMASTER_BANK.PROMOTIONAL.EXCELLENT,
+  ...EXTRA_HEADMASTER_PROMOTIONAL.EXCELLENT,
+] as const;
+
+const MERGED_PROMO_GOOD = [
+  ...BASE_HEADMASTER_BANK.PROMOTIONAL.GOOD,
+  ...EXTRA_HEADMASTER_PROMOTIONAL.GOOD,
+] as const;
+
+const MERGED_PROMO_ENCOURAGING = [
+  ...BASE_HEADMASTER_BANK.PROMOTIONAL.ENCOURAGING,
+  ...EXTRA_HEADMASTER_PROMOTIONAL.ENCOURAGING,
+] as const;
+
+export const HEADMASTER_BANK = {
+  GENERAL: {
+    EXCELLENT: [
+      ...BASE_HEADMASTER_BANK.GENERAL.EXCELLENT,
+      ...EXTRA_HEADMASTER_GENERAL.EXCELLENT,
+    ],
+    VERY_GOOD: [
+      ...BASE_HEADMASTER_BANK.GENERAL.VERY_GOOD,
+      ...EXTRA_HEADMASTER_GENERAL.VERY_GOOD,
+    ],
+    GOOD: [...BASE_HEADMASTER_BANK.GENERAL.GOOD, ...EXTRA_HEADMASTER_GENERAL.GOOD],
+    AVERAGE: [...BASE_HEADMASTER_BANK.GENERAL.AVERAGE, ...EXTRA_HEADMASTER_GENERAL.AVERAGE],
+    NEEDS_SUPPORT: MERGED_HEADMASTER_NEEDS_SUPPORT,
+    POOR: MERGED_HEADMASTER_NEEDS_SUPPORT,
+  },
+  KG_GENERAL: {
+    EXCELLENT: [
+      ...BASE_HEADMASTER_BANK.KG_GENERAL.EXCELLENT,
+      ...EXTRA_HEADMASTER_KG_GENERAL.EXCELLENT,
+    ],
+    GOOD: [...BASE_HEADMASTER_BANK.KG_GENERAL.GOOD, ...EXTRA_HEADMASTER_KG_GENERAL.GOOD],
+    NEEDS_SUPPORT: [
+      ...BASE_HEADMASTER_BANK.KG_GENERAL.NEEDS_SUPPORT,
+      ...EXTRA_HEADMASTER_KG_GENERAL.NEEDS_SUPPORT,
+    ],
+  },
+  PROMOTIONAL: {
+    EXCELLENT: MERGED_PROMO_EXCELLENT,
+    GOOD: MERGED_PROMO_GOOD,
+    SATISFACTORY: [
+      ...BASE_HEADMASTER_BANK.PROMOTIONAL.SATISFACTORY,
+      ...EXTRA_HEADMASTER_PROMOTIONAL.SATISFACTORY,
+    ],
+    PROBATION: [
+      ...BASE_HEADMASTER_BANK.PROMOTIONAL.PROBATION,
+      ...EXTRA_HEADMASTER_PROMO_STATUS.PROBATION,
+    ],
+    REPEATED: [
+      ...BASE_HEADMASTER_BANK.PROMOTIONAL.REPEATED,
+      ...EXTRA_HEADMASTER_PROMO_STATUS.REPEATED,
+    ],
+    WITHDRAWN: [
+      ...BASE_HEADMASTER_BANK.PROMOTIONAL.WITHDRAWN,
+      ...EXTRA_HEADMASTER_PROMO_STATUS.WITHDRAWN,
+    ],
+    ENCOURAGING: MERGED_PROMO_ENCOURAGING,
+    Excellent: MERGED_PROMO_EXCELLENT,
+    Good: MERGED_PROMO_GOOD,
+    Encouraging: MERGED_PROMO_ENCOURAGING,
+  },
+  MOCK: {
+    EXCELLENT: [...BASE_HEADMASTER_BANK.MOCK.EXCELLENT, ...EXTRA_HEADMASTER_MOCK.EXCELLENT],
+    GOOD: [...BASE_HEADMASTER_BANK.MOCK.GOOD, ...EXTRA_HEADMASTER_MOCK.GOOD],
+    AVERAGE: [...BASE_HEADMASTER_BANK.MOCK.AVERAGE, ...EXTRA_HEADMASTER_MOCK.AVERAGE],
+    NEEDS_SUPPORT: [
+      ...BASE_HEADMASTER_BANK.MOCK.NEEDS_SUPPORT,
+      ...EXTRA_HEADMASTER_MOCK.NEEDS_SUPPORT,
+    ],
+  },
+} as const;

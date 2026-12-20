@@ -7,15 +7,25 @@ import {
   getRandomInterest,
 } from "./remarkGenerator";
 
+export interface ExternalRemarksExclude {
+  teacherRemarks?: readonly string[];
+  conducts?: readonly string[];
+  interests?: readonly string[];
+}
+
 export interface AutoRemarksBatchOptions {
   /** `"fill_empty"` preserves existing remarks/traits; `"overwrite_all"` regenerates all scored students. */
   mode?: "fill_empty" | "overwrite_all";
-  /** Include concise subject-strength / focus-area insights inside teacher remarks (default: `true`). */
+  /** Include concise subject-strength / focus-area / SBA-vs-Exam insights inside teacher remarks (default: `true`). */
   includeSubjectInsights?: boolean;
   /** Populate empty (or all, in `"overwrite_all"` mode) Conduct & Interest fields (default: `true`). */
   includeConductAndInterest?: boolean;
   /** Skip students with zero entered scores instead of writing low-performance remarks (default: `true`). */
   skipUnscored?: boolean;
+  /** Optional sibling-class remarks/conduct/interests to avoid repeating across streams in the same school. */
+  externalExclude?: ExternalRemarksExclude;
+  /** Optional map of `studentId -> prior-term remarks` so a student never repeats their Term 1 remark in Term 2. */
+  priorRemarksByStudentId?: Record<string, readonly string[]>;
 }
 
 export interface AutoRemarksPreviousSnapshotItem {
@@ -33,9 +43,34 @@ export interface AutoRemarksBatchResult {
   previousSnapshot: AutoRemarksPreviousSnapshotItem[];
 }
 
+function mergeUniqueStrings(
+  primary: readonly string[],
+  secondary: readonly string[] = [],
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of primary) {
+    const val = raw?.trim();
+    if (val && !seen.has(val)) {
+      seen.add(val);
+      out.push(val);
+    }
+  }
+  for (const raw of secondary) {
+    const val = raw?.trim();
+    if (val && !seen.has(val)) {
+      seen.add(val);
+      out.push(val);
+    }
+  }
+  return out;
+}
+
 /**
- * Generates context-aware, class-deduplicated `teacherRemark`, `conduct`, and `interest` values
- * across `students` without mutating inputs, returning both updated records and an undo summary.
+ * Generates context-aware, class- and cross-stream-deduplicated `teacherRemark`, `conduct`,
+ * and `interest` values across `students` without mutating inputs, returning an undo summary.
+ * Class-local exclusions always stay intact; sibling-class and prior-term exclusions prevent repeats
+ * across parallel streams (e.g., `JHS 1A/1B/1C`) and consecutive terms (`Term 1 -> Term 2 -> Term 3`).
  */
 export function applyAutoRemarksWithSummary(
   students: StudentRecord[],
@@ -51,18 +86,22 @@ export function applyAutoRemarksWithSummary(
   const total = students.length;
   const totalAttendanceDays = settings.totalAttendanceDays ?? 0;
 
-  // Pre-seed class-wide exclusion lists with preserved entries so newly generated remarks don't duplicate them.
-  const usedTeacherRemarks: string[] = [];
-  const usedConducts: string[] = [];
-  const usedInterests: string[] = [];
+  const classUsedTeacherRemarks: string[] = [];
+  const classUsedConducts: string[] = [];
+  const classUsedInterests: string[] = [];
 
   if (mode === "fill_empty") {
     for (const stu of students) {
-      if (stu.teacherRemark?.trim()) usedTeacherRemarks.push(stu.teacherRemark.trim());
-      if (stu.conduct?.trim()) usedConducts.push(stu.conduct.trim());
-      if (stu.interest?.trim()) usedInterests.push(stu.interest.trim());
+      if (stu.teacherRemark?.trim()) classUsedTeacherRemarks.push(stu.teacherRemark.trim());
+      if (stu.conduct?.trim()) classUsedConducts.push(stu.conduct.trim());
+      if (stu.interest?.trim()) classUsedInterests.push(stu.interest.trim());
     }
   }
+
+  const externalRemarks = options.externalExclude?.teacherRemarks ?? [];
+  const externalConducts = options.externalExclude?.conducts ?? [];
+  const externalInterests = options.externalExclude?.interests ?? [];
+  const priorByStudent = options.priorRemarksByStudentId ?? {};
 
   let updatedCount = 0;
   let skippedUnscoredCount = 0;
@@ -87,20 +126,28 @@ export function applyAutoRemarksWithSummary(
 
     let teacherRemark = student.teacherRemark;
     if (mode === "overwrite_all" || !student.teacherRemark?.trim()) {
+      const priorRemarks = priorByStudent[student.id] ?? [];
+      const teacherExclude = mergeUniqueStrings(classUsedTeacherRemarks, [
+        ...priorRemarks,
+        ...externalRemarks,
+      ]);
+
       teacherRemark = generateTeacherRemark(
         processed,
         student.attendancePresent,
         totalAttendanceDays,
         settings.level,
-        usedTeacherRemarks,
+        teacherExclude,
         {
           className: student.className || settings.className,
           examType: settings.examType,
           schoolType: settings.schoolType,
+          classScoreMax: settings.classScoreMax,
+          examScoreMax: settings.examScoreMax,
           includeSubjectInsights,
         },
       );
-      usedTeacherRemarks.push(teacherRemark);
+      classUsedTeacherRemarks.push(teacherRemark);
     } else {
       preservedCount += 1;
     }
@@ -109,21 +156,23 @@ export function applyAutoRemarksWithSummary(
     let interest = student.interest;
     if (includeConductAndInterest) {
       if (mode === "overwrite_all" || !student.conduct?.trim()) {
-        conduct = getRandomConductTrait(usedConducts, {
+        const conductExclude = mergeUniqueStrings(classUsedConducts, externalConducts);
+        conduct = getRandomConductTrait(conductExclude, {
           level: settings.level,
           schoolType: settings.schoolType,
           averageScore: processed.averageScore,
           attendancePct,
         });
-        usedConducts.push(conduct);
+        classUsedConducts.push(conduct);
       }
       if (mode === "overwrite_all" || !student.interest?.trim()) {
-        interest = getRandomInterest(usedInterests, {
+        const interestExclude = mergeUniqueStrings(classUsedInterests, externalInterests);
+        interest = getRandomInterest(interestExclude, {
           level: settings.level,
           schoolType: settings.schoolType,
           region: settings.region,
         });
-        usedInterests.push(interest);
+        classUsedInterests.push(interest);
       }
     }
 

@@ -478,11 +478,92 @@ export function SchoolProvider({
       }
 
       const { applyAutoRemarksWithSummary } = await import("../utils/remarksBatch");
+
+      // Gather photo-free sibling-class and prior-term exclusions so streams & terms never repeat.
+      let externalExclude = options?.externalExclude;
+      let priorRemarksByStudentId = options?.priorRemarksByStudentId;
+
+      if (!externalExclude) {
+        try {
+          const siblingIds = (workspaceIndexRef.current?.classes ?? [])
+            .map((cls) => cls.id)
+            .filter((id) => id !== capturedClassId);
+          if (siblingIds.length > 0) {
+            const idbMod = await import("../utils/idbStorage");
+            if (typeof idbMod.loadClassesDataReadOnly === "function") {
+              const siblingResults = await idbMod.loadClassesDataReadOnly<StudentRecord[]>(siblingIds);
+              const teacherRemarks: string[] = [];
+              const conducts: string[] = [];
+              const interests: string[] = [];
+              for (const entry of siblingResults) {
+                if (entry.students.status === "found" && Array.isArray(entry.students.value)) {
+                  for (const stu of entry.students.value) {
+                    if (stu.teacherRemark?.trim()) teacherRemarks.push(stu.teacherRemark.trim());
+                    if (stu.conduct?.trim()) conducts.push(stu.conduct.trim());
+                    if (stu.interest?.trim()) interests.push(stu.interest.trim());
+                  }
+                }
+              }
+              if (teacherRemarks.length || conducts.length || interests.length) {
+                externalExclude = { teacherRemarks, conducts, interests };
+              }
+            }
+          }
+        } catch {
+          // Non-fatal: proceed cleanly with class-local deduplication
+        }
+      }
+
+      if (!priorRemarksByStudentId) {
+        try {
+          const snapMod = await import("../utils/termSnapshots");
+          if (
+            typeof snapMod.loadTermSnapshotIndex === "function" &&
+            typeof snapMod.loadTermSnapshotPayload === "function"
+          ) {
+            const index = await snapMod.loadTermSnapshotIndex();
+            const activeClassNameNorm = (currentSettings.className || "").trim().toLowerCase();
+            const matching = index.snapshots
+              .filter(
+                (meta) =>
+                  meta.classId === capturedClassId ||
+                  (activeClassNameNorm &&
+                    meta.level === currentSettings.level &&
+                    meta.className.trim().toLowerCase() === activeClassNameNorm),
+              )
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+              .slice(0, 3);
+            if (matching.length > 0) {
+              const map: Record<string, string[]> = {};
+              for (const meta of matching) {
+                const payload = await snapMod.loadTermSnapshotPayload(meta.id);
+                if (!payload?.students) continue;
+                for (const stu of payload.students) {
+                  const remark = stu.teacherRemark?.trim();
+                  if (!remark) continue;
+                  if (!map[stu.id]) map[stu.id] = [];
+                  map[stu.id].push(remark);
+                }
+              }
+              if (Object.keys(map).length > 0) {
+                priorRemarksByStudentId = map;
+              }
+            }
+          }
+        } catch {
+          // Non-fatal: proceed cleanly without prior-term snapshot exclusions
+        }
+      }
+
       const result = applyAutoRemarksWithSummary(
         currentStudents,
         currentSettings,
         onProgress,
-        options,
+        {
+          ...options,
+          ...(externalExclude ? { externalExclude } : {}),
+          ...(priorRemarksByStudentId ? { priorRemarksByStudentId } : {}),
+        },
       );
 
       if (result.updatedCount > 0) {
@@ -558,7 +639,7 @@ export function SchoolProvider({
         previousSnapshot: result.previousSnapshot,
       };
     },
-    [dismissToast, handleSetStudents, settingsRef, showToast, studentsRef],
+    [dismissToast, handleSetStudents, settingsRef, showToast, studentsRef, workspaceIndexRef],
   );
 
   const actionsValue = useMemo<SchoolActionsType>(
